@@ -1,0 +1,56 @@
+# 店知 · 小店经营诊断助手
+
+一个使用模拟咖啡店数据的比赛 Demo。店主提出销量问题，Claude Agent SDK 选择工具；Go 服务从 PostgreSQL 查询销售、促销、库存和模拟天气，并计算周期变化。前端展示对话、销量趋势、工具调用参数与返回结果。
+
+## 技术结构
+
+```text
+frontend/  React + TypeScript + Vite + shadcn AI Elements + Tailwind + ECharts
+agent/     TypeScript + Claude Agent SDK；把 Go 工具注册为 MCP 工具并输出 SSE
+backend/   Go；api/http → application/diagnosis → domain/operation ← infra/postgres
+compose.yaml  PostgreSQL 16 开发容器
+```
+
+所有经营、天气和事件数据均为**模拟数据**。当前固定数据日期为 2026-11-01 至 2026-11-26；诊断默认对比 11-13～11-19 和 11-20～11-26 两个完整七日周期。场景 A 为促销线索，场景 B 为库存线索，场景 C 为多因素线索；界面不直接公布答案。
+
+## 本地启动
+
+需要 Docker、Go 1.25+、Node.js 和 pnpm。以下命令分别在独立终端运行：
+
+```powershell
+cd 'E:\Project\字节跳动新生意创造者 AI 挑战赛\初赛\shop-assistent'
+docker compose up -d --wait
+
+cd backend
+go run ./cmd/server
+
+cd ../agent
+pnpm install
+pnpm dev
+
+cd ../frontend
+pnpm install
+pnpm dev
+```
+
+打开 <http://127.0.0.1:5173>。前端经 Vite 代理访问 Go 的 `127.0.0.1:8088`，Go 转发对话给 Agent 的 `127.0.0.1:8787`。PostgreSQL 绑定在 `127.0.0.1:55432`。可用 `DATABASE_URL`、`LISTEN_ADDR`、`AGENT_URL`、`BACKEND_URL`、`AGENT_PORT`、`CLAUDE_MODEL` 覆盖默认值。
+
+**对话需要 Claude Agent SDK 可用的登录或凭据。** 未登录时，普通数据接口和图表仍可运行，对话会显示登录错误。请按 Claude Agent SDK 的方式在本机配置认证；不要把密钥提交到仓库。Docker 数据保存在命名卷中；停止容器用 `docker compose down`。
+
+## 演示路径
+
+1. 选场景 A，发送“冰拿铁最近销量下降了，帮我看看可能是什么原因？”
+2. 展开对话中的工具卡片，核对调用参数和返回结果。
+3. 点击“补充记录”，加入当前七日每天 3 小时缺货记录。
+4. 点击“基于最新证据重新判断”，查看 Agent 是否调整原因排序。完成后可“撤销修正”。
+
+场景切换会清空当前对话；本版对话不持久化。更改库存记录会保存在开发数据库中，直到手动撤销。
+
+## 已验证与待验证
+
+- `backend/go test ./...`、`agent/pnpm typecheck`、`frontend/pnpm build` 通过。
+- PostgreSQL 健康检查通过；`/health`、`/api/scenarios`、销售周期对比接口有返回。
+- 场景 A 的当前七日库存记录修正前合计 0 小时、修正后合计 21 小时，随后已撤销；非法日期参数返回 400。
+- 本机尚未登录 Claude Agent SDK，实际模型推理、工具选择及 5 条赛题测试的结果**尚未验证**。认证可用后，按根目录 `MVP-方案.md` 第 10 节记录预期、实际、优化和重测。
+
+目前新闻和天气只是模拟线索，没有接真实新闻或气象 API。不能据此宣称系统已经能识别真实历史事件。
