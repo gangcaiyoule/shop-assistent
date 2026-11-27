@@ -15,7 +15,7 @@ compose.yaml  PostgreSQL 16 开发容器
 
 ## 本地启动
 
-需要 Docker、Go 1.25+、Node.js 和 pnpm。以下命令分别在独立终端运行：
+需要 Docker、Go 1.25+、Node.js 22.12+ 和 pnpm。将 `agent/.env.example` 复制成 `agent/.env`，在本地填入网关凭据 `ANTHROPIC_AUTH_TOKEN`。以下命令分别在独立终端运行：
 
 ```powershell
 cd 'E:\Project\字节跳动新生意创造者 AI 挑战赛\初赛\shop-assistent'
@@ -35,7 +35,7 @@ pnpm dev
 
 打开 <http://127.0.0.1:5173>。前端经 Vite 代理访问 Go 的 `127.0.0.1:8088`，Go 转发对话给 Agent 的 `127.0.0.1:8787`。PostgreSQL 绑定在 `127.0.0.1:55432`。可用 `DATABASE_URL`、`LISTEN_ADDR`、`AGENT_URL`、`BACKEND_URL`、`AGENT_PORT`、`CLAUDE_MODEL` 覆盖默认值。
 
-**对话需要 Claude Agent SDK 可用的登录或凭据。** 未登录时，普通数据接口和图表仍可运行，对话会显示登录错误。请按 Claude Agent SDK 的方式在本机配置认证；不要把密钥提交到仓库。Docker 数据保存在命名卷中；停止容器用 `docker compose down`。
+Agent 的 `pnpm dev` 和 `pnpm start` 会读取 `agent/.env`。模板通过网关的 Anthropic Messages 接口使用 `gpt-6.1-sol`，并沿用 Claude Agent SDK 的工具调用和会话续接。`ANTHROPIC_BASE_URL` 填网关根地址，SDK 会请求 `/v1/messages`。`.env` 由 Git 忽略。普通数据接口和图表可以独立于模型使用。Docker 数据保存在命名卷中，停止容器用 `docker compose down`。
 
 ## 演示路径
 
@@ -56,6 +56,7 @@ Go 将问答和工具记录保存在 PostgreSQL。Agent 通过 Claude Agent SDK 
 - PostgreSQL 健康检查通过；`/health`、`/api/scenarios`、销售周期对比接口有返回。
 - 场景 A 的当前七日库存记录修正前合计 0 小时、修正后合计 21 小时，随后已撤销；非法日期参数返回 400。
 - 会话续接的 PostgreSQL 集成测试需要设置 `SHOP_TEST_DATABASE_URL` 指向测试库，再在 `backend` 运行 `go test ./infra/postgres -run TestConversationResumesOnlyMirroredTurns -count=1`。
-- 本机尚未登录 Claude Agent SDK，实际模型推理、工具选择及 5 条赛题测试的结果**尚未验证**。认证可用后，按根目录 `MVP-方案.md` 第 10 节记录预期、实际、优化和重测。
+- 使用网关的 `gpt-6.1-sol` 完成了场景 A 的三轮接口验收。模型先追问商品，收到「冰拿铁」后查销量、促销、库存和天气。补记录后，同一会话重新查到本期缺货由 0 小时变为 21 小时，模型将库存影响由低调为中，仍保留促销结束为主要可能原因。测试完成后已撤销库存修正。
+- 按根目录 `MVP-方案.md` 第 10 节逐项记录 5 条赛题测试的预期、实际、优化和重测结果。
 
 目前新闻和天气只是模拟线索，没有接真实新闻或气象 API。不能据此宣称系统已经能识别真实历史事件。
