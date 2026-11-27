@@ -39,7 +39,7 @@ func (r *Repository) initialize(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS inventory (scenario_id text NOT NULL, date date NOT NULL, product text NOT NULL, stockout_hours integer NOT NULL, PRIMARY KEY (scenario_id,date,product))`,
 		`CREATE TABLE IF NOT EXISTS local_context (scenario_id text NOT NULL, date date NOT NULL, city text NOT NULL, rain_mm integer NOT NULL, event text NOT NULL DEFAULT '', source_type text NOT NULL, PRIMARY KEY (scenario_id,date))`,
 	}
-	for _, statement := range statements {
+	for _, statement := range append(statements, conversationSchema...) {
 		if _, err := r.db.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("schema: %w", err)
 		}
@@ -119,7 +119,7 @@ func (r *Repository) initialize(ctx context.Context) error {
 }
 
 func (r *Repository) Scenarios(ctx context.Context) ([]operation.Scenario, error) {
-	rows, err := r.db.Query(ctx, `SELECT id,name,description FROM scenarios ORDER BY id`)
+	rows, err := r.db.Query(ctx, `SELECT id,name,description FROM scenarios ORDER BY name, id`)
 	if err != nil {
 		return nil, err
 	}

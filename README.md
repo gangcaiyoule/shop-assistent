@@ -44,13 +44,18 @@ pnpm dev
 3. 点击“补充记录”，加入当前七日每天 3 小时缺货记录。
 4. 点击“基于最新证据重新判断”，查看 Agent 是否调整原因排序。完成后可“撤销修正”。
 
-场景切换会清空当前对话；本版对话不持久化。更改库存记录会保存在开发数据库中，直到手动撤销。
+同一标签页刷新后会恢复当前对话和工具记录。切换场景或点击「新对话」会开始独立的对话。更改库存记录会保存在开发数据库中，直到手动撤销。
+
+前端通过 `POST /api/conversations` 创建会话，使用 `POST /api/conversations/{id}/messages` 逐轮发送问题，刷新时通过 `GET /api/conversations/{id}` 恢复最近 50 轮。原有 `POST /api/chat` 仍可以发起一次独立的诊断。
+
+Go 将问答和工具记录保存在 PostgreSQL。Agent 通过 Claude Agent SDK 的 `SessionStore` 同步会话记录，确认落库后，下一轮才使用 SDK 的 `resume`。会话记录缺失时，后端会回填近期问答。有可续接记录时，只补上次 SDK 尚未收到的消息。
 
 ## 已验证与待验证
 
 - `backend/go test ./...`、`agent/pnpm typecheck`、`frontend/pnpm build` 通过。
 - PostgreSQL 健康检查通过；`/health`、`/api/scenarios`、销售周期对比接口有返回。
 - 场景 A 的当前七日库存记录修正前合计 0 小时、修正后合计 21 小时，随后已撤销；非法日期参数返回 400。
+- 会话续接的 PostgreSQL 集成测试需要设置 `SHOP_TEST_DATABASE_URL` 指向测试库，再在 `backend` 运行 `go test ./infra/postgres -run TestConversationResumesOnlyMirroredTurns -count=1`。
 - 本机尚未登录 Claude Agent SDK，实际模型推理、工具选择及 5 条赛题测试的结果**尚未验证**。认证可用后，按根目录 `MVP-方案.md` 第 10 节记录预期、实际、优化和重测。
 
 目前新闻和天气只是模拟线索，没有接真实新闻或气象 API。不能据此宣称系统已经能识别真实历史事件。

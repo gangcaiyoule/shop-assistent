@@ -109,3 +109,21 @@ func (s *Service) SetStockoutCorrection(ctx context.Context, scenarioID string, 
 	}
 	return s.repo.SetStockoutCorrection(ctx, scenarioID, enabled)
 }
+
+func (s *Service) StockoutCorrection(ctx context.Context, scenarioID string) (bool, error) {
+	if scenarioID != "promo" {
+		return false, errors.New("仅促销场景支持演示数据修正")
+	}
+	records, err := s.Inventory(ctx, Query{
+		ScenarioID: scenarioID, Product: "冰拿铁", StartDate: "2026-11-20", EndDate: "2026-11-26",
+	})
+	if err != nil || len(records) != 7 {
+		return false, err
+	}
+	for _, record := range records {
+		if record.StockoutHours != 3 {
+			return false, nil
+		}
+	}
+	return true, nil
+}

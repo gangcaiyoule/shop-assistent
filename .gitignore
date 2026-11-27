@@ -7,3 +7,4 @@ frontend/tsconfig.tsbuildinfo
 .env
 .env.*
 !.env.example
+design-preview/

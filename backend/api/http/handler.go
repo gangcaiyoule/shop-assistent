@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,17 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"shop-assistent/backend/application/conversation"
 	"shop-assistent/backend/application/diagnosis"
 )
 
 type Handler struct {
-	service  *diagnosis.Service
-	agentURL string
-	client   *http.Client
+	service       *diagnosis.Service
+	conversations conversation.Store
+	agentURL      string
+	client        *http.Client
 }
 
-func New(service *diagnosis.Service, agentURL string) *Handler {
-	return &Handler{service: service, agentURL: strings.TrimRight(agentURL, "/"), client: &http.Client{Timeout: 0}}
+func New(service *diagnosis.Service, conversations conversation.Store, agentURL string) *Handler {
+	return &Handler{service: service, conversations: conversations, agentURL: strings.TrimRight(agentURL, "/"), client: &http.Client{}}
 }
 
 func (h *Handler) Routes() http.Handler {
@@ -29,9 +30,15 @@ func (h *Handler) Routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /api/scenarios", h.scenarios)
+	mux.HandleFunc("GET /api/scenarios/{id}/stockout-correction", h.correctionStatus)
 	mux.HandleFunc("POST /api/scenarios/{id}/stockout-correction", h.correction)
 	mux.HandleFunc("GET /api/series", h.series)
 	mux.HandleFunc("POST /api/chat", h.chat)
+	mux.HandleFunc("POST /api/conversations", h.createConversation)
+	mux.HandleFunc("GET /api/conversations/{id}", h.getConversation)
+	mux.HandleFunc("POST /api/conversations/{id}/messages", h.sendMessage)
+	mux.HandleFunc("POST /internal/runtime/session-store/append", h.appendSession)
+	mux.HandleFunc("POST /internal/runtime/session-store/load", h.loadSession)
 	mux.HandleFunc("POST /internal/tools/{name}", h.tool)
 	return mux
 }
@@ -73,6 +80,16 @@ func (h *Handler) correction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"enabled": body.Enabled})
+}
+
+func (h *Handler) correctionStatus(w http.ResponseWriter, r *http.Request) {
+	enabled, err := h.service.StockoutCorrection(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]bool{"enabled": enabled})
 }
 
 func (h *Handler) series(w http.ResponseWriter, r *http.Request) {
@@ -119,75 +136,4 @@ func (h *Handler) tool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, result)
-}
-
-func (h *Handler) chat(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ScenarioID string `json:"scenario_id"`
-		Message    string `json:"message"`
-	}
-	if err := decode(r, &input); err != nil {
-		fail(w, 400, err)
-		return
-	}
-	input.Message = strings.TrimSpace(input.Message)
-	if input.ScenarioID == "" || input.Message == "" || len([]rune(input.Message)) > 1000 {
-		fail(w, 400, fmt.Errorf("场景和 1-1000 字的问题不能为空"))
-		return
-	}
-	scenarios, err := h.service.Scenarios(r.Context())
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	found := false
-	for _, s := range scenarios {
-		if s.ID == input.ScenarioID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		fail(w, 400, fmt.Errorf("场景不存在"))
-		return
-	}
-	data, _ := json.Marshal(input)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, h.agentURL+"/run", bytes.NewReader(data))
-	if err != nil {
-		fail(w, 500, err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := h.client.Do(req)
-	if err != nil {
-		fail(w, 503, fmt.Errorf("Agent Runtime 不可用：%w", err))
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		fail(w, 502, fmt.Errorf("Agent Runtime 返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(body))))
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		fail(w, 500, fmt.Errorf("服务器不支持流式输出"))
-		return
-	}
-	buffer := make([]byte, 4096)
-	for {
-		n, readErr := resp.Body.Read(buffer)
-		if n > 0 {
-			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
-				return
-			}
-			flusher.Flush()
-		}
-		if readErr != nil {
-			return
-		}
-	}
 }

@@ -27,7 +27,7 @@ func main() {
 		log.Fatalf("database: %v", err)
 	}
 	defer repo.Close()
-	handler := httpapi.New(diagnosis.New(repo), env("AGENT_URL", "http://127.0.0.1:8787"))
+	handler := httpapi.New(diagnosis.New(repo), repo, env("AGENT_URL", "http://127.0.0.1:8787"))
 	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8088"), Handler: handler.Routes(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("shop backend listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
