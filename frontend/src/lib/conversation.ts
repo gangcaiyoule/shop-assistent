@@ -6,7 +6,21 @@ export type Conversation = {
   turns: { question: string; answer: string; tools: ToolCall[]; error?: string; finished: boolean }[]
 }
 
-type ConversationRef = Pick<Conversation, 'id' | 'scenario_id'>
+export type ConversationRef = Pick<Conversation, 'id' | 'scenario_id'>
+
+export type ChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  tools?: ToolCall[]
+  error?: string
+  pending?: boolean
+}
+
+export type StreamEvent = { type: 'assistant_delta'; text: string }
+  | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
+  | { type: 'error'; message: string }
+  | { type: 'done' }
 
 const activeConversationKey = 'shop-assistent:active-conversation'
 
@@ -30,5 +44,34 @@ export function rememberConversation(value: ConversationRef | null) {
     else sessionStorage.removeItem(activeConversationKey)
   } catch {
     // The active ID remains in memory for this page.
+  }
+}
+
+export async function readConversationStream(response: Response, onEvent: (event: StreamEvent) => void) {
+  if (!response.body) throw new Error('浏览器未收到流式回复')
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      buffer += value
+      const frames = buffer.split(/\r?\n\r?\n/)
+      buffer = frames.pop() ?? ''
+      for (const frame of frames) {
+        const data = frame.split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).replace(/^ /, ''))
+          .join('\n')
+        if (data) onEvent(JSON.parse(data) as StreamEvent)
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined)
+    throw error
+  } finally {
+    reader.releaseLock()
   }
 }
