@@ -8,6 +8,6 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8088' },
+    proxy: { '/api': process.env.SHOP_API_URL || 'http://127.0.0.1:8088' },
   },
 })
