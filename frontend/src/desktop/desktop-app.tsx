@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { ChartNoAxesCombined, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, MessageCircleDashed, SquarePen, X } from 'lucide-react'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
@@ -8,6 +8,7 @@ import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
+import { PanelDivider, panelDividerWidth, usePanelWidth } from './panel-divider'
 import { useDesktopChat } from './use-desktop-chat'
 import './desktop-shell.css'
 
@@ -18,8 +19,20 @@ const pages = [
 ] as const
 type Page = typeof pages[number]['id']
 
+function subscribeToWindowWidth(onChange: () => void) {
+  window.addEventListener('resize', onChange)
+  return () => window.removeEventListener('resize', onChange)
+}
+
 export function DesktopApp({ api }: { api: DesktopAPI }) {
   const chat = useDesktopChat(api)
+  const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
+  const navigationDefault = windowWidth <= 960 ? 146 : windowWidth <= 1170 ? 169 : 209
+  const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
+  const navigation = usePanelWidth('shop.layout.navigationWidth', navigationDefault, 146, navigationMax)
+  const assistantDefault = Math.min(320, Math.max(270, Math.round(windowWidth * 0.23)))
+  const assistantMax = Math.max(270, Math.min(600, windowWidth - navigation.width - 2 * panelDividerWidth - 400))
+  const assistant = usePanelWidth('shop.layout.assistantWidth', assistantDefault, 270, assistantMax)
   const [page, setPage] = useState<Page>('chat')
   const [library, setLibrary] = useState<WorkbookSummary[]>([])
   const [libraryLoading, setLibraryLoading] = useState(true)
@@ -99,8 +112,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     historyError: chat.historyError,
   }
 
-  return <div className="desktop-shell">
-    <aside className="desktop-sidebar">
+  return <div className="desktop-shell" style={{
+    '--navigation-width': `${navigation.width}px`,
+    '--assistant-width': `${assistant.width}px`,
+    '--panel-divider-width': `${panelDividerWidth}px`,
+  } as CSSProperties}>
+    <aside className="desktop-sidebar" id="desktop-navigation">
       <Brand />
       <nav className="desktop-nav" aria-label="工作区">
         {pages.map(({ id, label, Icon }) =>
@@ -126,6 +143,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       </div>
       <p className="desktop-sidebar-note"><HardDrive size={15} aria-hidden="true" />文件存于本机</p>
     </aside>
+    <PanelDivider panel={navigation} side="left" label="调整导航栏宽度" controls="desktop-navigation" />
     <div className="desktop-pane">
       {page === 'chat' && <div className="desktop-chat-layout">
         <header className="workspace-header">
@@ -158,6 +176,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       </div>}
       {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} libraryLoading={libraryLoading}
         locateRange={locateRange} onImported={afterImport}
+        assistantDivider={<PanelDivider panel={assistant} side="right" label="调整助手栏宽度" controls="data-assistant" />}
         renderAssistant={(selection, close) => <section className="desktop-data-assistant" aria-label="店知助手">
           <div className="desktop-assistant-heading">
             <h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2>

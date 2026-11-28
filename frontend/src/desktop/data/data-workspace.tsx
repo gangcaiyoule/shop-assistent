@@ -13,6 +13,7 @@ export type DataWorkspaceProps = {
   libraryLoading?: boolean
   locateRange: RangeRef | null
   onImported: (workbook: WorkbookSummary) => void
+  assistantDivider: ReactNode
   renderAssistant: (selection: RangeRef, close: () => void) => ReactNode
 }
 
@@ -29,10 +30,11 @@ function WorkspaceLoading({ children }: { children: ReactNode }) {
   return <p className="data-inline-state" role="status"><LoaderCircle className="data-spin" aria-hidden="true" />{children}</p>
 }
 
-function WorkbookScreen({ data, workbook, locateRange, renderAssistant }: {
+function WorkbookScreen({ data, workbook, locateRange, assistantDivider, renderAssistant }: {
   data: DesktopData
   workbook: WorkbookSummary
   locateRange: RangeRef | null
+  assistantDivider: ReactNode
   renderAssistant: DataWorkspaceProps['renderAssistant']
 }) {
   const [view, setView] = useState<{
@@ -165,13 +167,16 @@ function WorkbookScreen({ data, workbook, locateRange, renderAssistant }: {
         {!page.loading && !page.error && !page.value && <p className="data-inline-state">暂无可查看的工作表。</p>}
       </div>
     </section>
-    {assistant && <aside className="data-workspace-assistant" aria-label="店知助手">
-      {renderAssistant(assistant, () => setAssistant(null))}
-    </aside>}
+    {assistant && <>
+      {assistantDivider}
+      <aside className="data-workspace-assistant" id="data-assistant" aria-label="店知助手">
+        {renderAssistant(assistant, () => setAssistant(null))}
+      </aside>
+    </>}
   </div>
 }
 
-export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onImported, renderAssistant }: DataWorkspaceProps) {
+export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onImported, assistantDivider, renderAssistant }: DataWorkspaceProps) {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [busy, setBusy] = useState<'pick' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -273,7 +278,8 @@ export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onI
     <div className="data-workspace-main" hidden={Boolean(preview)}>
         {error && !preview && <p className="data-inline-error data-workspace-error" role="alert"><AlertCircle aria-hidden="true" />{error}</p>}
         {workbook
-          ? <WorkbookScreen key={workbook.fileId} data={data} workbook={workbook} locateRange={locateRange} renderAssistant={renderAssistant} />
+          ? <WorkbookScreen key={workbook.fileId} data={data} workbook={workbook} locateRange={locateRange}
+            assistantDivider={assistantDivider} renderAssistant={renderAssistant} />
           : libraryLoading
             ? <WorkspaceLoading>正在读取已导入文件…</WorkspaceLoading>
             : <section className="data-workspace-empty">

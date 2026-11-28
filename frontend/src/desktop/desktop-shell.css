@@ -1,6 +1,6 @@
 .desktop-shell {
   display: grid;
-  grid-template-columns: 209px minmax(0, 1fr);
+  grid-template-columns: var(--navigation-width) var(--panel-divider-width) minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
 }
@@ -10,8 +10,32 @@
   flex-direction: column;
   min-height: 0;
   padding: 22px 13px 17px;
-  border-inline-end: 1px solid var(--border);
   background: var(--secondary);
+}
+
+.panel-divider {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.panel-divider::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  background: var(--border);
+  content: '';
+}
+
+.panel-divider:is(:hover, :focus-visible, [data-dragging])::before {
+  width: 2px;
+  background: var(--send-blue, #1447e6);
+}
+
+.desktop-shell:has(.panel-divider[data-dragging]) {
+  user-select: none;
 }
 
 .desktop-sidebar .shop-brand { margin-inline: 9px; }
@@ -149,12 +173,7 @@
   border-top: 1px solid var(--border);
 }
 
-@media (max-width: 1170px) {
-  .desktop-shell { grid-template-columns: 169px minmax(0, 1fr); }
-}
-
 @media (max-width: 960px) {
-  .desktop-shell { grid-template-columns: 146px minmax(0, 1fr); }
   .desktop-chat-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "header" "chat";
