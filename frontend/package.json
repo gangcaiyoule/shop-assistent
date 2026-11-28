@@ -12,6 +12,7 @@
     "@base-ui/react": "^1.0.0",
     "@radix-ui/react-slot": "^1.2.3",
     "@shadcn/react": "^0.3.1",
+    "@streamdown/cjk": "^1.0.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
@@ -20,8 +21,8 @@
     "radix-ui": "^1.8.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-markdown": "^10.1.0",
     "react-resizable-panels": "^4.25.1",
+    "streamdown": "^2.8.1",
     "tailwind-merge": "^3.0.0"
   },
   "devDependencies": {
