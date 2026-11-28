@@ -1,5 +1,5 @@
 import type {
-  ChartPayload, CommitImportInput, DataContext, DataReply, DesktopData, ImportPreview,
+  SaveSheetInput, ChartPayload, CommitImportInput, DataContext, DataReply, DesktopData, ImportPreview,
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
 
@@ -36,6 +36,7 @@ export type DesktopChat = {
 export type DesktopAPI = DesktopChat & { data: DesktopData }
 
 export type DataCommand =
+  | { method: 'saveSheet'; input: SaveSheetInput }
   | { method: 'pickWorkbook'; filePath: string }
   | { method: 'listWorkbooks' }
   | { method: 'previewSheet'; input: PreviewSheetInput }

@@ -609,3 +609,58 @@
 @media (prefers-reduced-motion: reduce) {
   .data-workspace .data-spin { animation-duration: 1.5s; }
 }
+
+
+/* Header filtering and cell editing keep the data area uninterrupted. */
+.data-workbook-toolbar { border-bottom: 1px solid #dee3ec; padding-bottom: 0; margin-top: 12px; }
+.data-workbook-toolbar > .data-primary { margin-bottom: 8px; }
+.data-sheet-switcher { min-height: 42px; }
+.data-workbook-heading { margin-bottom: 12px; }
+.data-grid .data-grid-fields th { position: relative; padding-inline-end: 38px; }
+.data-grid .data-grid-fields .data-grid-index { padding: 0 4px; }
+.sheet-column-label { display: block; overflow: hidden; text-overflow: ellipsis; }
+.sheet-column-resize { position: absolute; inset-block: 0; inset-inline-end: 0; width: 6px; cursor: col-resize; touch-action: none; }
+.sheet-column-resize:hover { background: #dce5ff; }
+.sheet-filter-trigger { position: absolute; inset-inline-end: 7px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 22px; height: 24px; color: #53657a; opacity: 0; border-radius: 4px; cursor: pointer; }
+.data-grid .data-grid-fields th:hover .sheet-filter-trigger,
+.sheet-filter-trigger:focus-visible,
+.data-grid th[data-filtered] .sheet-filter-trigger,
+.data-grid th[data-menu-open] .sheet-filter-trigger { opacity: 1; }
+.data-grid th[data-filtered] .sheet-filter-trigger { color: #2450df; }
+.data-grid .data-grid-fields th[data-menu-open], .data-grid .data-grid-letters th[data-selected] { color: #2348b2; background: #eaf0ff; }
+.sheet-filter-trigger:hover { background: #e7ecf5; }
+.sheet-column-menu { z-index: 30; min-width: 240px; max-width: min(360px, calc(100vw - 24px)); padding: 5px; border: 1px solid #dce1e9; border-radius: 9px; background: #fff; color: #192536; box-shadow: 0 2px 6px #182c4620; font-size: 13px; }
+.sheet-menu-label { padding: 9px 10px; color: #546174; font-size: 12px; font-weight: 600; }
+.sheet-menu-option { position: relative; display: flex; align-items: center; min-height: 34px; gap: 8px; border-radius: 4px; padding: 7px 10px 7px 32px; outline: none; cursor: default; user-select: none; overflow-wrap: anywhere; }
+.sheet-menu-option[data-highlighted], .sheet-menu-option[data-state="checked"] { background: #f0f2f5; }
+.sheet-menu-option[data-disabled] { color: #788392; pointer-events: none; }
+.sheet-menu-check { position: absolute; inset-inline-start: 10px; top: 10px; color: #2450df; }
+.sheet-menu-separator { height: 1px; margin: 4px -5px; background: #e4e7ed; }
+.sheet-menu-clear { padding-inline-start: 10px; }
+.sheet-menu-clear svg { color: #647082; }
+.sheet-menu-values { max-height: 264px; overflow-y: auto; overscroll-behavior: contain; }
+.sheet-menu-empty { display: block; padding: 12px; color: #627083; }
+.sheet-menu-search { width: calc(100% - 12px); margin: 2px 6px 6px; padding: 6px 8px; border: 1px solid #dce1e9; border-radius: 4px; font: inherit; outline-color: #2450df; }
+.data-grid td[data-editing] { padding: 0; overflow: visible; background: #eef2ff; }
+.sheet-inline-input { display: block; width: 100%; height: 34px; min-width: 0; margin: 0; padding: 0 11px; border: 0; border-radius: 0; outline: 2px solid #1d49ef; outline-offset: -2px; background: #eef2ff; color: #15368c; font: inherit; font-weight: 600; text-align: inherit; user-select: text; }
+.sheet-inline-input[aria-invalid="true"] { outline-color: #b42318; }
+.sheet-statusbar { justify-content: flex-start; min-height: 42px; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+.sheet-row-count { flex: none; }
+.sheet-status-message { color: #526787; }
+.sheet-status-message:empty { display: none; }
+.sheet-edit-status { display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; color: #53657b; }
+.sheet-edit-status strong { color: #162637; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-edit-status[data-error] { color: #b42318; }
+.sheet-cell-address { padding: 2px 6px; border-radius: 4px; color: #2348b2; background: #eaf0ff; }
+.sheet-edit-shortcuts { display: flex; gap: 14px; flex: none; margin-inline-start: auto; }
+.sheet-edit-shortcuts button { display: inline-flex; align-items: center; gap: 6px; color: #526787; font: inherit; }
+.sheet-edit-shortcuts button:disabled { opacity: .55; }
+.sheet-edit-shortcuts kbd { padding: 1px 4px; border: 1px solid #dce1e9; border-radius: 3px; color: #273b56; background: #fff; font: inherit; }
+.sheet-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; color: #526787; }
+.sheet-active-filters > svg { color: #2450df; }
+.sheet-active-filters button { padding-inline-end: 8px; border-inline-end: 1px solid #d4dce8; font: inherit; }
+.sheet-active-filters button:last-child { padding-inline-end: 0; border-inline-end: 0; }
+.sheet-active-filters strong { color: #284d91; font-weight: 600; }
+.sheet-active-filters button:hover { text-decoration: underline; }
+.sheet-stale-notice { padding: 12px 16px; border: 1px solid #c7ccd4; border-radius: 8px; color: #795020; background: #fff9ee; font-size: 14px; }
+@media (hover: none) { .sheet-filter-trigger { opacity: 1; } }

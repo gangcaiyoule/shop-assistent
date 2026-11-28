@@ -37,6 +37,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const navigationDefault = windowWidth <= 960 ? 146 : windowWidth <= 1170 ? 169 : 209
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
+  const [changedFiles, setChangedFiles] = useState<Set<string>>(() => new Set())
+  const [sheetDirty, setSheetDirty] = useState(false)
   const [page, setPage] = useState<Page>('chat')
   const [library, setLibrary] = useState<WorkbookSummary[]>([])
   const [libraryLoading, setLibraryLoading] = useState(true)
@@ -70,6 +72,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const selectedChart = charts.find(({ chart }) => chart.chartId === openChartId) ?? charts.at(-1)
 
   function openWorkbook(id: string) {
+    if (id !== activeFileId && sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并切换工作簿？')) return
     setActiveFileId(id)
     setLocateRange(null)
     setPage('data')
@@ -88,15 +91,19 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
 
   function describeContext(context: DataContext) {
     const name = findSource(context)?.sheetName ?? '工作表'
-    return context.range ? `${name}!${context.range}` : name
+    if (!context.range && context.rowCount !== undefined) return `${name} · ${context.filters?.length ? '筛选结果' : '全部数据'} · ${context.rowCount} 行`
+    const label = context.range ? `${name}!${context.range}` : name
+    return context.filters?.length ? `${label} · 已应用 ${context.filters.length} 个筛选条件` : label
   }
 
   function openChart(chart: ChartPayload) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
     setOpenChartId(chart.chartId)
     setPage('charts')
   }
 
   function showSource(ref: RangeRef) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并定位数据？')) return
     setActiveFileId(ref.fileId)
     setLocateRange({ ...ref })
     setPage('data')
@@ -128,7 +135,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
               <SidebarMenu>
                 {pages.map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
                   <SidebarMenuButton type="button" isActive={page === id} aria-current={page === id ? 'page' : undefined}
-                    onClick={() => setPage(id)}>
+                    onClick={() => { if (id === page || !sheetDirty || window.confirm('有尚未保存的修改，是否放弃修改并离开？')) setPage(id) }}>
                     <Icon aria-hidden="true" /><span>{label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>)}
@@ -195,8 +202,9 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           </Card>
         </aside>
       </div>}
-      {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} libraryLoading={libraryLoading}
-        locateRange={locateRange} onImported={afterImport}
+      {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
+        locateRange={locateRange} onImported={afterImport} onDirtyChange={setSheetDirty}
+        onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
         windowWidth={windowWidth}
         renderAssistant={(selection, close) => <section className="desktop-data-assistant" aria-label="店知助手">
           <div className="desktop-assistant-heading">
@@ -204,7 +212,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭助手" onClick={close}><X size={16} /></Button>
           </div>
           <div className="desktop-assistant-context">
-            <p>已引用选区</p>
+            <p>已引用数据</p>
             <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{describeContext(selection)}</span>
           </div>
           <DiagnosisChat {...chatProps}
@@ -215,6 +223,11 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         </section>}
       />}
       {page === 'charts' && <ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
+        isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
+          const current = library.find((file) => file.fileId === ref.fileId)?.revision
+          const original = selectedChart.chart.result.revisions?.[ref.fileId]
+          return current && (original ? original !== current : changedFiles.has(ref.fileId))
+        }))}
         resolveSource={findSource} onLocateSource={showSource} onGoToData={() => setPage('data')} />}
     </ResizablePanel>
   </ResizablePanelGroup>

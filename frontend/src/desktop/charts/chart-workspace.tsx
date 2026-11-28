@@ -10,6 +10,7 @@ import './chart-workspace.css'
 
 export type ChartWorkspaceProps = {
   payload: ChartPayload | null
+  isStale?: boolean
   sourceQuestion?: string
   resolveSource: (ref: RangeRef) => { fileName: string; sheetName: string } | undefined
   onLocateSource: (ref: RangeRef) => void
@@ -91,7 +92,8 @@ function ComparisonCard({ comparison, unit }: { comparison: ChartComparison; uni
   </section>
 }
 
-function SourceCard({ sources, metricLabel, resolveSource, onLocateSource }: {
+function SourceCard({ sources, metricLabel, scope, resolveSource, onLocateSource }: {
+  scope?: string
   sources: RangeRef[]
   metricLabel?: string
   resolveSource: ChartWorkspaceProps['resolveSource']
@@ -99,6 +101,7 @@ function SourceCard({ sources, metricLabel, resolveSource, onLocateSource }: {
 }) {
   return <section className="dianzhi-chart-card dianzhi-chart-sidecard" aria-label="数据来源">
     <h2>数据来源</h2>
+    <p className="dianzhi-chart-source-detail">统计范围：{scope || '历史图表未记录筛选条件，请重新生成以确认范围。'}</p>
     {sources.length === 0 ? <p className="dianzhi-chart-source-empty">暂无可回查的数据范围。</p>
       : <ul className="dianzhi-chart-sources">
         {sources.map((ref, index) => {
@@ -120,7 +123,7 @@ function SourceCard({ sources, metricLabel, resolveSource, onLocateSource }: {
   </section>
 }
 
-export function ChartWorkspace({ payload, sourceQuestion, resolveSource, onLocateSource, onGoToData }: ChartWorkspaceProps) {
+export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource, onLocateSource, onGoToData }: ChartWorkspaceProps) {
   const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
   return <section className="dianzhi-chart-workspace" aria-label="分析图表">
     <header className="dianzhi-chart-header"><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</header>
@@ -137,6 +140,7 @@ export function ChartWorkspace({ payload, sourceQuestion, resolveSource, onLocat
             <h1>{model && typeof model !== 'string' ? model.title : payload.spec.title.trim() || '查询图表'}</h1>
             {sourceQuestion && <p><MessageCircle size={15} aria-hidden="true" /><span>来自提问「{sourceQuestion}」</span></p>}
           </div>
+          {isStale && <p className="sheet-stale-notice" role="status">源数据已更新，当前图表为历史结果。请返回经营数据重新生成图表和分析。</p>}
           <div className="dianzhi-chart-grid">
             {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} />
               : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
@@ -147,7 +151,7 @@ export function ChartWorkspace({ payload, sourceQuestion, resolveSource, onLocat
             <aside className="dianzhi-chart-aside">
               {payload.comparison && <ComparisonCard comparison={payload.comparison}
                 unit={payload.comparison.unit || (model && typeof model !== 'string' ? model.unit : '')} />}
-              <SourceCard sources={payload.result.sources}
+              <SourceCard sources={payload.result.sources} scope={payload.result.scope}
                 metricLabel={payload.result.columns.find((column) => column.key === payload.spec.yKey)?.label}
                 resolveSource={resolveSource} onLocateSource={onLocateSource} />
             </aside>
