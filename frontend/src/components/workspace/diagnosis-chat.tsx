@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowDown, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, Square } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
+import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
 import { ToolCallList } from './tool-call-list'
 
 type DiagnosisChatProps = {
@@ -18,6 +19,9 @@ type DiagnosisChatProps = {
   onSend: (question: string) => void
   onCancel?: () => void
   onRestore: () => void
+  onRetry?: (question: ChatMessage) => void
+  onOpenChart?: (chart: ChartPayload, question?: string) => void
+  describeContext?: (context: DataContext) => string
   sending: boolean
   restoring: boolean
   disabled: boolean
@@ -26,7 +30,7 @@ type DiagnosisChatProps = {
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onCancel, onRestore, sending, restoring, disabled, historyError, welcome,
+  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -47,9 +51,13 @@ export function DiagnosisChat({
             {messages.length > 0 && <div className="chat-width message-timeline">
               {messages.map((message, index) => {
                 const question = messages[index - 1]
-                const retry = message === latest && message.error && question?.role === 'user' ? () => onSend(question.text) : undefined
+                const retry = message === latest && message.error && question?.role === 'user'
+                  ? () => onRetry ? onRetry(question) : onSend(question.text)
+                  : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
-                  <ChatTurn message={message} onRetry={retry} disabled={disabled} />
+                  <ChatTurn message={message} onRetry={retry} disabled={disabled}
+                    contextLabel={message.context && describeContext?.(message.context)}
+                    onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
               })}
             </div>}
@@ -64,11 +72,20 @@ export function DiagnosisChat({
   </main>
 }
 
-function ChatTurn({ message, onRetry, disabled }: { message: ChatMessage; onRetry?: () => void; disabled: boolean }) {
+function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
+  message: ChatMessage
+  onRetry?: () => void
+  onOpenChart?: (chart: ChartPayload) => void
+  disabled: boolean
+  contextLabel?: string
+}) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
       <MessageContent>
-        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>{message.text}</BubbleContent></Bubble>
+        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>
+          {contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
+          {message.text}
+        </BubbleContent></Bubble>
       </MessageContent>
     </Message>
   }
@@ -81,12 +98,19 @@ function ChatTurn({ message, onRetry, disabled }: { message: ChatMessage; onRetr
     <MessageContent className="assistant-content">
       {message.text && <div className="assistant-text"><ReactMarkdown skipHtml>{message.text}</ReactMarkdown></div>}
       {message.pending && !message.text && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在查找线索…</p>}
+      {onOpenChart && message.charts?.map((chart) =>
+        <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
+          <ChartNoAxesCombined size={16} aria-hidden="true" />
+          <span>{chart.spec.title}</span>
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      )}
       {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
       {message.error && <div className="message-error" role="alert">
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
       </div>}
-      {!message.pending && !message.text && !message.error && !message.tools?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
+      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
     </MessageContent>
   </Message>
 }

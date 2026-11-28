@@ -1,6 +1,7 @@
 import type { CellValue, ChartPayload, ChartSpec, Period } from '../../../../desktop/data-contract'
+import { collectChartPoints, isDay, isoDay } from '../../../../desktop/chart-points'
 
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
+export { isFiniteNumber } from '../../../../desktop/chart-points'
 const millisecondsPerDay = 86_400_000
 const seriesColors = ['#1447e6', '#32775c', '#8261aa', '#9c642a', '#287990', '#a45372']
 export const baselineColor = '#777f90'
@@ -24,18 +25,10 @@ export type ChartModel = {
   hasGaps: boolean
 }
 
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
 function displayKey(key: CellValue) {
   if (key == null || key === '') return '（空白）'
   if (typeof key === 'boolean') return key ? '是' : '否'
   return String(key)
-}
-
-function isDay(value: CellValue): value is string {
-  return typeof value === 'string' && isoDay.test(value)
 }
 
 function addPeriodDays(categories: Set<CellValue>, period: Period) {
@@ -51,30 +44,10 @@ function addPeriodDays(categories: Set<CellValue>, period: Period) {
 
 export function buildChartModel(payload: ChartPayload): ChartModel | string {
   const { spec, result, comparison } = payload
-  const xColumn = result.columns.find((column) => column.key === spec.xKey)
-  const yColumn = result.columns.find((column) => column.key === spec.yKey)
-  const seriesColumn = result.columns.find((column) => column.key === spec.seriesKey)
-  if (spec.resultId !== result.resultId || !xColumn || !yColumn || (spec.seriesKey && !seriesColumn)) {
-    return '图表需要的字段或查询结果已不可用。'
-  }
   if (spec.type !== 'line' && spec.type !== 'bar') return '当前图表类型不可用。'
-
-  const presentXValues = result.rows.map((row) => row[spec.xKey]).filter((value) => value != null)
-  const dateAxis = xColumn.kind === 'date' || (presentXValues.length > 0 && presentXValues.every(isDay))
-  const categories = new Set<CellValue>()
-  const groups = new Map<CellValue, Map<CellValue, number | null>>()
-
-  for (const row of result.rows) {
-    const x = row[spec.xKey] ?? null
-    if (dateAxis && !isDay(x)) continue
-    const group = spec.seriesKey ? row[spec.seriesKey] ?? null : yColumn.label
-    const values = groups.get(group) ?? new Map<CellValue, number | null>()
-    if (values.has(x)) return '同一横轴位置有多条记录。请先汇总数据，或按另一列拆分序列。'
-    const y = row[spec.yKey]
-    values.set(x, isFiniteNumber(y) ? y : null)
-    groups.set(group, values)
-    categories.add(x)
-  }
+  const points = collectChartPoints(result, spec)
+  if (typeof points === 'string') return points
+  const { xColumn, yColumn, dateAxis, categories, groups } = points
 
   if (dateAxis && comparison) {
     addPeriodDays(categories, comparison.baseline)
@@ -97,8 +70,6 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
         : seriesColors[index % seriesColors.length],
     }
   })
-  if (!series.some(({ values }) => values.some(isFiniteNumber))) return '查询结果中没有可绘制的数值。'
-
   return {
     title: spec.title.trim() || yColumn.label,
     type: spec.type,

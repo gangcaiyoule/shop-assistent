@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChatEvent, DesktopChat } from '../../../desktop/protocol'
+import type { ChatEvent, DesktopAPI, DesktopChat } from '../../../desktop/protocol'
+import type { DataContext } from '../../../desktop/data-contract'
 import { errorMessage } from '@/lib/errors'
 import type { ChatMessage } from '@/lib/conversation'
 
 declare global {
-  interface Window { shopDesktop?: DesktopChat }
+  interface Window { shopDesktop?: DesktopAPI }
 }
 
 export function useDesktopChat(api: DesktopChat) {
@@ -21,8 +22,8 @@ export function useDesktopChat(api: DesktopChat) {
     api.history().then((turns) => {
       if (!mounted) return
       setMessages(turns.flatMap<ChatMessage>((turn, index) => [
-        { id: `saved-question-${index}`, role: 'user', text: turn.question },
-        { id: `saved-answer-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error },
+        { id: `saved-question-${index}`, role: 'user', text: turn.question, context: turn.context },
+        { id: `saved-answer-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts },
       ]))
       setHistoryError(null)
     }).catch((error) => {
@@ -41,7 +42,7 @@ export function useDesktopChat(api: DesktopChat) {
     if (active.current === id) updateAnswer(id, (message) => applyEvent(message, event))
   }), [api])
 
-  async function send(message: string) {
+  async function send(message: string, context?: DataContext) {
     const text = message.trim()
     if (!text || active.current || restoring || historyError) return
     const id = crypto.randomUUID()
@@ -49,11 +50,11 @@ export function useDesktopChat(api: DesktopChat) {
     setSending(true)
     setDraft('')
     setMessages((previous) => [...previous,
-      { id: `question-${id}`, role: 'user', text },
-      { id, role: 'assistant', text: '', tools: [], pending: true },
+      { id: `question-${id}`, role: 'user', text, context },
+      { id, role: 'assistant', text: '', tools: [], pending: true, context },
     ])
     try {
-      await api.send(id, text)
+      await api.send(id, text, context)
     } catch (error) {
       updateAnswer(id, (message) => ({ ...message, error: errorMessage(error, '分析失败').replace(/^Error invoking remote method '[^']+': Error: /, '') }))
     } finally {
@@ -102,6 +103,7 @@ export function useDesktopChat(api: DesktopChat) {
 
 function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
   if (event.type === 'assistant_delta') return { ...message, text: message.text + event.text }
+  if (event.type === 'chart_ready') return { ...message, charts: [...(message.charts ?? []), event.chart] }
   const { type: _type, ...call } = event
   const tools = [...(message.tools ?? [])]
   const index = tools.findIndex((item) => item.call_id === call.call_id)

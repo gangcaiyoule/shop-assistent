@@ -4,6 +4,11 @@ import type { ToolCall } from '@/lib/conversation'
 
 const toolNames: Record<string, string> = {
   calculate: '本地计算命令',
+  describe_workbook: '查看工作簿',
+  read_range: '读取原表选区',
+  query_table: '查询和汇总',
+  compare_periods: '周期对比',
+  create_chart: '生成图表',
 }
 
 type Row = [label: string, value: string]
@@ -76,17 +81,43 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 function summarizeInput(tool: string, value: unknown): Row[] {
-  if (tool !== 'calculate') return []
   const input = record(value)
-  if (typeof input.operation === 'string' && typeof input.left === 'number' && typeof input.right === 'number') {
+  if (tool === 'calculate' && typeof input.operation === 'string' && typeof input.left === 'number' && typeof input.right === 'number') {
     return [['命令', `calculate ${input.operation} ${input.left} ${input.right}`]]
   }
+  if (typeof input.range === 'string') return [['范围', input.range]]
+  if (tool === 'compare_periods') return periodRows(input)
+  if (tool === 'create_chart' && typeof input.title === 'string') return [['标题', input.title]]
   return []
+}
+
+function periodRows(input: Record<string, unknown>): Row[] {
+  const rows: Row[] = []
+  for (const [key, name] of [['baseline', '前期'], ['current', '本期']]) {
+    const period = record(input[key])
+    if (typeof period.from === 'string' && typeof period.to === 'string') rows.push([name, `${period.from} 至 ${period.to}`])
+  }
+  return rows
 }
 
 function summarizeOutput(tool: string, value: unknown): Row[] {
   const output = record(value)
   if (typeof output.error === 'string') return [['错误', output.error]]
   if (tool === 'calculate' && typeof output.value === 'number') return [['结果', String(output.value)]]
+  if (tool === 'describe_workbook' && typeof output.fileName === 'string') return [['文件', output.fileName]]
+  if (tool === 'compare_periods') {
+    const comparison = record(output.comparison)
+    const rows: Row[] = []
+    const unit = typeof comparison.unit === 'string' ? ` ${comparison.unit}` : ''
+    const baseline = record(comparison.baseline)
+    const current = record(comparison.current)
+    if (typeof baseline.total === 'number') rows.push(['前期合计', `${baseline.total}${unit}`])
+    if (typeof current.total === 'number') rows.push(['本期合计', `${current.total}${unit}`])
+    if (typeof comparison.percentChange === 'number') rows.push(['变化', `${comparison.percentChange.toFixed(1)}%`])
+    if (comparison.percentChange === null) rows.push(['变化率', '数据不足或基期为零'])
+    return rows
+  }
+  if (tool === 'create_chart' && typeof output.title === 'string') return [['图表', output.title]]
+  if (typeof output.rowCount === 'number') return [['结果', `${output.rowCount} 行`]]
   return Array.isArray(value) ? [['记录', `${value.length} 条`]] : []
 }

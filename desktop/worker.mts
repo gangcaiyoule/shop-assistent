@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runAgent } from './agent.mjs'
-import { applyEvent, type Reply, type Request, type Turn } from './protocol.js'
+import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
+import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
 
 const parent = process.parentPort
 if (!parent || !process.argv[2]) throw new Error('请从店知应用启动 Agent。')
@@ -11,6 +12,7 @@ const profile = process.argv[2]
 const workspace = join(profile, 'workspace')
 const configDir = join(profile, 'agent-profile')
 const historyFile = join(profile, 'conversation.json')
+const workbooks = createWorkbookStore(profile)
 type Conversation = { sessionId?: string; turns: Turn[] }
 let active: { id: string; controller: AbortController } | undefined
 
@@ -49,6 +51,30 @@ async function archiveConversation() {
   }
 }
 
+function executeData(command: DataCommand): Promise<DataOutput> {
+  switch (command.method) {
+    case 'pickWorkbook': return workbooks.pickWorkbook(command.filePath)
+    case 'listWorkbooks': return workbooks.listWorkbooks()
+    case 'previewSheet': return workbooks.previewSheet(command.input)
+    case 'commitImport': return workbooks.commitImport(command.input)
+    case 'discardPreview': return workbooks.discardPreview(command.input)
+    case 'readSheetPage': return workbooks.readSheetPage(command.input)
+    case 'readRange': return workbooks.readRange(command.input)
+  }
+}
+
+async function handleData(id: string, command: DataCommand) {
+  try {
+    reply({ id, value: { ok: true, data: await executeData(command) } })
+  } catch (error) {
+    const known = error instanceof WorkbookError
+    reply({ id, value: { ok: false, error: {
+      code: known ? error.code : 'READ_FAILED',
+      message: known ? error.message : '无法读取本机数据，请重试。',
+    } } })
+  }
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (active) throw new Error('当前对话正在回复。')
   const controller = new AbortController()
@@ -56,9 +82,10 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   const timeout = setTimeout(() => controller.abort(new Error('等待模型回复超时。')), 180_000)
   try {
     const conversation = await load()
-    const previous = conversation.turns.slice(-12)
-    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false }
-    const sessionId = conversation.sessionId
+    const fileId = request.context?.fileId
+    const previous = conversation.turns.filter((turn) => turn.context?.fileId === fileId).slice(-12)
+    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context: request.context }
+    const sessionId = conversation.turns.at(-1)?.context?.fileId === fileId ? conversation.sessionId : undefined
     conversation.sessionId = undefined
     conversation.turns = [...conversation.turns.slice(-49), turn]
     await save(conversation)
@@ -68,6 +95,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       conversation.sessionId = await runAgent({
         sessionId, workspace, configDir, controller, previous,
         message: request.message,
+        data: request.context ? { context: request.context, store: workbooks } : undefined,
         emit(event) {
           applyEvent(turn, event)
           reply({ runId: request.runId, event })
@@ -96,6 +124,9 @@ async function send(request: Extract<Request, { action: 'send' }>) {
 parent.on('message', async ({ data }: { data: Request }) => {
   try {
     switch (data.action) {
+      case 'data':
+        await handleData(data.id, data.command)
+        return
       case 'history':
         reply({ id: data.id, value: (await load()).turns })
         return
