@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../node_modules/streamdown/dist/*.js";
 
 @theme inline {
   --color-background: var(--background);
@@ -478,6 +479,8 @@ button:disabled, select:disabled { cursor: not-allowed; }
 }
 
 .assistant-text {
+  min-width: 0;
+  max-width: 100%;
   font-size: 15px;
   line-height: 1.75;
   color: var(--ink-soft);
@@ -485,6 +488,46 @@ button:disabled, select:disabled { cursor: not-allowed; }
 }
 
 .assistant-text > * + * { margin-top: 11px; }
+
+.assistant-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.assistant-table-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.assistant-table-scroll table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: .92em;
+  line-height: 1.6;
+}
+
+.assistant-table-scroll :is(th, td) {
+  min-width: 6rem;
+  max-width: 18rem;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.assistant-table-scroll th {
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 650;
+}
+
+.assistant-table-scroll tbody tr:last-child td { border-bottom: 0; }
 
 .assistant-text :is(h1, h2, h3, h4) {
   color: var(--foreground);

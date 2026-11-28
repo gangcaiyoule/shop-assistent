@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
+import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
@@ -96,7 +96,7 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
       <MessageHeader>店知助手</MessageHeader>
     </div>
     <MessageContent className="assistant-content">
-      {message.text && <div className="assistant-text"><ReactMarkdown skipHtml>{message.text}</ReactMarkdown></div>}
+      {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
       {message.pending && !message.text && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在查找线索…</p>}
       {onOpenChart && message.charts?.map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
