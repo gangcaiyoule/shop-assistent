@@ -3,7 +3,13 @@ export type CellKind = 'text' | 'number' | 'date' | 'boolean' | 'mixed' | 'empty
 
 export type SheetRef = { fileId: string; sheetId: string }
 export type RangeRef = SheetRef & { range: string }
-export type DataContext = SheetRef & { range?: string }
+export type SheetFilter = { columnId: string } & (
+  | { op: 'eq' | 'neq' | 'gte' | 'lte' | 'contains'; value: CellValue }
+  | { op: 'in'; value: CellValue[] }
+)
+export type DataContext = SheetRef & { range?: string; filters?: SheetFilter[]; rowCount?: number }
+export type EditCell = { row: number; columnId: string; value: CellValue }
+export type SaveSheetInput = SheetRef & { revision: string; edits: EditCell[] }
 
 export type Column = { id: string; label: string; kind: CellKind }
 export type DataRow = { excelRow: number; values: Record<string, CellValue> }
@@ -18,6 +24,7 @@ export type WorkbookSummary = {
   fileId: string
   fileName: string
   importedAt: string
+  revision?: string
   sheets: SheetSummary[]
 }
 export type ImportPreview = {
@@ -27,6 +34,10 @@ export type ImportPreview = {
   sheets: SheetSummary[]
 }
 export type SheetPage = {
+  revision?: string
+  matchedRows?: number
+  totals?: Record<string, number>
+  choices?: Record<string, CellValue[]>
   sheet: SheetSummary
   columns: Column[]
   rows: DataRow[]
@@ -34,7 +45,7 @@ export type SheetPage = {
 export type SheetImportOptions = { sheetId: string; headerRow: number }
 export type PreviewSheetInput = { previewId: string } & SheetImportOptions
 export type CommitImportInput = { previewId: string; sheets: SheetImportOptions[] }
-export type SheetPageInput = SheetRef & { offset: number; limit: number }
+export type SheetPageInput = SheetRef & { offset: number; limit: number; includeSummary?: boolean; filters?: SheetFilter[] }
 export type PreviewRef = { previewId: string }
 
 export type DataErrorCode = 'INVALID_FILE' | 'PREVIEW_EXPIRED' | 'NOT_FOUND'
@@ -43,6 +54,7 @@ export type DataReply<T> = { ok: true; data: T }
   | { ok: false; error: { code: DataErrorCode; message: string } }
 
 export type DesktopData = {
+  saveSheet(input: SaveSheetInput): Promise<DataReply<WorkbookSummary>>
   pickWorkbook(): Promise<DataReply<ImportPreview | null>>
   previewSheet(input: PreviewSheetInput): Promise<DataReply<SheetPage>>
   commitImport(input: CommitImportInput): Promise<DataReply<WorkbookSummary>>
@@ -53,6 +65,7 @@ export type DesktopData = {
 }
 
 export type WorkbookStore = {
+  saveSheet(input: SaveSheetInput): Promise<WorkbookSummary>
   pickWorkbook(filePath: string): Promise<ImportPreview>
   previewSheet(input: PreviewSheetInput): Promise<SheetPage>
   commitImport(input: CommitImportInput): Promise<WorkbookSummary>
@@ -63,6 +76,8 @@ export type WorkbookStore = {
 }
 
 export type QueryResult = {
+  scope?: string
+  revisions?: Record<string, string>
   resultId: string
   columns: { key: string; label: string; kind: CellKind; unit?: string }[]
   rows: Record<string, CellValue>[]

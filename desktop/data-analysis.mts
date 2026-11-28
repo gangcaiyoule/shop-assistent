@@ -1,3 +1,4 @@
+import { describeFilters, matchesFilters } from './sheet-filters.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type {
@@ -10,11 +11,11 @@ const pageSize = 200
 const maxScanRows = 50_000
 const columnId = z.string().regex(/^[A-Z]{1,3}$/).describe('工作簿中的列字母，例如 A、D 或 AA')
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('日期 YYYY-MM-DD')
-const filter = z.object({
-  columnId,
-  op: z.enum(['eq', 'neq', 'gte', 'lte', 'contains']),
-  value: z.union([z.string().max(250), z.number(), z.boolean(), z.null()]),
-})
+const filterValue = z.union([z.string().max(32767), z.number(), z.boolean(), z.null()])
+const filter = z.discriminatedUnion('op', [
+  z.object({ columnId, op: z.enum(['eq', 'neq', 'gte', 'lte', 'contains']), value: filterValue }),
+  z.object({ columnId, op: z.literal('in'), value: z.array(filterValue).max(500) }),
+])
 const filters = z.array(filter).max(12).optional()
 const dateWindow = z.object({ from: isoDate, to: isoDate })
 const range = z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,6}(?::[A-Z]{1,3}[1-9]\d{0,6})?$/)
@@ -58,19 +59,6 @@ function getColumn(columns: Column[], id: string) {
 
 function valueAt(row: DataRow, id: string) {
   return row.values[id] ?? null
-}
-
-function matches(row: DataRow, filters: Filter[]) {
-  return filters.every(({ columnId, op, value }) => {
-    const actual = valueAt(row, columnId)
-    if (op === 'eq') return actual === value
-    if (op === 'neq') return actual !== value
-    if (op === 'contains') return typeof actual === 'string' && typeof value === 'string' && actual.includes(value)
-    if (typeof actual === 'number' && typeof value === 'number' || typeof actual === 'string' && typeof value === 'string') {
-      return op === 'gte' ? actual >= value : actual <= value
-    }
-    return false
-  })
 }
 
 function sourcesFor(sheet: SheetRef, columns: Column[], rows: DataRow[]): RangeRef[] {
@@ -163,7 +151,7 @@ export async function queryTable(
   const filtered = page.rows.filter((row) =>
     row.excelRow > page.sheet.headerRow
       && Object.values(row.values).some((value) => value !== null && value !== '')
-      && matches(row, selectedFilters),
+      && matchesFilters(row, selectedFilters),
   )
   const groups = groupBy.length === 0 ? [{ keys: [], rows: filtered }] : groupedRows(filtered, groupBy)
   const computed = groups.map((group) => ({ keys: group.keys, ...summarizeMetric(group.rows, input.metric) }))
@@ -172,6 +160,8 @@ export async function queryTable(
     : (a, b) => compareGroupKeys(a.keys, b.keys))
   const result: QueryResult = {
     resultId: randomUUID(),
+    revisions: page.revision ? { [sheet.fileId]: page.revision } : undefined,
+    scope: describeFilters(columns, selectedFilters),
     columns: [
       ...groupColumns.map(({ id, label, kind }) => ({ key: id, label, kind })),
       { key: 'value', label: metricColumn ? `${metricColumn.label}合计` : '记录数', kind: 'number', unit: unitFor(metricColumn) },
@@ -232,7 +222,8 @@ export async function comparePeriods(
 ) {
   const baselineDates = calendar(input.baseline)
   const currentDates = calendar(input.current)
-  const { columns, rows } = await loadRows(store, sheet, signal)
+  const page = await loadRows(store, sheet, signal)
+  const { columns, rows } = page
   signal.throwIfAborted()
   const dateColumn = getColumn(columns, input.dateColumnId)
   const metricColumn = getColumn(columns, input.valueColumnId)
@@ -245,7 +236,7 @@ export async function comparePeriods(
   const afterDays = new Set(currentDates)
   const matched = rows.filter((row) => {
     const date = valueAt(row, input.dateColumnId)
-    return typeof date === 'string' && (beforeDays.has(date) || afterDays.has(date)) && matches(row, selectedFilters)
+    return typeof date === 'string' && (beforeDays.has(date) || afterDays.has(date)) && matchesFilters(row, selectedFilters)
   })
   function compare(rows: DataRow[]) {
     const before = readPeriod(input.baseline, baselineDates, rows.filter((row) => beforeDays.has(String(valueAt(row, input.dateColumnId)))), input.dateColumnId, metric)
@@ -258,6 +249,8 @@ export async function comparePeriods(
     : []
   const result: QueryResult = {
     resultId: randomUUID(),
+    revisions: page.revision ? { [sheet.fileId]: page.revision } : undefined,
+    scope: describeFilters(columns, selectedFilters),
     columns: [
       { key: 'date', label: dateColumn.label, kind: 'date' },
       { key: 'value', label: metricColumn.label, kind: 'number', unit },

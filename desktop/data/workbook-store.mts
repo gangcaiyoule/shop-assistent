@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { link, mkdir, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import type {
+  SaveSheetInput,
   CommitImportInput,
   DataErrorCode,
   ImportPreview,
@@ -15,6 +16,11 @@ import type {
   WorkbookSummary,
 } from '../data-contract.js'
 import { readWorkbook, WorkbookError, type WorkbookReader } from './workbook-reader.mjs'
+
+import { matchesFilters } from '../sheet-filters.js'
+import { editedWorkbook } from './workbook-edit.mjs'
+
+const revisionOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 export { WorkbookError }
 
@@ -96,6 +102,7 @@ async function loadSnapshot(filePath: string, code: DataErrorCode): Promise<Work
 
 class LocalWorkbookStore implements WorkbookStore {
   private readonly root: string
+  private readonly saving = new Set<string>()
   private readonly previews = new Map<string, PendingImport>()
   private readonly opened = new Map<string, Promise<SavedImport>>()
 
@@ -145,6 +152,7 @@ class LocalWorkbookStore implements WorkbookStore {
       fileId: randomUUID(),
       fileName: pending.fileName,
       importedAt: new Date().toISOString(),
+      revision: revisionOf(pending.bytes),
       sheets: input.sheets.map(({ sheetId, headerRow }) => requireSheet(pending.workbook, sheetId).summary(headerRow)),
     }
     pending.saving = true
@@ -181,12 +189,66 @@ class LocalWorkbookStore implements WorkbookStore {
 
   async readSheetPage(input: SheetPageInput) {
     const { sheet, headerRow } = await this.openSheet(input)
-    return sheet.page(headerRow, input.offset, input.limit)
+    const { summary } = await this.openImported(input.fileId)
+    if (!input.includeSummary && !input.filters?.length) return { ...sheet.page(headerRow, input.offset, input.limit), revision: summary.revision }
+    if (sheet.summary(headerRow).rowCount > 50_000) {
+      if (input.filters?.length) throw new WorkbookError('INVALID_RANGE', '筛选暂支持不超过 50,000 行的工作表。')
+      return { ...sheet.page(headerRow, input.offset, input.limit), revision: summary.revision }
+    }
+    const all = []
+    const count = sheet.summary(headerRow).rowCount
+    for (let offset = 0; offset < count; offset += 200) all.push(...sheet.page(headerRow, offset, 200).rows)
+    const filtered = all.filter((row) => matchesFilters(row, input.filters))
+    const page = sheet.page(headerRow, 0, 1)
+    const totals: Record<string, number> = {}
+    const choices: NonNullable<typeof page.choices> = {}
+    for (const column of page.columns) {
+      choices[column.id] = [...new Set(all.map((row) => row.values[column.id]))].slice(0, 500)
+      if (column.kind === 'number') totals[column.id] = filtered.reduce((total, row) => total + (typeof row.values[column.id] === 'number' ? row.values[column.id] as number : 0), 0)
+    }
+    return { ...page, rows: filtered.slice(input.offset, input.offset + input.limit), matchedRows: filtered.length, totals, choices, revision: summary.revision }
   }
 
   async readRange(input: RangeRef) {
     const { sheet, headerRow } = await this.openSheet(input)
-    return sheet.range(headerRow, input.range)
+    return { ...sheet.range(headerRow, input.range), revision: (await this.openImported(input.fileId)).summary.revision }
+  }
+
+  async saveSheet(input: SaveSheetInput): Promise<WorkbookSummary> {
+    if (this.saving.has(input.fileId)) throw new WorkbookError('WRITE_FAILED', '工作簿正在保存，请稍后重试。')
+    this.saving.add(input.fileId)
+    let temporary: string | undefined
+    try {
+      const { summary } = await this.openImported(input.fileId)
+      const sheet = summary.sheets.find((entry) => entry.sheetId === input.sheetId)
+      if (!sheet) throw new WorkbookError('NOT_FOUND', '找不到这张工作表。')
+      const directory = join(this.root, input.fileId)
+      const path = join(directory, 'workbook.xlsx')
+      const bytes = await readFile(path)
+      if (revisionOf(bytes) !== input.revision) throw new WorkbookError('WRITE_FAILED', '数据已发生变化，请刷新表格后重新编辑。')
+      const edited = await editedWorkbook(bytes, sheet, input)
+      const workbook = await readWorkbook(edited)
+      // Preserve the import bytes once; all future saves only replace the working copy.
+      const backup = join(directory, randomUUID() + '.backup.tmp')
+      try {
+        await writeFile(backup, bytes, { flag: 'wx' })
+        try { await link(backup, join(directory, 'original.xlsx')) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      } finally { await rm(backup, { force: true }).catch(() => undefined) }
+      temporary = join(directory, randomUUID() + '.tmp')
+      await writeFile(temporary, edited, { flag: 'wx' })
+      await rename(temporary, path)
+      temporary = undefined
+      const updated = { ...summary, revision: revisionOf(edited), sheets: summary.sheets.map((entry) => requireSheet(workbook, entry.sheetId).summary(entry.headerRow)) }
+      this.cache(input.fileId, Promise.resolve({ summary: updated, workbook }))
+      return updated
+    } catch (error) {
+      if (error instanceof WorkbookError) throw error
+      throw new WorkbookError('WRITE_FAILED', '保存失败，修改仍保留在编辑区，请重试。', error)
+    } finally {
+      this.saving.delete(input.fileId)
+      if (temporary) await rm(temporary, { force: true }).catch(() => undefined)
+    }
   }
 
   private requirePreview(previewId: string) {
@@ -222,7 +284,7 @@ class LocalWorkbookStore implements WorkbookStore {
       const source = await readFile(join(this.root, fileId, 'manifest.json'), 'utf8')
       const summary = manifestSchema.parse(JSON.parse(source))
       if (summary.fileId !== fileId) throw new Error('Workbook manifest ID mismatch')
-      return summary
+      return { ...summary, revision: revisionOf(await readFile(join(this.root, fileId, 'workbook.xlsx'))) }
     } catch (error) {
       if (isMissing(error)) throw new WorkbookError('NOT_FOUND', '找不到这份已导入的工作簿。', error)
       throw new WorkbookError('READ_FAILED', '无法读取工作簿的导入记录。', error)
@@ -241,7 +303,7 @@ class LocalWorkbookStore implements WorkbookStore {
   private async loadImported(fileId: string): Promise<SavedImport> {
     const summary = await this.readManifest(fileId)
     const { workbook } = await loadSnapshot(join(this.root, fileId, 'workbook.xlsx'), 'READ_FAILED')
-    return { summary, workbook }
+    return { summary: { ...summary, sheets: summary.sheets.map((sheet) => requireSheet(workbook, sheet.sheetId).summary(sheet.headerRow)) }, workbook }
   }
 
   private async openImported(fileId: string) {

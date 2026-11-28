@@ -1,3 +1,4 @@
+import { matchesFilters } from './sheet-filters.js'
 import { randomUUID } from 'node:crypto'
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
@@ -64,6 +65,11 @@ export async function createDataTools(store: WorkbookStore, context: DataContext
     })
   }
 
+  function withContext<T extends { sheetId?: string; filters?: import('./data-contract.js').SheetFilter[]; range?: string }>(input: T): T {
+    if (input.sheetId && input.sheetId !== context.sheetId) return input
+    return { ...input, range: input.range ?? context.range, filters: [...(context.filters ?? []), ...(input.filters ?? [])] }
+  }
+
   function registerResult(result: QueryResult, comparison?: ChartComparison) {
     resultCache.set(result.resultId, { result, comparison })
     return {
@@ -73,6 +79,7 @@ export async function createDataTools(store: WorkbookStore, context: DataContext
       sample: result.rows.slice(0, 12).map((row) =>
         Object.fromEntries(Object.entries(row).map(([key, value]) => [key, shorten(value)])),
       ),
+      scope: result.scope,
       sources: result.sources.slice(0, 10).map((source) => source.range),
     }
   }
@@ -94,15 +101,26 @@ export async function createDataTools(store: WorkbookStore, context: DataContext
       const range = input.range ?? (input.sheetId === undefined || input.sheetId === context.sheetId ? context.range : undefined)
       if (!range) throw new Error('请指定要读取的单元格范围。')
       const page = await store.readRange({ ...chooseSheet(input.sheetId), range })
-      const sample = sampleRows(page, 16)
-      return { range, rowCount: page.rows.length, columnCount: page.columns.length, ...sample }
+      let scoped = page
+      if ((!input.sheetId || input.sheetId === context.sheetId) && context.filters?.length && page.rows.length) {
+        let fullRows = page.rows
+        if (context.filters.some((filter) => !page.columns.some((column) => column.id === filter.columnId))) {
+          let lastColumn = ''
+          for (let n = page.sheet.columnCount; n > 0; n = Math.floor((n - 1) / 26)) lastColumn = String.fromCharCode(65 + (n - 1) % 26) + lastColumn
+          fullRows = (await store.readRange({ ...chooseSheet(input.sheetId), range: `A${page.rows[0].excelRow}:${lastColumn}${page.rows.at(-1)!.excelRow}` })).rows
+        }
+        const visible = new Set(fullRows.filter((row) => matchesFilters(row, context.filters)).map((row) => row.excelRow))
+        scoped = { ...page, rows: page.rows.filter((row) => visible.has(row.excelRow)) }
+      }
+      const sample = sampleRows(scoped, 16)
+      return { range, rowCount: scoped.rows.length, columnCount: page.columns.length, filters: context.filters, ...sample }
     }),
     tracked('query_table', '用列字母筛选并分组。支持记录数或数值求和，可选 A1 范围和排序。返回本机结果 ID 和少量样例。', queryTableSchema, async (input) => {
-      const { result, ...summary } = await queryTable(store, chooseSheet(input.sheetId), input, signal)
+      const { result, ...summary } = await queryTable(store, chooseSheet(input.sheetId), withContext(input), signal)
       return { ...registerResult(result), ...summary }
     }),
     tracked('compare_periods', '对指定日期列与数值列比较两段含端点的日期区间。可按列筛选和按一个维度拆分。返回覆盖、差值、变化率和每日趋势的结果 ID。', comparePeriodsSchema, async (input) => {
-      const { result, comparison, grouped } = await comparePeriods(store, chooseSheet(input.sheetId), input, signal)
+      const { result, comparison, grouped } = await comparePeriods(store, chooseSheet(input.sheetId), withContext(input), signal)
       return { ...registerResult(result, comparison), comparison, grouped: grouped.slice(0, 25) }
     }),
     tracked('create_chart', '基于本轮本机查询的 resultId 生成折线图或柱状图。xKey、yKey、seriesKey 使用结果列 key。周期趋势通常使用 date、value、period。', z.object({
@@ -134,6 +152,7 @@ export async function createDataTools(store: WorkbookStore, context: DataContext
     sheet: currentSheet.name,
     sheetId: currentSheet.sheetId,
     range: context.range,
+    filters: context.filters,
   })
   return { tools, promptContext }
 }

@@ -61,7 +61,7 @@ export function dataMessage(error: unknown, fallback: string) {
   return error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') || fallback
 }
 
-export function useDataRequest<T>(request: (() => Promise<DataReply<T>>) | null) {
+export function useDataRequest<T>(request: (() => Promise<DataReply<T>>) | null, keepPrevious = false) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{
     request: () => Promise<DataReply<T>>
@@ -91,7 +91,7 @@ export function useDataRequest<T>(request: (() => Promise<DataReply<T>>) | null)
 
   const current = result?.request === request && result.attempt === attempt ? result : null
   return {
-    value: current?.value,
+    value: current?.value ?? (keepPrevious ? result?.value : undefined),
     error: current?.error,
     loading: request !== null && current === null,
     retry: () => setAttempt((value) => value + 1),

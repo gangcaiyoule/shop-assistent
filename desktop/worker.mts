@@ -53,6 +53,9 @@ async function archiveConversation() {
 
 function executeData(command: DataCommand): Promise<DataOutput> {
   switch (command.method) {
+    case 'saveSheet':
+      if (active) throw new WorkbookError('WRITE_FAILED', '助手正在分析，请先停止回复再保存修改。')
+      return workbooks.saveSheet(command.input)
     case 'pickWorkbook': return workbooks.pickWorkbook(command.filePath)
     case 'listWorkbooks': return workbooks.listWorkbooks()
     case 'previewSheet': return workbooks.previewSheet(command.input)

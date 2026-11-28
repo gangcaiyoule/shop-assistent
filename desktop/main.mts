@@ -15,16 +15,23 @@ const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject:
 const id = z.string().min(1).max(128)
 const sheetRef = z.object({ fileId: id, sheetId: id })
 const rangeAddress = z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,6}(?::[A-Z]{1,3}[1-9]\d{0,6})?$/i)
-const contextSchema = sheetRef.extend({ range: rangeAddress.optional() }).optional()
+const cellValue = z.union([z.string().max(32767), z.number(), z.boolean(), z.null()])
+const filterColumn = z.string().regex(/^[A-Z]{1,3}$/)
+const sheetFilters = z.array(z.discriminatedUnion('op', [
+  z.object({ columnId: filterColumn, op: z.enum(['eq', 'neq', 'gte', 'lte', 'contains']), value: cellValue }),
+  z.object({ columnId: filterColumn, op: z.literal('in'), value: z.array(cellValue).max(500) }),
+])).max(12).optional()
+const contextSchema = sheetRef.extend({ range: rangeAddress.optional(), filters: sheetFilters, rowCount: z.number().int().nonnegative().optional() }).optional()
 const sheetOptions = z.object({ sheetId: id, headerRow: z.number().int().min(1).max(1_048_576) })
 const dataRequest = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('saveSheet'), input: sheetRef.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/), edits: z.array(z.object({ row: z.number().int().positive(), columnId: z.string().regex(/^[A-Z]{1,3}$/), value: cellValue })).min(1).max(1000) }) }),
   z.object({ method: z.literal('pickWorkbook') }),
   z.object({ method: z.literal('listWorkbooks') }),
   z.object({ method: z.literal('previewSheet'), input: sheetOptions.extend({ previewId: id }) }),
   z.object({ method: z.literal('commitImport'), input: z.object({ previewId: id, sheets: z.array(sheetOptions).min(1).max(256) }) }),
   z.object({ method: z.literal('discardPreview'), input: z.object({ previewId: id }) }),
   z.object({ method: z.literal('readSheetPage'), input: sheetRef.extend({
-    offset: z.number().int().min(0).max(1_048_575), limit: z.number().int().min(1).max(200),
+    includeSummary: z.boolean().optional(), filters: sheetFilters, offset: z.number().int().min(0).max(1_048_575), limit: z.number().int().min(1).max(200),
   }) }),
   z.object({ method: z.literal('readRange'), input: sheetRef.extend({ range: rangeAddress }) }),
 ])

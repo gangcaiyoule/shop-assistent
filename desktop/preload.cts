@@ -12,6 +12,7 @@ const api: DesktopAPI = {
     return () => ipcRenderer.removeListener('chat:event', receive)
   },
   data: {
+    saveSheet: (input) => ipcRenderer.invoke('data:request', { method: 'saveSheet', input }),
     pickWorkbook: () => ipcRenderer.invoke('data:request', { method: 'pickWorkbook' }),
     listWorkbooks: () => ipcRenderer.invoke('data:request', { method: 'listWorkbooks' }),
     previewSheet: (input) => ipcRenderer.invoke('data:request', { method: 'previewSheet', input }),
