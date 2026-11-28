@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, LoaderCircle, MessageCircle, Scan, Table2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import type { DesktopData, ImportPreview, RangeRef, SheetImportOptions, WorkbookSummary } from '../../../../desktop/data-contract'
+import { dividerTargetSize, usePanelWidth } from '../use-panel-width'
 import { boundsOf, dataMessage, excelRangeOf, selectionFromRange, useDataRequest, type CellAddress, type CellSelection } from './data-model'
 import { SheetGrid } from './sheet-grid'
 import { WorkbookImport } from './workbook-import'
@@ -13,11 +15,12 @@ export type DataWorkspaceProps = {
   libraryLoading?: boolean
   locateRange: RangeRef | null
   onImported: (workbook: WorkbookSummary) => void
-  assistantDivider: ReactNode
+  windowWidth: number
   renderAssistant: (selection: RangeRef, close: () => void) => ReactNode
 }
 
 const pageSize = 40
+const assistantPanelId = 'data-assistant-panel'
 const countFormat = new Intl.NumberFormat('zh-CN')
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 
@@ -30,11 +33,11 @@ function WorkspaceLoading({ children }: { children: ReactNode }) {
   return <p className="data-inline-state" role="status"><LoaderCircle className="data-spin" aria-hidden="true" />{children}</p>
 }
 
-function WorkbookScreen({ data, workbook, locateRange, assistantDivider, renderAssistant }: {
+function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssistant }: {
   data: DesktopData
   workbook: WorkbookSummary
   locateRange: RangeRef | null
-  assistantDivider: ReactNode
+  windowWidth: number
   renderAssistant: DataWorkspaceProps['renderAssistant']
 }) {
   const [view, setView] = useState<{
@@ -44,6 +47,8 @@ function WorkbookScreen({ data, workbook, locateRange, assistantDivider, renderA
     reveal: CellAddress | null
   }>({ sheetId: workbook.sheets[0]?.sheetId, offset: 0, selection: null, reveal: null })
   const [assistant, setAssistant] = useState<RangeRef | null>(null)
+  const assistantOverlay = windowWidth <= 1000
+  const width = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', Math.min(320, Math.max(270, Math.round(windowWidth * 0.23))))
   const [locationError, setLocationError] = useState<string | null>(null)
   const handledLocation = useRef<RangeRef | null>(null)
   const sheet = workbook.sheets.find((item) => item.sheetId === view.sheetId) ?? workbook.sheets[0]
@@ -100,7 +105,7 @@ function WorkbookScreen({ data, workbook, locateRange, assistantDivider, renderA
     setView((current) => ({ ...current, offset, reveal: null }))
   }
 
-  return <div className="data-workspace-body" data-assistant={Boolean(assistant) || undefined}>
+  const workbookContent = (
     <section className="data-workbook" aria-label="工作簿">
       <div className="data-workbook-heading">
         <span className="data-file-mark"><FileSpreadsheet size={22} aria-hidden="true" /></span>
@@ -167,16 +172,27 @@ function WorkbookScreen({ data, workbook, locateRange, assistantDivider, renderA
         {!page.loading && !page.error && !page.value && <p className="data-inline-state">暂无可查看的工作表。</p>}
       </div>
     </section>
+  )
+
+  return <ResizablePanelGroup className="data-workspace-body" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={width.saveWidth}>
+    <ResizablePanel minSize={assistant && !assistantOverlay ? '400px' : undefined} style={{ overflow: 'hidden' }}>
+      {workbookContent}
+    </ResizablePanel>
     {assistant && <>
-      {assistantDivider}
-      <aside className="data-workspace-assistant" id="data-assistant" aria-label="店知助手">
-        {renderAssistant(assistant, () => setAssistant(null))}
-      </aside>
+      <ResizableHandle className="desktop-resize-handle" elementRef={width.handleRef} hidden={assistantOverlay} disabled={assistantOverlay}
+        aria-label="调整助手栏宽度" disableDoubleClick />
+      <ResizablePanel id={assistantPanelId} defaultSize={width.defaultSize}
+        minSize={assistantOverlay ? '0px' : '270px'} maxSize={assistantOverlay ? '0px' : '600px'}
+        groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'visible' }}>
+        <aside className="data-workspace-assistant" id="data-assistant" aria-label="店知助手" data-overlay={assistantOverlay || undefined}>
+          {renderAssistant(assistant, () => setAssistant(null))}
+        </aside>
+      </ResizablePanel>
     </>}
-  </div>
+  </ResizablePanelGroup>
 }
 
-export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onImported, assistantDivider, renderAssistant }: DataWorkspaceProps) {
+export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onImported, windowWidth, renderAssistant }: DataWorkspaceProps) {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [busy, setBusy] = useState<'pick' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -279,7 +295,7 @@ export function DataWorkspace({ data, workbook, libraryLoading, locateRange, onI
         {error && !preview && <p className="data-inline-error data-workspace-error" role="alert"><AlertCircle aria-hidden="true" />{error}</p>}
         {workbook
           ? <WorkbookScreen key={workbook.fileId} data={data} workbook={workbook} locateRange={locateRange}
-            assistantDivider={assistantDivider} renderAssistant={renderAssistant} />
+            windowWidth={windowWidth} renderAssistant={renderAssistant} />
           : libraryLoading
             ? <WorkspaceLoading>正在读取已导入文件…</WorkspaceLoading>
             : <section className="data-workspace-empty">
