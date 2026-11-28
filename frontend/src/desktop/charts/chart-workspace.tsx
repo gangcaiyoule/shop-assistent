@@ -1,0 +1,158 @@
+import { useMemo } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Info, MessageCircle, Table2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
+import {
+  buildChartModel, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
+} from './chart-model'
+import { ChartPlot } from './chart-plot'
+import './chart-workspace.css'
+
+export type ChartWorkspaceProps = {
+  payload: ChartPayload | null
+  sourceQuestion?: string
+  resolveSource: (ref: RangeRef) => { fileName: string; sheetName: string } | undefined
+  onLocateSource: (ref: RangeRef) => void
+  onGoToData: () => void
+}
+
+function PlotCard({ model, comparison }: { model: ChartModel; comparison?: ChartComparison }) {
+  const first = model.categories[0]
+  const last = model.categories.at(-1)
+  let coordinates = `按${model.xLabel}查看`
+  if (model.dateAxis) coordinates = first === last ? first : `${first} 至 ${last}`
+  return <figure className="dianzhi-chart-card dianzhi-chart-figure">
+    <div className="dianzhi-chart-figure-heading">
+      <div>
+        <h2>{model.yLabel}</h2>
+        <p>{coordinates}</p>
+      </div>
+      {model.series.length > 1 && <ul className="dianzhi-chart-legend" aria-label="图例">
+        {model.series.map((series, index) => <li key={index}>
+          <span aria-hidden="true" style={{ backgroundColor: series.color }} />
+          {series.name}
+        </li>)}
+      </ul>}
+    </div>
+    <ChartPlot model={model} comparison={comparison} />
+    <figcaption className="dianzhi-chart-caption">
+      <span><Info size={14} aria-hidden="true" />按{model.xLabel}展示{model.yLabel}</span>
+      {model.hasGaps && <span>缺少数值的位置留空</span>}
+    </figcaption>
+  </figure>
+}
+
+function PeriodSummary({ period, name, unit, scale, current }: {
+  period: Period
+  name: string
+  unit: string
+  scale: number | null
+  current?: boolean
+}) {
+  const ratio = scale !== null && isFiniteNumber(period.total) ? period.total / (scale || 1) : null
+  return <div className="dianzhi-chart-period">
+    <div className="dianzhi-chart-period-row">
+      <span>{name} · {periodDates(period)}</span>
+      <strong>{isFiniteNumber(period.total) ? formatValue(period.total, unit) : '无数值'}</strong>
+    </div>
+    {ratio !== null && <div className="dianzhi-chart-period-track" aria-hidden="true">
+      <div className={current ? 'is-current' : undefined} style={{ width: `${ratio * 100}%` }} />
+    </div>}
+    <p className="dianzhi-chart-coverage">覆盖 {period.daysPresent}/{period.daysExpected} 天</p>
+  </div>
+}
+
+function ComparisonCard({ comparison, unit }: { comparison: ChartComparison; unit: string }) {
+  const { baseline, current, absoluteChange, percentChange } = comparison
+  const scale = isFiniteNumber(baseline.total) && isFiniteNumber(current.total)
+    && baseline.total >= 0 && current.total >= 0 ? Math.max(baseline.total, current.total) : null
+  const change = isFiniteNumber(absoluteChange) ? absoluteChange : isFiniteNumber(percentChange) ? percentChange : null
+  const tone = change === null || change === 0 ? 'neutral' : change < 0 ? 'down' : 'up'
+  const ChangeIcon = tone === 'down' ? ArrowDown : tone === 'up' ? ArrowUp : null
+  const parts = [
+    isFiniteNumber(absoluteChange) ? formatChange(absoluteChange, unit) : '',
+    isFiniteNumber(percentChange) ? formatPercentChange(percentChange) : '',
+  ].filter(Boolean)
+  return <section className="dianzhi-chart-card dianzhi-chart-sidecard" aria-label="周期对比">
+    <h2>周期对比</h2>
+    <PeriodSummary period={baseline} name={`前 ${baseline.daysExpected} 天`} unit={unit} scale={scale} />
+    <PeriodSummary period={current} name={`后 ${current.daysExpected} 天`} unit={unit} scale={scale} current />
+    <div className="dianzhi-chart-delta">
+      <span>较前期</span>
+      <strong data-tone={tone}>
+        {ChangeIcon && <ChangeIcon size={14} aria-hidden="true" />}
+        {parts.length ? parts.join(' · ') : '暂无完整周期差异'}
+      </strong>
+    </div>
+    {parts.length === 0 && <p className="dianzhi-chart-comparison-note">上方数值为现有记录小计。</p>}
+    {absoluteChange !== null && percentChange === null && <p className="dianzhi-chart-comparison-note">
+      {baseline.total === 0 ? '前期为 0，无法计算变化率。' : '变化率不可用。'}
+    </p>}
+  </section>
+}
+
+function SourceCard({ sources, metricLabel, resolveSource, onLocateSource }: {
+  sources: RangeRef[]
+  metricLabel?: string
+  resolveSource: ChartWorkspaceProps['resolveSource']
+  onLocateSource: ChartWorkspaceProps['onLocateSource']
+}) {
+  return <section className="dianzhi-chart-card dianzhi-chart-sidecard" aria-label="数据来源">
+    <h2>数据来源</h2>
+    {sources.length === 0 ? <p className="dianzhi-chart-source-empty">暂无可回查的数据范围。</p>
+      : <ul className="dianzhi-chart-sources">
+        {sources.map((ref, index) => {
+          const source = resolveSource(ref)
+          return <li key={index}>
+            <span className="dianzhi-chart-source-name"><FileSpreadsheet size={16} aria-hidden="true" /><strong>{source?.fileName || '原工作簿'}</strong></span>
+            <span className="dianzhi-chart-source-detail">{source?.sheetName ? `${source.sheetName} · ` : ''}{ref.range}</span>
+            {metricLabel && <span className="dianzhi-chart-source-detail">指标列：{metricLabel}</span>}
+            <Button type="button" variant="outline" className="dianzhi-chart-locate"
+              aria-label={sources.length > 1 ? `在原表中定位 ${source?.sheetName || ''} ${ref.range}` : undefined}
+              onClick={() => onLocateSource(ref)}>
+              <Table2 aria-hidden="true" />
+              <span>在原表中定位</span>
+              <ArrowRight aria-hidden="true" />
+            </Button>
+          </li>
+        })}
+      </ul>}
+  </section>
+}
+
+export function ChartWorkspace({ payload, sourceQuestion, resolveSource, onLocateSource, onGoToData }: ChartWorkspaceProps) {
+  const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
+  return <section className="dianzhi-chart-workspace" aria-label="分析图表">
+    <header className="dianzhi-chart-header"><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</header>
+    <div className="dianzhi-chart-scroll">
+      {!payload
+        ? <div className="dianzhi-chart-empty">
+          <div className="dianzhi-chart-empty-icon"><ChartNoAxesCombined size={24} aria-hidden="true" /></div>
+          <h1>还没有分析图表</h1>
+          <p>在经营数据中选一段表格，再请助手绘制图表。</p>
+          <Button type="button" variant="outline" onClick={onGoToData}>前往经营数据<ArrowRight aria-hidden="true" /></Button>
+        </div>
+        : <div className="dianzhi-chart-content">
+          <div className="dianzhi-chart-intro">
+            <h1>{model && typeof model !== 'string' ? model.title : payload.spec.title.trim() || '查询图表'}</h1>
+            {sourceQuestion && <p><MessageCircle size={15} aria-hidden="true" /><span>来自提问「{sourceQuestion}」</span></p>}
+          </div>
+          <div className="dianzhi-chart-grid">
+            {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} />
+              : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
+                <div className="dianzhi-chart-empty-icon"><CircleAlert size={23} aria-hidden="true" /></div>
+                <h2>无法显示图表</h2>
+                <p>{model || '暂时没有可绘制的数据。'}</p>
+              </div>}
+            <aside className="dianzhi-chart-aside">
+              {payload.comparison && <ComparisonCard comparison={payload.comparison}
+                unit={payload.comparison.unit || (model && typeof model !== 'string' ? model.unit : '')} />}
+              <SourceCard sources={payload.result.sources}
+                metricLabel={payload.result.columns.find((column) => column.key === payload.spec.yKey)?.label}
+                resolveSource={resolveSource} onLocateSource={onLocateSource} />
+            </aside>
+          </div>
+        </div>}
+    </div>
+  </section>
+}

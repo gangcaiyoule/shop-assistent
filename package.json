@@ -1,12 +1,28 @@
 {
   "name": "shop-assistent",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "店知桌面客户端",
+  "private": true,
+  "main": "desktop-dist/main.mjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
+    "desktop:start": "npm run desktop:build && electron .",
+    "desktop:pack": "npm run desktop:build && electron-builder --win --x64"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC"
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.318",
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "saxes": "5.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0",
+    "typescript": "6.0.3"
+  }
 }

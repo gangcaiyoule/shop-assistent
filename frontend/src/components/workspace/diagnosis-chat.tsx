@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, MessageCircleDashed } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
+import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
 import { ToolCallList } from './tool-call-list'
 
 type DiagnosisChatProps = {
@@ -16,58 +17,50 @@ type DiagnosisChatProps = {
   draft: string
   onDraft: (draft: string) => void
   onSend: (question: string) => void
-  onRecheck: () => void
+  onCancel?: () => void
   onRestore: () => void
+  onRetry?: (question: ChatMessage) => void
+  onOpenChart?: (chart: ChartPayload, question?: string) => void
+  describeContext?: (context: DataContext) => string
   sending: boolean
   restoring: boolean
   disabled: boolean
   historyError: string | null
-  scenarioIssue?: ReactNode
-  compactOverview: ReactNode
-  compactStockout?: ReactNode
+  welcome: ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onRecheck, onRestore, sending, restoring, disabled, historyError,
-  scenarioIssue, compactOverview, compactStockout,
+  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
-  const hasEvidence = messages.some((message) => !message.pending && !message.error && message.tools?.some((call) => call.ok))
 
   return <main className="diagnosis-chat" aria-label="诊断对话">
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="diagnosis-scroll">
         <MessageScrollerViewport className="diagnosis-viewport" aria-label="对话消息">
           <MessageScrollerContent className="diagnosis-content">
-            <div className="compact-overview chat-width">{compactOverview}</div>
-            {(restoring || historyError || scenarioIssue || !messages.length) && <div className="thread-welcome chat-width">
+            {(restoring || historyError || !messages.length) && <div className="thread-welcome chat-width">
               {restoring ? <div className="conversation-loading" role="status"><LoaderCircle size={18} className="spinner" aria-hidden="true" />正在恢复对话…</div>
                 : historyError ? <div className="welcome-error" role="alert">
                   <CircleAlert size={24} aria-hidden="true" />
                   <h2>对话恢复失败</h2><p>{historyError}</p>
                   <Button variant="outline" size="sm" onClick={onRestore}>重新加载</Button>
                 </div>
-                  : scenarioIssue ?? <div className="welcome-copy">
-                    <div className="welcome-icon"><MessageCircleDashed size={23} aria-hidden="true" /></div>
-                    <h2>想了解哪款商品的销量变化？</h2>
-                    <p>说说你看到的变化，助手会查销量、促销和库存记录。</p>
-                  </div>}
+                  : welcome}
             </div>}
             {messages.length > 0 && <div className="chat-width message-timeline">
               {messages.map((message, index) => {
                 const question = messages[index - 1]
-                const retry = message === latest && message.error && question?.role === 'user' ? () => onSend(question.text) : undefined
+                const retry = message === latest && message.error && question?.role === 'user'
+                  ? () => onRetry ? onRetry(question) : onSend(question.text)
+                  : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
-                  <ChatTurn message={message} onRetry={retry} disabled={disabled} />
+                  <ChatTurn message={message} onRetry={retry} disabled={disabled}
+                    contextLabel={message.context && describeContext?.(message.context)}
+                    onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
               })}
-              {hasEvidence && <div className="recheck-row">
-                <Button type="button" className="recheck-action" variant="ghost" size="sm" disabled={disabled} onClick={onRecheck}>
-                  基于最新证据重新判断 <ArrowRight size={15} aria-hidden="true" />
-                </Button>
-              </div>}
             </div>}
-            {compactStockout && <div className="compact-stockout chat-width">{compactStockout}</div>}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         {messages.length > 0 && <MessageScrollerButton variant="outline" className="jump-to-latest" aria-label="跳到最新消息">
@@ -75,15 +68,24 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} sending={sending} disabled={disabled} />
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} />
   </main>
 }
 
-function ChatTurn({ message, onRetry, disabled }: { message: ChatMessage; onRetry?: () => void; disabled: boolean }) {
+function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
+  message: ChatMessage
+  onRetry?: () => void
+  onOpenChart?: (chart: ChartPayload) => void
+  disabled: boolean
+  contextLabel?: string
+}) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
       <MessageContent>
-        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>{message.text}</BubbleContent></Bubble>
+        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>
+          {contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
+          {message.text}
+        </BubbleContent></Bubble>
       </MessageContent>
     </Message>
   }
@@ -96,17 +98,24 @@ function ChatTurn({ message, onRetry, disabled }: { message: ChatMessage; onRetr
     <MessageContent className="assistant-content">
       {message.text && <div className="assistant-text"><ReactMarkdown skipHtml>{message.text}</ReactMarkdown></div>}
       {message.pending && !message.text && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在查找线索…</p>}
+      {onOpenChart && message.charts?.map((chart) =>
+        <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
+          <ChartNoAxesCombined size={16} aria-hidden="true" />
+          <span>{chart.spec.title}</span>
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      )}
       {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
       {message.error && <div className="message-error" role="alert">
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
       </div>}
-      {!message.pending && !message.text && !message.error && !message.tools?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
+      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
     </MessageContent>
   </Message>
 }
 
-function Composer({ draft, onDraft, onSend, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'sending' | 'disabled'>) {
+function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled'>) {
   const overLimit = Array.from(draft.trim()).length > 1000
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -134,9 +143,11 @@ function Composer({ draft, onDraft, onSend, sending, disabled }: Pick<DiagnosisC
         />
         <InputGroupAddon align="block-end" className="composer-actions">
           <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>
-          <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
+          {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
+            <Square size={15} aria-hidden="true" />
+          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
             {sending ? <LoaderCircle size={19} className="spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
-          </InputGroupButton>
+          </InputGroupButton>}
         </InputGroupAddon>
       </InputGroup>
       {overLimit && <p className="composer-error" role="alert">问题最多可输入 1000 字。</p>}

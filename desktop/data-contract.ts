@@ -1,0 +1,98 @@
+export type CellValue = string | number | boolean | null
+export type CellKind = 'text' | 'number' | 'date' | 'boolean' | 'mixed' | 'empty'
+
+export type SheetRef = { fileId: string; sheetId: string }
+export type RangeRef = SheetRef & { range: string }
+export type DataContext = SheetRef & { range?: string }
+
+export type Column = { id: string; label: string; kind: CellKind }
+export type DataRow = { excelRow: number; values: Record<string, CellValue> }
+export type SheetSummary = {
+  sheetId: string
+  name: string
+  headerRow: number
+  rowCount: number
+  columnCount: number
+}
+export type WorkbookSummary = {
+  fileId: string
+  fileName: string
+  importedAt: string
+  sheets: SheetSummary[]
+}
+export type ImportPreview = {
+  previewId: string
+  fileName: string
+  sizeBytes: number
+  sheets: SheetSummary[]
+}
+export type SheetPage = {
+  sheet: SheetSummary
+  columns: Column[]
+  rows: DataRow[]
+}
+export type SheetImportOptions = { sheetId: string; headerRow: number }
+export type PreviewSheetInput = { previewId: string } & SheetImportOptions
+export type CommitImportInput = { previewId: string; sheets: SheetImportOptions[] }
+export type SheetPageInput = SheetRef & { offset: number; limit: number }
+export type PreviewRef = { previewId: string }
+
+export type DataErrorCode = 'INVALID_FILE' | 'PREVIEW_EXPIRED' | 'NOT_FOUND'
+  | 'INVALID_RANGE' | 'READ_FAILED' | 'WRITE_FAILED'
+export type DataReply<T> = { ok: true; data: T }
+  | { ok: false; error: { code: DataErrorCode; message: string } }
+
+export type DesktopData = {
+  pickWorkbook(): Promise<DataReply<ImportPreview | null>>
+  previewSheet(input: PreviewSheetInput): Promise<DataReply<SheetPage>>
+  commitImport(input: CommitImportInput): Promise<DataReply<WorkbookSummary>>
+  discardPreview(input: PreviewRef): Promise<DataReply<null>>
+  listWorkbooks(): Promise<DataReply<WorkbookSummary[]>>
+  readSheetPage(input: SheetPageInput): Promise<DataReply<SheetPage>>
+  readRange(input: RangeRef): Promise<DataReply<SheetPage>>
+}
+
+export type WorkbookStore = {
+  pickWorkbook(filePath: string): Promise<ImportPreview>
+  previewSheet(input: PreviewSheetInput): Promise<SheetPage>
+  commitImport(input: CommitImportInput): Promise<WorkbookSummary>
+  discardPreview(input: PreviewRef): Promise<null>
+  listWorkbooks(): Promise<WorkbookSummary[]>
+  readSheetPage(input: SheetPageInput): Promise<SheetPage>
+  readRange(input: RangeRef): Promise<SheetPage>
+}
+
+export type QueryResult = {
+  resultId: string
+  columns: { key: string; label: string; kind: CellKind; unit?: string }[]
+  rows: Record<string, CellValue>[]
+  sources: RangeRef[]
+}
+export type ChartSpec = {
+  resultId: string
+  type: 'line' | 'bar'
+  title: string
+  xKey: string
+  yKey: string
+  seriesKey?: string
+}
+export type Period = {
+  from: string
+  to: string
+  total: number | null
+  daysPresent: number
+  daysExpected: number
+}
+export type ChartComparison = {
+  baseline: Period
+  current: Period
+  absoluteChange: number | null
+  percentChange: number | null
+  unit?: string
+}
+export type ChartPayload = {
+  chartId: string
+  spec: ChartSpec
+  result: QueryResult
+  comparison?: ChartComparison
+}

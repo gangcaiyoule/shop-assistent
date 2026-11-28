@@ -1,0 +1,155 @@
+.desktop-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 22px 13px 17px;
+  background: var(--secondary);
+}
+
+.desktop-resize-handle:is(:hover, :focus-visible, [data-separator="active"], [data-separator="hover"]) {
+  background: var(--send-blue, #1447e6);
+}
+
+.desktop-resize-handle[hidden] { display: none; }
+
+.desktop-sidebar .shop-brand { margin-inline: 1px; }
+.desktop-nav { margin-top: 26px; }
+
+.desktop-nav button, .desktop-library [data-sidebar="menu-button"] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: 41px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  text-align: start;
+}
+
+.desktop-nav button svg, .desktop-library button svg, .desktop-sidebar-note svg { flex: none; }
+.desktop-nav button:hover, .desktop-library [data-sidebar="menu-button"]:hover { background: var(--muted); }
+.desktop-sidebar [data-sidebar="menu-button"][data-active="true"] {
+  background: #ececee;
+  color: var(--foreground);
+  font-weight: 650;
+}
+
+.desktop-library {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 21px 0 15px;
+  padding-top: 14px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.desktop-library h2 { height: auto; margin: 0 0 9px; padding-inline: 10px; font-weight: 650; }
+.desktop-library p { padding: 2px 10px; }
+.desktop-library [data-sidebar="menu-button"] { min-height: 35px; font-size: 12px; }
+.desktop-library [data-sidebar="menu-button"] > svg { color: #31634a; }
+.desktop-library-error > button { margin-inline: 10px; text-decoration: underline; }
+.desktop-sidebar-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: auto 8px 0;
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.desktop-pane { min-height: 0; min-width: 0; overflow: hidden; }
+.desktop-chat-layout {
+  --chat-gutter: clamp(22px, 3.4vw, 50px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(276px, 23.5vw, 342px);
+  grid-template-rows: 63px minmax(0, 1fr);
+  grid-template-areas: "header header" "chat evidence";
+  height: 100%;
+  min-height: 0;
+}
+.desktop-chat-layout .workspace-title { display: flex; }
+
+.chat-context-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-block-end: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: #2344a6;
+  background: #eef3ff;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.chat-context-label svg { flex: none; }
+
+.chat-chart-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--foreground);
+  text-align: start;
+  white-space: normal;
+}
+.chat-chart-link:hover { background: var(--secondary); }
+.chat-chart-link > svg { flex: none; }
+.chat-chart-link > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.desktop-data-assistant {
+  --chat-gutter: 16px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background);
+}
+.desktop-data-assistant .diagnosis-chat { flex: 1; }
+.desktop-assistant-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 60px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.desktop-assistant-heading h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 680; }
+.desktop-assistant-context { padding: 14px 16px 4px; }
+.desktop-assistant-context p { margin-bottom: 5px; color: var(--muted-foreground); font-size: 12px; }
+.desktop-data-assistant .welcome-copy h2 { font-size: 16px; }
+.desktop-data-assistant .welcome-copy p, .desktop-data-assistant .assistant-text { font-size: 13px; }
+.desktop-data-assistant .thread-welcome { min-height: 150px; padding-block-end: 20px; }
+.desktop-data-assistant .composer { padding: 10px; }
+.desktop-data-assistant .keyboard-hint { display: none; }
+.desktop-data-assistant .tool-columns { display: block; }
+.desktop-data-assistant .tool-column + .tool-column {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-inline-start: 0;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .desktop-chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "header" "chat";
+  }
+}

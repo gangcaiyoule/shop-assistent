@@ -1,14 +1,14 @@
 import { useId, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, CircleAlert, LoaderCircle, SlidersHorizontal } from 'lucide-react'
 import type { ToolCall } from '@/lib/conversation'
-import { displayDate } from '@/lib/diagnosis'
 
 const toolNames: Record<string, string> = {
+  calculate: '本地计算命令',
+  describe_workbook: '查看工作簿',
+  read_range: '读取原表选区',
+  query_table: '查询和汇总',
   compare_periods: '周期对比',
-  query_sales: '销售明细',
-  query_promotion: '促销记录',
-  query_inventory: '库存记录',
-  query_context: '天气与事件',
+  create_chart: '生成图表',
 }
 
 type Row = [label: string, value: string]
@@ -39,7 +39,7 @@ export function ToolCallList({ calls }: { calls: ToolCall[] }) {
 function ToolCard({ call, featured }: { call: ToolCall; featured: boolean }) {
   const loading = call.result === undefined
   const failed = call.ok === false
-  const input = summarizeInput(call.input)
+  const input = summarizeInput(call.tool, call.input)
   const output = summarizeOutput(call.tool, call.result)
 
   return <details className="tool-card" open={featured || undefined}>
@@ -80,47 +80,44 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-function summarizeInput(value: unknown): Row[] {
+function summarizeInput(tool: string, value: unknown): Row[] {
   const input = record(value)
-  const rows: Row[] = []
-  if (typeof input.product === 'string') rows.push(['商品', input.product])
-  if (typeof input.scenario_id === 'string') rows.push(['场景', input.scenario_id])
-  addDates(rows, '前期', input.baseline_start, input.baseline_end)
-  addDates(rows, '本期', input.current_start, input.current_end)
-  addDates(rows, '日期', input.start_date, input.end_date)
-  return rows
+  if (tool === 'calculate' && typeof input.operation === 'string' && typeof input.left === 'number' && typeof input.right === 'number') {
+    return [['命令', `calculate ${input.operation} ${input.left} ${input.right}`]]
+  }
+  if (typeof input.range === 'string') return [['范围', input.range]]
+  if (tool === 'compare_periods') return periodRows(input)
+  if (tool === 'create_chart' && typeof input.title === 'string') return [['标题', input.title]]
+  return []
 }
 
-function addDates(rows: Row[], label: string, start: unknown, end: unknown) {
-  if (typeof start === 'string' && typeof end === 'string') rows.push([label, `${displayDate(start)}–${displayDate(end)}`])
+function periodRows(input: Record<string, unknown>): Row[] {
+  const rows: Row[] = []
+  for (const [key, name] of [['baseline', '前期'], ['current', '本期']]) {
+    const period = record(input[key])
+    if (typeof period.from === 'string' && typeof period.to === 'string') rows.push([name, `${period.from} 至 ${period.to}`])
+  }
+  return rows
 }
 
 function summarizeOutput(tool: string, value: unknown): Row[] {
   const output = record(value)
   if (typeof output.error === 'string') return [['错误', output.error]]
+  if (tool === 'calculate' && typeof output.value === 'number') return [['结果', String(output.value)]]
+  if (tool === 'describe_workbook' && typeof output.fileName === 'string') return [['文件', output.fileName]]
   if (tool === 'compare_periods') {
+    const comparison = record(output.comparison)
     const rows: Row[] = []
-    const previous = record(output.baseline).units
-    const current = record(output.current).units
-    if (typeof previous === 'number') rows.push(['前期', `${previous} 杯`])
-    if (typeof current === 'number') rows.push(['本期', `${current} 杯`])
-    if (output.enough_data === true && typeof output.unit_change_percent === 'number') {
-      rows.push(['变化率', `${output.unit_change_percent > 0 ? '+' : ''}${output.unit_change_percent.toFixed(1)}%`])
-    } else if (output.enough_data === false) {
-      rows.push(['变化率', '对比数据不足'])
-    }
+    const unit = typeof comparison.unit === 'string' ? ` ${comparison.unit}` : ''
+    const baseline = record(comparison.baseline)
+    const current = record(comparison.current)
+    if (typeof baseline.total === 'number') rows.push(['前期合计', `${baseline.total}${unit}`])
+    if (typeof current.total === 'number') rows.push(['本期合计', `${current.total}${unit}`])
+    if (typeof comparison.percentChange === 'number') rows.push(['变化', `${comparison.percentChange.toFixed(1)}%`])
+    if (comparison.percentChange === null) rows.push(['变化率', '数据不足或基期为零'])
     return rows
   }
-  if (!Array.isArray(value)) return []
-
-  const rows: Row[] = [['记录', `${value.length} 条`]]
-  const field = tool === 'query_inventory' ? 'stockout_hours' : tool === 'query_sales' ? 'units' : null
-  if (field && value.length) {
-    const amounts = value.map((entry) => record(entry)[field])
-    if (amounts.every((amount): amount is number => typeof amount === 'number' && Number.isFinite(amount))) {
-      const sum = amounts.reduce((total, amount) => total + amount, 0)
-      rows.push(field === 'stockout_hours' ? ['合计缺货', `${sum} 小时`] : ['记录销量', `${sum} 杯`])
-    }
-  }
-  return rows
+  if (tool === 'create_chart' && typeof output.title === 'string') return [['图表', output.title]]
+  if (typeof output.rowCount === 'number') return [['结果', `${output.rowCount} 行`]]
+  return Array.isArray(value) ? [['记录', `${value.length} 条`]] : []
 }
