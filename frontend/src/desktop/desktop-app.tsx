@@ -36,7 +36,6 @@ export function DesktopApp({ api }: { api: DesktopChat }) {
         <h2>想了解什么经营问题？</h2>
         <p>可以先描述你观察到的变化。</p>
       </div>}
-      compactOverview={null}
     />
     <aside className="evidence-sidebar" aria-label="经营数据">
       <section className="sales-panel" aria-label="销量概览">

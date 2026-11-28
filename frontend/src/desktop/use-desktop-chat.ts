@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatEvent, DesktopChat } from '../../../desktop/protocol'
-import { errorMessage } from '@/lib/api'
+import { errorMessage } from '@/lib/errors'
 import type { ChatMessage } from '@/lib/conversation'
 
 declare global {

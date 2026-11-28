@@ -1,15 +1,9 @@
 import { useId, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, CircleAlert, LoaderCircle, SlidersHorizontal } from 'lucide-react'
 import type { ToolCall } from '@/lib/conversation'
-import { displayDate } from '@/lib/diagnosis'
 
 const toolNames: Record<string, string> = {
   calculate: '本地计算命令',
-  compare_periods: '周期对比',
-  query_sales: '销售明细',
-  query_promotion: '促销记录',
-  query_inventory: '库存记录',
-  query_context: '天气与事件',
 }
 
 type Row = [label: string, value: string]
@@ -40,7 +34,7 @@ export function ToolCallList({ calls }: { calls: ToolCall[] }) {
 function ToolCard({ call, featured }: { call: ToolCall; featured: boolean }) {
   const loading = call.result === undefined
   const failed = call.ok === false
-  const input = summarizeInput(call.input)
+  const input = summarizeInput(call.tool, call.input)
   const output = summarizeOutput(call.tool, call.result)
 
   return <details className="tool-card" open={featured || undefined}>
@@ -81,51 +75,18 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-function summarizeInput(value: unknown): Row[] {
+function summarizeInput(tool: string, value: unknown): Row[] {
+  if (tool !== 'calculate') return []
   const input = record(value)
-  const rows: Row[] = []
   if (typeof input.operation === 'string' && typeof input.left === 'number' && typeof input.right === 'number') {
     return [['命令', `calculate ${input.operation} ${input.left} ${input.right}`]]
   }
-  if (typeof input.product === 'string') rows.push(['商品', input.product])
-  if (typeof input.scenario_id === 'string') rows.push(['场景', input.scenario_id])
-  addDates(rows, '前期', input.baseline_start, input.baseline_end)
-  addDates(rows, '本期', input.current_start, input.current_end)
-  addDates(rows, '日期', input.start_date, input.end_date)
-  return rows
-}
-
-function addDates(rows: Row[], label: string, start: unknown, end: unknown) {
-  if (typeof start === 'string' && typeof end === 'string') rows.push([label, `${displayDate(start)}–${displayDate(end)}`])
+  return []
 }
 
 function summarizeOutput(tool: string, value: unknown): Row[] {
   const output = record(value)
   if (typeof output.error === 'string') return [['错误', output.error]]
   if (tool === 'calculate' && typeof output.value === 'number') return [['结果', String(output.value)]]
-  if (tool === 'compare_periods') {
-    const rows: Row[] = []
-    const previous = record(output.baseline).units
-    const current = record(output.current).units
-    if (typeof previous === 'number') rows.push(['前期', `${previous} 杯`])
-    if (typeof current === 'number') rows.push(['本期', `${current} 杯`])
-    if (output.enough_data === true && typeof output.unit_change_percent === 'number') {
-      rows.push(['变化率', `${output.unit_change_percent > 0 ? '+' : ''}${output.unit_change_percent.toFixed(1)}%`])
-    } else if (output.enough_data === false) {
-      rows.push(['变化率', '对比数据不足'])
-    }
-    return rows
-  }
-  if (!Array.isArray(value)) return []
-
-  const rows: Row[] = [['记录', `${value.length} 条`]]
-  const field = tool === 'query_inventory' ? 'stockout_hours' : tool === 'query_sales' ? 'units' : null
-  if (field && value.length) {
-    const amounts = value.map((entry) => record(entry)[field])
-    if (amounts.every((amount): amount is number => typeof amount === 'number' && Number.isFinite(amount))) {
-      const sum = amounts.reduce((total, amount) => total + amount, 0)
-      rows.push(field === 'stockout_hours' ? ['合计缺货', `${sum} 小时`] : ['记录销量', `${sum} 杯`])
-    }
-  }
-  return rows
+  return Array.isArray(value) ? [['记录', `${value.length} 条`]] : []
 }

@@ -5,7 +5,7 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
-    "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build -- --mode desktop",
+    "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
     "desktop:start": "npm run desktop:build && electron .",
     "desktop:pack": "npm run desktop:build && electron-builder --win --x64"
   },

@@ -79,7 +79,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     const profile = app.getPath('userData')
     mkdirSync(profile, { recursive: true })
-    for (const file of [resolve(profile, '.env'), ...(!app.isPackaged ? [resolve(root, 'agent/.env')] : [])]) {
+    for (const file of [resolve(profile, '.env'), ...(!app.isPackaged ? [resolve(root, '.env')] : [])]) {
       if (existsSync(file)) process.loadEnvFile(file)
     }
     Menu.setApplicationMenu(null)

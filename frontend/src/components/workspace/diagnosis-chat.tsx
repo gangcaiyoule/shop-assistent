@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, MessageCircleDashed, Square } from 'lucide-react'
+import { ArrowDown, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
@@ -16,44 +16,33 @@ type DiagnosisChatProps = {
   draft: string
   onDraft: (draft: string) => void
   onSend: (question: string) => void
-  onRecheck?: () => void
   onCancel?: () => void
   onRestore: () => void
   sending: boolean
   restoring: boolean
   disabled: boolean
   historyError: string | null
-  scenarioIssue?: ReactNode
-  welcome?: ReactNode
-  compactOverview: ReactNode
-  compactStockout?: ReactNode
+  welcome: ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onRecheck, onCancel, onRestore, sending, restoring, disabled, historyError,
-  scenarioIssue, welcome, compactOverview, compactStockout,
+  messages, draft, onDraft, onSend, onCancel, onRestore, sending, restoring, disabled, historyError, welcome,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
-  const hasEvidence = messages.some((message) => !message.pending && !message.error && message.tools?.some((call) => call.ok))
 
   return <main className="diagnosis-chat" aria-label="诊断对话">
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="diagnosis-scroll">
         <MessageScrollerViewport className="diagnosis-viewport" aria-label="对话消息">
           <MessageScrollerContent className="diagnosis-content">
-            <div className="compact-overview chat-width">{compactOverview}</div>
-            {(restoring || historyError || scenarioIssue || !messages.length) && <div className="thread-welcome chat-width">
+            {(restoring || historyError || !messages.length) && <div className="thread-welcome chat-width">
               {restoring ? <div className="conversation-loading" role="status"><LoaderCircle size={18} className="spinner" aria-hidden="true" />正在恢复对话…</div>
                 : historyError ? <div className="welcome-error" role="alert">
                   <CircleAlert size={24} aria-hidden="true" />
                   <h2>对话恢复失败</h2><p>{historyError}</p>
                   <Button variant="outline" size="sm" onClick={onRestore}>重新加载</Button>
                 </div>
-                  : scenarioIssue ?? welcome ?? <div className="welcome-copy">
-                    <div className="welcome-icon"><MessageCircleDashed size={23} aria-hidden="true" /></div>
-                    <h2>想了解哪款商品的销量变化？</h2>
-                    <p>说说你看到的变化，助手会查销量、促销和库存记录。</p>
-                  </div>}
+                  : welcome}
             </div>}
             {messages.length > 0 && <div className="chat-width message-timeline">
               {messages.map((message, index) => {
@@ -63,13 +52,7 @@ export function DiagnosisChat({
                   <ChatTurn message={message} onRetry={retry} disabled={disabled} />
                 </MessageScrollerItem>
               })}
-              {hasEvidence && onRecheck && <div className="recheck-row">
-                <Button type="button" className="recheck-action" variant="ghost" size="sm" disabled={disabled} onClick={onRecheck}>
-                  基于最新证据重新判断 <ArrowRight size={15} aria-hidden="true" />
-                </Button>
-              </div>}
             </div>}
-            {compactStockout && <div className="compact-stockout chat-width">{compactStockout}</div>}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         {messages.length > 0 && <MessageScrollerButton variant="outline" className="jump-to-latest" aria-label="跳到最新消息">

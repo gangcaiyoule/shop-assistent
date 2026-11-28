@@ -1,4 +1,0 @@
-{
-  "listenAddr": "127.0.0.1:18088",
-  "databaseURL": "postgres://shop:shop_dev_only@127.0.0.1:55432/shop_assistant?sslmode=disable"
-}
