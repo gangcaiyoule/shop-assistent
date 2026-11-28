@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Go Backend" type="GoApplicationRunConfiguration" factoryName="Go Application">
+    <working_directory value="$PROJECT_DIR$/backend" />
+    <parameters value="-config config.json" />
+    <kind value="DIRECTORY" />
+    <directory value="$PROJECT_DIR$/backend/cmd/server" />
+    <method v="2" />
+  </configuration>
+</component>

@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Shop Backend and Agent" type="CompoundRunConfigurationType">
+    <toRun name="Go Backend" type="GoApplicationRunConfiguration" />
+    <toRun name="Node Agent" type="js.build_tools.npm" />
+    <method v="2" />
+  </configuration>
+</component>

@@ -4,6 +4,7 @@ import type { ToolCall } from '@/lib/conversation'
 import { displayDate } from '@/lib/diagnosis'
 
 const toolNames: Record<string, string> = {
+  calculate: '本地计算命令',
   compare_periods: '周期对比',
   query_sales: '销售明细',
   query_promotion: '促销记录',
@@ -83,6 +84,9 @@ function record(value: unknown): Record<string, unknown> {
 function summarizeInput(value: unknown): Row[] {
   const input = record(value)
   const rows: Row[] = []
+  if (typeof input.operation === 'string' && typeof input.left === 'number' && typeof input.right === 'number') {
+    return [['命令', `calculate ${input.operation} ${input.left} ${input.right}`]]
+  }
   if (typeof input.product === 'string') rows.push(['商品', input.product])
   if (typeof input.scenario_id === 'string') rows.push(['场景', input.scenario_id])
   addDates(rows, '前期', input.baseline_start, input.baseline_end)
@@ -98,6 +102,7 @@ function addDates(rows: Row[], label: string, start: unknown, end: unknown) {
 function summarizeOutput(tool: string, value: unknown): Row[] {
   const output = record(value)
   if (typeof output.error === 'string') return [['错误', output.error]]
+  if (tool === 'calculate' && typeof output.value === 'number') return [['结果', String(output.value)]]
   if (tool === 'compare_periods') {
     const rows: Row[] = []
     const previous = record(output.baseline).units

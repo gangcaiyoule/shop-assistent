@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, MessageCircleDashed } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CircleAlert, LoaderCircle, MessageCircle, MessageCircleDashed, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
@@ -16,20 +16,22 @@ type DiagnosisChatProps = {
   draft: string
   onDraft: (draft: string) => void
   onSend: (question: string) => void
-  onRecheck: () => void
+  onRecheck?: () => void
+  onCancel?: () => void
   onRestore: () => void
   sending: boolean
   restoring: boolean
   disabled: boolean
   historyError: string | null
   scenarioIssue?: ReactNode
+  welcome?: ReactNode
   compactOverview: ReactNode
   compactStockout?: ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onRecheck, onRestore, sending, restoring, disabled, historyError,
-  scenarioIssue, compactOverview, compactStockout,
+  messages, draft, onDraft, onSend, onRecheck, onCancel, onRestore, sending, restoring, disabled, historyError,
+  scenarioIssue, welcome, compactOverview, compactStockout,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
   const hasEvidence = messages.some((message) => !message.pending && !message.error && message.tools?.some((call) => call.ok))
@@ -47,7 +49,7 @@ export function DiagnosisChat({
                   <h2>对话恢复失败</h2><p>{historyError}</p>
                   <Button variant="outline" size="sm" onClick={onRestore}>重新加载</Button>
                 </div>
-                  : scenarioIssue ?? <div className="welcome-copy">
+                  : scenarioIssue ?? welcome ?? <div className="welcome-copy">
                     <div className="welcome-icon"><MessageCircleDashed size={23} aria-hidden="true" /></div>
                     <h2>想了解哪款商品的销量变化？</h2>
                     <p>说说你看到的变化，助手会查销量、促销和库存记录。</p>
@@ -61,7 +63,7 @@ export function DiagnosisChat({
                   <ChatTurn message={message} onRetry={retry} disabled={disabled} />
                 </MessageScrollerItem>
               })}
-              {hasEvidence && <div className="recheck-row">
+              {hasEvidence && onRecheck && <div className="recheck-row">
                 <Button type="button" className="recheck-action" variant="ghost" size="sm" disabled={disabled} onClick={onRecheck}>
                   基于最新证据重新判断 <ArrowRight size={15} aria-hidden="true" />
                 </Button>
@@ -75,7 +77,7 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} sending={sending} disabled={disabled} />
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} />
   </main>
 }
 
@@ -106,7 +108,7 @@ function ChatTurn({ message, onRetry, disabled }: { message: ChatMessage; onRetr
   </Message>
 }
 
-function Composer({ draft, onDraft, onSend, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'sending' | 'disabled'>) {
+function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled'>) {
   const overLimit = Array.from(draft.trim()).length > 1000
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -134,9 +136,11 @@ function Composer({ draft, onDraft, onSend, sending, disabled }: Pick<DiagnosisC
         />
         <InputGroupAddon align="block-end" className="composer-actions">
           <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>
-          <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
+          {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
+            <Square size={15} aria-hidden="true" />
+          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
             {sending ? <LoaderCircle size={19} className="spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
-          </InputGroupButton>
+          </InputGroupButton>}
         </InputGroupAddon>
       </InputGroup>
       {overLimit && <p className="composer-error" role="alert">问题最多可输入 1000 字。</p>}

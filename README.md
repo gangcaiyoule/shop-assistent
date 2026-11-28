@@ -1,5 +1,23 @@
 # 店知 · 小店经营诊断助手
 
+## Windows 桌面版
+
+桌面版沿用现有的诊断对话和工具卡片。应用在本机启动 TypeScript Agent，把会话和工具记录保存在本机，并通过配置的模型网关获取回复。销量区域目前显示空态。
+
+开发运行需要 Node.js 22.12+ 和 pnpm。在仓库根目录执行：
+
+```powershell
+npm ci --include=optional
+pnpm --dir frontend install --frozen-lockfile
+npm run desktop:start
+```
+
+打包使用 `npm run desktop:pack`，Windows x64 安装包输出到 `release/`。打包后的应用无需手动启动 Go、PostgreSQL 或 Docker。本地运行时读取 `%APPDATA%\shop-assistent\.env`（若使用了自定义 Electron 用户目录，请放在该目录下）；仓库开发运行还可以读取 `agent/.env`。配置格式参考 `agent/.env.example`，模型凭据不会随安装包分发。配置后重新打开应用。
+
+输入「请调用本地计算工具计算 37 乘以 19」，可查看真实调用及结果。当前执行入口只接受四则运算及两个数字参数。关闭并重开窗口后，最近的对话和工具记录从本机恢复。
+
+## Web 演示版
+
 一个使用模拟咖啡店数据的比赛 Demo。店主提出销量问题，Claude Agent SDK 选择工具；Go 服务从 PostgreSQL 查询销售、促销、库存和模拟天气，并计算周期变化。前端展示对话、销量趋势、工具调用参数与返回结果。
 
 ## 技术结构
@@ -15,25 +33,24 @@ compose.yaml  PostgreSQL 16 开发容器
 
 ## 本地启动
 
-需要 Docker、Go 1.25+、Node.js 22.12+ 和 pnpm。将 `agent/.env.example` 复制成 `agent/.env`，在本地填入网关凭据 `ANTHROPIC_AUTH_TOKEN`。以下命令分别在独立终端运行：
+需要 Docker、Go 1.25+、Node.js 22.12+ 和 pnpm。将 `agent/.env.example` 复制成 `agent/.env`，在本地填入网关凭据 `ANTHROPIC_AUTH_TOKEN`。先在仓库根目录启动 PostgreSQL，再在三个终端分别启动应用服务。
 
 ```powershell
 cd 'E:\Project\字节跳动新生意创造者 AI 挑战赛\初赛\shop-assistent'
 docker compose up -d --wait
-
-cd backend
-go run ./cmd/server
-
-cd ../agent
-pnpm install
-pnpm dev
-
-cd ../frontend
-pnpm install
-pnpm dev
 ```
 
-打开 <http://127.0.0.1:5173>。前端经 Vite 代理访问 Go 的 `127.0.0.1:8088`，Go 转发对话给 Agent 的 `127.0.0.1:8787`。PostgreSQL 绑定在 `127.0.0.1:55432`。可用 `DATABASE_URL`、`LISTEN_ADDR`、`AGENT_URL`、`BACKEND_URL`、`AGENT_PORT`、`CLAUDE_MODEL` 覆盖默认值。
+| 终端工作目录 | 启动命令 | 本地配置 |
+|---|---|---|
+| `backend/` | `go run ./cmd/server` | `backend/config.json`，Go 默认监听 `127.0.0.1:18088`，本地 PostgreSQL 宿主机端口为 `55432` |
+| `agent/` | `pnpm install`，然后 `pnpm dev` | `agent/config.json`，Agent 默认监听 `127.0.0.1:8787` |
+| `frontend/` | `pnpm install`，然后 `pnpm dev` | `frontend/vite.config.ts`，Vite 默认监听 `127.0.0.1:15173` |
+
+打开 <http://127.0.0.1:15173>。Vite 和 Agent 默认从 `backend/config.json` 读取 Go 地址，Go 从同级的 `agent/config.json` 读取 Agent 端口。换端口后重启对应服务及调用方。Go 支持 `-config` 指定配置路径。
+
+环境变量优先。Go 支持 `LISTEN_ADDR`、`DATABASE_URL`、`AGENT_URL`，Agent 支持 `AGENT_PORT`、`BACKEND_URL`，Vite 支持 `SHOP_API_URL`。用环境变量覆盖监听地址时，同步为调用方设置相应的 URL。Go 和 Agent 单独部署时，可以通过这些变量配置所需地址。
+
+用 GoLand 打开仓库根目录。首次将项目的 JavaScript 包管理器设置为 pnpm 并安装 Agent 依赖，启动 PostgreSQL 后，从运行配置下拉菜单选择 **Shop Backend and Agent** 并点击运行。前端在独立终端启动。
 
 Agent 的 `pnpm dev` 和 `pnpm start` 会读取 `agent/.env`。模板通过网关的 Anthropic Messages 接口使用 `gpt-6.1-sol`，并沿用 Claude Agent SDK 的工具调用和会话续接。`ANTHROPIC_BASE_URL` 填网关根地址，SDK 会请求 `/v1/messages`。`.env` 由 Git 忽略。普通数据接口和图表可以独立于模型使用。Docker 数据保存在命名卷中，停止容器用 `docker compose down`。
 

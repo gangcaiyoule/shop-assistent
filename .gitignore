@@ -8,3 +8,7 @@ frontend/tsconfig.tsbuildinfo
 .env.*
 !.env.example
 design-preview/
+/node_modules/
+/desktop-dist/
+/release/
+.idea/

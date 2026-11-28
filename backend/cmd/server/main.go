@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
+	"net"
 	"net/http"
-	"os"
 	"time"
 
 	httpapi "shop-assistent/backend/api/http"
@@ -12,23 +13,27 @@ import (
 	"shop-assistent/backend/infra/postgres"
 )
 
-func env(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}
-
 func main() {
+	configPath := flag.String("config", "", "path to backend config (default config.json in the working directory)")
+	flag.Parse()
+	config, err := loadConfig(*configPath)
+	if err != nil {
+		log.Fatalf("configuration: %v", err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	repo, err := postgres.Open(ctx, env("DATABASE_URL", "postgres://shop:shop_dev_only@127.0.0.1:55432/shop_assistant?sslmode=disable"))
+	repo, err := postgres.Open(ctx, config.DatabaseURL)
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}
 	defer repo.Close()
-	handler := httpapi.New(diagnosis.New(repo), repo, env("AGENT_URL", "http://127.0.0.1:8787"))
-	server := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8088"), Handler: handler.Routes(), ReadHeaderTimeout: 5 * time.Second}
-	log.Printf("shop backend listening on %s", server.Addr)
-	log.Fatal(server.ListenAndServe())
+	handler := httpapi.New(diagnosis.New(repo), repo, config.AgentURL)
+	server := &http.Server{Addr: config.ListenAddr, Handler: handler.Routes(), ReadHeaderTimeout: 5 * time.Second}
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("shop backend listening on %s", listener.Addr())
+	log.Fatal(server.Serve(listener))
 }

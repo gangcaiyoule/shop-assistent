@@ -2,10 +2,10 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { loadConfig } from './config.js'
 import { composeConversationPrompt, createBrokerSessionStore } from './session-store.js'
 
-const backendURL = process.env.BACKEND_URL ?? 'http://127.0.0.1:8088'
-const listenPort = Number(process.env.AGENT_PORT ?? '8787')
+const { backendURL, port: listenPort } = loadConfig()
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 type Event = { type: string; [key: string]: unknown }
