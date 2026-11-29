@@ -6,15 +6,18 @@ import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { _electron } from 'playwright-core'
 import electron from 'electron'
+import { createAdvancedChartFixtures } from './fixtures/advanced-chart-fixtures.mjs'
 import { ConversationStore } from '../desktop-dist/conversation-store.mjs'
 import { createArtifactStore } from '../desktop-dist/artifact-store.mjs'
 
-// Render the actual four payloads from the successful model verification, through
-// production persistence and Electron IPC, without making another model request.
+// Exercise production persistence and Electron IPC with self-contained fixtures.
+// Optional local model evidence can be selected explicitly without tracking documents.
 const root = resolve(import.meta.dirname, '..')
-const proof = JSON.parse(await readFile(join(root, 'docs/11.29/evidence/advanced-chart-sdk-live-verification.json'), 'utf8'))
-assert.equal(proof.requiredChartsPassed, true)
-assert.equal(proof.chartPayloads.length, 4)
+const evidencePath = process.env.SHOP_CHART_EVIDENCE
+const proof = evidencePath ? JSON.parse(await readFile(evidencePath, 'utf8')) : null
+if (proof) assert.equal(proof.requiredChartsPassed, true)
+const chartPayloads = proof?.chartPayloads ?? createAdvancedChartFixtures()
+assert.equal(chartPayloads.length, 4)
 const temporary = await mkdtemp(join(tmpdir(), 'shop-real-chart-ui-'))
 const profile = join(temporary, 'profile'), output = join(root, 'output', 'advanced-chart-ui')
 await Promise.all([mkdir(profile), mkdir(output, { recursive: true })])
@@ -22,9 +25,9 @@ const conversations = new ConversationStore(profile), artifacts = createArtifact
 const { conversation } = await conversations.begin('把经营数据画成这四张交互图表。')
 const scope = { workspaceId: 'default', conversationId: conversation.id, runId: randomUUID() }
 const published = []
-for (const chart of proof.chartPayloads) published.push(await artifacts.saveChart(scope, chart))
+for (const chart of chartPayloads) published.push(await artifacts.saveChart(scope, chart))
 conversation.turns = [{ question: '把经营数据画成这四张交互图表。', answer: '四张交互图表已生成，可打开并选择数据继续提问。',
-  tools: [], finished: true, charts: proof.chartPayloads, artifacts: published }]
+  tools: [], finished: true, charts: chartPayloads, artifacts: published }]
 await conversations.save(conversation)
 const entry = join(temporary, 'offline-main.mjs')
 await writeFile(entry, `process.loadEnvFile=()=>{};delete process.env.ANTHROPIC_API_KEY;delete process.env.ANTHROPIC_AUTH_TOKEN;await import(${JSON.stringify(pathToFileURL(join(root, 'desktop-dist/main.mjs')).href)});`)
@@ -42,8 +45,8 @@ try {
   const charts = page.getByRole('region', { name: '分析图表', exact: true })
   const selector = charts.getByRole('combobox', { name: '会话图表 · 4 张', exact: true })
   await selector.waitFor()
-  for (let index = 0; index < proof.chartPayloads.length; index++) {
-    const chart = proof.chartPayloads[index]
+  for (let index = 0; index < chartPayloads.length; index++) {
+    const chart = chartPayloads[index]
     await selector.click()
     await page.getByRole('option', { name: `${index + 1}. ${chart.spec.title}`, exact: true }).click()
     await charts.getByRole('heading', { name: chart.spec.title, exact: true }).waitFor()
@@ -64,8 +67,8 @@ try {
   assert.equal((await page.evaluate(() => window.shopDesktop.history())).current.id, conversation.id)
   await page.screenshot({ path: join(output, '05-chart-question.png') })
   assert.deepEqual(errors, [])
-  const result = { passed: true, usedActualModelPayloads: true, source: 'advanced-chart-sdk-live-verification.json',
-    chatCards: 4, galleryCharts: 4, renderedPanels: proof.chartPayloads.map((chart) => chart.spec.panels?.length ?? 1),
+  const result = { passed: true, usedActualModelPayloads: Boolean(proof), source: proof ? 'local model evidence' : 'advanced-chart-fixtures',
+    chatCards: 4, galleryCharts: 4, renderedPanels: chartPayloads.map((chart) => chart.spec.panels?.length ?? 1),
     chartSelectionAddedToAssistant: true, sameConversation: true, rendererErrors: 0, verifiedAt: new Date().toISOString() }
   await writeFile(join(output, 'verification.json'), JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result, null, 2))
