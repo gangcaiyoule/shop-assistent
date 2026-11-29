@@ -4,7 +4,8 @@ import type {
 } from './data-contract.js'
 import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
 import type { ChatSendOptions } from './context-contract.js'
-import type { AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
+import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
+import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -47,7 +48,7 @@ export type DesktopChat = {
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments }
+export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -60,7 +61,7 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | undefined
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
@@ -70,10 +71,15 @@ export type Request = { id: string } & (
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
   | { action: 'data'; command: DataCommand }
+  | { action: 'attachment'; command: AttachmentCommand }
+  | { action: 'task'; command: TaskCommand }
+  | { action: 'notificationResult'; error?: string }
 )
 
 export type Reply = { id: string; value?: WorkerValue; error?: string }
   | { runId: string; event: ChatEvent }
+  | { taskEvent: TaskEvent }
+  | { notificationId: string; notification: { title: string; body: string; taskId: string; runId: string } }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'conversation_started') return

@@ -25,3 +25,17 @@ export type DesktopAttachments = {
 export const attachmentInputSchema = z.object({
   name: z.string().min(1).max(255), mimeType: z.string().max(128), data: z.string().min(1).max(45_000_000),
 })
+
+const sheetOptionsSchema = z.object({ sheetId: z.string().min(1).max(128), headerRow: z.int().min(1).max(1_048_576) })
+export const attachmentCommandSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('add'), input: attachmentInputSchema }),
+  z.object({ method: z.literal('pick') }),
+  z.object({ method: z.literal('confirmWorkbook'), id: z.uuid(), sheets: z.array(sheetOptionsSchema).min(1).max(256) }),
+  z.object({ method: z.literal('remove'), id: z.uuid() }),
+  z.object({ method: z.literal('preview'), id: z.uuid() }),
+])
+
+// Only the trusted main process can supply a filesystem path after the native picker.
+export type AttachmentCommand = Exclude<z.infer<typeof attachmentCommandSchema>, { method: 'pick' }>
+  | { method: 'addFile'; path: string }
+export type AttachmentOutput = AttachmentRecord | AttachmentRecord[] | string | null | undefined
