@@ -3,7 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileS
 import { Button } from '@/components/ui/button'
 import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
 import {
-  buildChartModel, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
+  buildChartModel, chartPanelModels, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
 } from './chart-model'
 import { ChartPlot } from './chart-plot'
 import { chartReference, type ChartSelection } from './chart-selection'
@@ -33,18 +33,18 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
   return <figure className="dianzhi-chart-card dianzhi-chart-figure">
     <div className="dianzhi-chart-figure-heading">
       <div>
-        <h2>{model.yLabel}</h2>
+        <h2>{model.panels.length > 1 && model.panelId ? model.panels.find((panel) => panel.id === model.panelId)?.title || model.yLabel : model.yLabel}</h2>
         <p>{coordinates}</p>
       </div>
       {model.series.length > 1 && <ul className="dianzhi-chart-legend" aria-label="图例">
         {model.series.map((series, index) => <li key={index}>
           <span aria-hidden="true" style={{ backgroundColor: series.color }} />
-          {series.name}
+          {series.name}{series.unit ? `（${series.unit}）` : ''}{model.series.some((entry) => entry.axis === 'right') ? series.axis === 'right' ? ' · 右轴' : ' · 左轴' : ''}
         </li>)}
       </ul>}
     </div>
     <ChartPlot model={model} comparison={comparison} selection={selection} onSelect={onSelect} />
-    {selection && <div className="dianzhi-chart-selection" role="status">
+    {selection && (!selection.panelId || selection.panelId === model.panelId) && <div className="dianzhi-chart-selection" role="status">
       <span>{reference?.label ?? '该选区没有可引用的数据，或已超过 2,000 条；请缩小范围。'}</span>
       <Button type="button" variant="outline" size="sm" disabled={!reference} onClick={() => reference && onAskAssistant?.(reference)}><MessageCircle data-icon="inline-start" />询问助手</Button>
       <Button type="button" variant="ghost" size="icon-sm" aria-label="清除图表选区" onClick={() => onSelect(null)}><X /></Button>
@@ -159,8 +159,8 @@ export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource
           </div>
           {isStale && <p className="sheet-stale-notice" role="status">源数据已更新，当前图表为历史结果。请返回经营数据重新生成图表和分析。</p>}
           <div className="dianzhi-chart-grid">
-            {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} selection={selection}
-              onSelect={(value) => setSelected({ chartId: payload.chartId, value })} reference={reference} onAskAssistant={onAskAssistant} />
+            {model && typeof model !== 'string' ? <div className="dianzhi-chart-panels">{chartPanelModels(model).map((panel) => <PlotCard key={panel.panelId} model={panel} comparison={payload.comparison} selection={selection}
+              onSelect={(value) => setSelected({ chartId: payload.chartId, value })} reference={reference} onAskAssistant={onAskAssistant} />)}</div>
               : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
                 <div className="dianzhi-chart-empty-icon"><CircleAlert size={23} aria-hidden="true" /></div>
                 <h2>无法显示图表</h2>
@@ -170,7 +170,7 @@ export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource
               {payload.comparison && <ComparisonCard comparison={payload.comparison}
                 unit={payload.comparison.unit || (model && typeof model !== 'string' ? model.unit : '')} />}
               <SourceCard sources={payload.result.sources} scope={payload.result.scope}
-                metricLabel={payload.result.columns.find((column) => column.key === payload.spec.yKey)?.label}
+                metricLabel={model && typeof model !== 'string' ? model.yLabel : undefined}
                 resolveSource={resolveSource} onLocateSource={onLocateSource} />
             </aside>
           </div>

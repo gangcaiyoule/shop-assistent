@@ -1,9 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { BarChart, LineChart, type BarSeriesOption, type LineSeriesOption } from 'echarts/charts'
-import {
-  GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent,
-  type GridComponentOption, type TooltipComponentOption,
-} from 'echarts/components'
+import { GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from 'echarts/components'
 import { init, use, type ComposeOption, type EChartsType } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ChartComparison } from '../../../../desktop/data-contract'
@@ -11,109 +8,56 @@ import { formatValue, isFiniteNumber, shortDate, type ChartModel } from './chart
 import type { ChartSelection } from './chart-selection'
 
 use([BarChart, LineChart, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
-
 type PlotOption = ComposeOption<LineSeriesOption | BarSeriesOption | GridComponentOption | TooltipComponentOption>
-
 const fontFamily = 'Geist, Inter, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif'
 const axisInk = '#5f6878'
 
-function buildOption(model: ChartModel, comparison?: ChartComparison, selection?: ChartSelection | null): PlotOption {
-  const { categories, dateAxis, series, type, unit } = model
+export function buildChartOption(model: ChartModel, comparison?: ChartComparison, selection?: ChartSelection | null): PlotOption {
+  const { categories, dateAxis, series } = model
+  const horizontal = model.orientation === 'horizontal'
   const current = comparison?.current
-  const shadeCurrent = type === 'line' && dateAxis && current
-    && categories.includes(current.from) && categories.includes(current.to)
-
-  const chartSeries = series.map(({ name, values, color }, index): LineSeriesOption | BarSeriesOption => {
-    const selectedArea: Partial<LineSeriesOption> = selection && (selection.seriesIndex === undefined || selection.seriesIndex === index) ? {
-      markArea: { silent: true, itemStyle: { color: 'rgba(20, 71, 230, 0.10)' }, data: [[
-        { xAxis: categories[Math.min(selection.from, selection.to)] }, { xAxis: categories[Math.max(selection.from, selection.to)] },
-      ]] },
-    } : {}
-    if (type === 'bar') {
-      return {
-        type,
-        name,
-        data: values,
-        barMaxWidth: 40,
-        itemStyle: { color, borderRadius: [3, 3, 0, 0] },
-        ...selectedArea,
-      }
+  const firstIndex = comparison ? categories.indexOf(comparison.current.from) : -1
+  const lastIndex = comparison ? categories.indexOf(comparison.current.to) : -1
+  const chartSeries = series.map((entry, index): LineSeriesOption | BarSeriesOption => {
+    const { name, values, color, unit, type } = entry
+    const selected = selection && (!selection.panelId || selection.panelId === model.panelId) && (selection.seriesIndex === undefined || selection.seriesIndex === entry.index)
+    const from = selected ? Math.min(selection.from, selection.to) : firstIndex
+    const to = selected ? Math.max(selection.from, selection.to) : lastIndex
+    const shadeCurrent = type === 'line' && dateAxis && current && firstIndex >= 0 && lastIndex >= 0 && index === 0
+    const area: Pick<LineSeriesOption, 'markArea'> = selected || shadeCurrent ? { markArea: { silent: true, itemStyle: { color: selected ? 'rgba(20,71,230,0.10)' : 'rgba(20,71,230,0.05)' }, data: [[
+      horizontal ? { yAxis: from } : { xAxis: from }, horizontal ? { yAxis: to } : { xAxis: to },
+    ]] } } : {}
+    const common = {
+      name, data: values, ...(horizontal ? { xAxisIndex: entry.axis === 'right' ? 1 : 0 } : { yAxisIndex: entry.axis === 'right' ? 1 : 0 }),
+      tooltip: { valueFormatter: (value: unknown) => isFiniteNumber(value) ? formatValue(value, unit) : '无数值' },
+      ...area,
     }
+    if (type === 'bar') return { ...common, type: 'bar', stack: entry.stack ? `${entry.panelId}:${entry.axis}:${entry.stack}` : undefined, barMaxWidth: 40, itemStyle: { color, borderRadius: 2 } }
+    return { ...common, type: 'line', connectNulls: false, showSymbol: categories.length <= 60, symbol: 'emptyCircle', symbolSize: 6, lineStyle: { color, width: 2.5 }, itemStyle: { color } }
+  })
+  const oneYear = dateAxis && categories[0]?.slice(0, 4) === categories.at(-1)?.slice(0, 4)
+  const categoryAxis = {
+    type: 'category' as const, data: categories, ...(horizontal ? { inverse: true } : {}),
+    axisLine: { lineStyle: { color: '#cbd1de' } }, axisTick: { show: false },
+    axisLabel: { color: axisInk, margin: 10, hideOverlap: true, showMaxLabel: true, showMinLabel: true, width: horizontal ? 92 : oneYear ? 56 : 90, overflow: 'truncate' as const, formatter: oneYear ? shortDate : undefined },
+  }
+  const hasRight = series.some((entry) => entry.axis === 'right')
+  const valueAxes = (hasRight ? ['left', 'right'] : ['left']).map((axis, index) => {
+    const metrics = series.filter((entry) => entry.axis === axis)
+    const unit = metrics[0]?.unit ?? ''
+    const label = [...new Set(metrics.map((entry) => entry.metricLabel))].join(' / ')
     return {
-      type,
-      name,
-      data: values,
-      connectNulls: false,
-      showSymbol: categories.length <= 60,
-      symbol: 'emptyCircle',
-      symbolSize: 6,
-      lineStyle: { color, width: 2.5 },
-      itemStyle: { color },
-      ...(shadeCurrent && index === 0 ? {
-        markArea: {
-          silent: true,
-          itemStyle: { color: 'rgba(20, 71, 230, 0.05)' },
-          data: [[{ xAxis: current.from }, { xAxis: current.to }]],
-        },
-        markLine: {
-          silent: true,
-          symbol: 'none',
-          label: { show: false },
-          lineStyle: { color: '#9caac7', type: 'dashed' },
-          data: [{ xAxis: current.from }],
-        },
-      } : {}),
-      ...selectedArea,
+      type: 'value' as const, name: unit || label, position: horizontal ? index ? 'top' as const : 'bottom' as const : index ? 'right' as const : 'left' as const,
+      nameTextStyle: { color: axisInk }, axisLabel: { color: axisInk, formatter: (value: number) => formatValue(value) },
+      splitLine: { show: index === 0, lineStyle: { color: '#e5e9f2' } }, splitNumber: 4,
     }
   })
-  const oneYear = dateAxis && categories[0].slice(0, 4) === categories.at(-1)?.slice(0, 4)
-
   return {
-    animation: false,
-    textStyle: { fontFamily, color: axisInk },
-    grid: {
-      left: 46,
-      right: 14,
-      top: unit ? 34 : 16,
-      bottom: 36,
-      outerBounds: { left: 4, right: 4, top: 2, bottom: 2 },
-    },
-    tooltip: {
-      trigger: 'axis',
-      renderMode: 'richText',
-      confine: true,
-      backgroundColor: '#fff',
-      borderColor: '#dbe2f0',
-      textStyle: { color: '#202b42', fontFamily, fontSize: 12 },
-      axisPointer: { type: type === 'bar' ? 'shadow' : 'line' },
-      valueFormatter: (value) => isFiniteNumber(value) ? formatValue(value, unit) : '无数值',
-    },
-    xAxis: {
-      type: 'category',
-      data: categories,
-      axisLine: { lineStyle: { color: '#cbd1de' } },
-      axisTick: { show: false },
-      axisLabel: {
-        color: axisInk,
-        margin: 10,
-        hideOverlap: true,
-        showMaxLabel: true,
-        showMinLabel: true,
-        width: oneYear ? 56 : 90,
-        overflow: 'truncate',
-        formatter: oneYear ? shortDate : undefined,
-      },
-    },
-    yAxis: {
-      type: 'value',
-      name: unit,
-      nameTextStyle: { color: axisInk, align: 'right' },
-      axisLabel: { color: axisInk, formatter: (value: number) => formatValue(value) },
-      splitLine: { lineStyle: { color: '#e5e9f2' } },
-      splitNumber: 4,
-    },
-    series: chartSeries,
-  }
+    animation: false, textStyle: { fontFamily, color: axisInk },
+    grid: { left: horizontal ? 108 : 52, right: hasRight && !horizontal ? 52 : 24, top: hasRight && horizontal ? 42 : 32, bottom: 42, outerBounds: { left: 4, right: 4, top: 2, bottom: 2 } },
+    tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, backgroundColor: '#fff', borderColor: '#dbe2f0', textStyle: { color: '#202b42', fontFamily, fontSize: 12 }, axisPointer: { type: series.every((entry) => entry.type === 'bar') ? 'shadow' : 'line' } },
+    xAxis: horizontal ? valueAxes : categoryAxis, yAxis: horizontal ? categoryAxis : valueAxes, series: chartSeries,
+  } as PlotOption
 }
 
 export function ChartPlot({ model, comparison, selection, onSelect }: { model: ChartModel; comparison?: ChartComparison; selection?: ChartSelection | null; onSelect?: (selection: ChartSelection | null) => void }) {
@@ -121,7 +65,6 @@ export function ChartPlot({ model, comparison, selection, onSelect }: { model: C
   const instance = useRef<EChartsType | null>(null)
   const latest = useRef({ model, comparison, selection, onSelect })
   latest.current = { model, comparison, selection, onSelect }
-
   useEffect(() => {
     if (!container.current) return
     const element = container.current
@@ -130,17 +73,18 @@ export function ChartPlot({ model, comparison, selection, onSelect }: { model: C
       if (instance.current) { instance.current.resize(); return }
       const chart = init(element, undefined, { renderer: 'canvas' })
       instance.current = chart
-      chart.setOption(buildOption(latest.current.model, latest.current.comparison, latest.current.selection), { notMerge: true })
+      chart.setOption(buildChartOption(latest.current.model, latest.current.comparison, latest.current.selection), { notMerge: true })
       let start: { index: number; x: number; y: number } | null = null
       let dragged = false
       const categoryAt = (x: number, y: number) => {
         const position = chart.convertFromPixel({ gridIndex: 0 }, [x, y])
-        const value = Array.isArray(position) ? position[0] : position
+        const value = Array.isArray(position) ? position[latest.current.model.orientation === 'horizontal' ? 1 : 0] : position
         return Math.max(0, Math.min(latest.current.model.categories.length - 1, Math.round(Number(value))))
       }
       chart.on('click', (params) => {
         if (dragged || params.componentType !== 'series' || typeof params.dataIndex !== 'number') return
-        latest.current.onSelect?.({ from: params.dataIndex, to: params.dataIndex, seriesIndex: params.seriesIndex })
+        const series = latest.current.model.series[params.seriesIndex ?? 0]
+        latest.current.onSelect?.({ from: params.dataIndex, to: params.dataIndex, seriesIndex: series?.index, panelId: latest.current.model.panelId })
       })
       chart.getZr().on('mousedown', (event) => {
         dragged = false
@@ -149,36 +93,27 @@ export function ChartPlot({ model, comparison, selection, onSelect }: { model: C
       })
       chart.getZr().on('mouseup', (event) => {
         if (!start) return
-        dragged = Math.abs(event.offsetX - start.x) > 8
-        if (dragged) latest.current.onSelect?.({ from: start.index, to: categoryAt(event.offsetX, event.offsetY) })
+        dragged = latest.current.model.orientation === 'horizontal' ? Math.abs(event.offsetY - start.y) > 8 : Math.abs(event.offsetX - start.x) > 8
+        if (dragged) latest.current.onSelect?.({ from: start.index, to: categoryAt(event.offsetX, event.offsetY), panelId: latest.current.model.panelId })
         start = null
       })
       chart.getZr().on('globalout', () => { start = null })
     }
     const observer = new ResizeObserver(mountOrResize)
-    observer.observe(element)
-    mountOrResize()
-    return () => {
-      observer.disconnect()
-      instance.current?.dispose()
-      instance.current = null
-    }
+    observer.observe(element); mountOrResize()
+    return () => { observer.disconnect(); instance.current?.dispose(); instance.current = null }
   }, [])
-
-  useEffect(() => {
-    instance.current?.setOption(buildOption(model, comparison, selection), { notMerge: true })
-  }, [model, comparison, selection])
-
-  const description = `${model.title}，横轴为${model.xLabel}，纵轴为${model.yLabel}，共 ${model.categories.length} 个位置。`
+  useEffect(() => { instance.current?.setOption(buildChartOption(model, comparison, selection), { notMerge: true }) }, [model, comparison, selection])
+  const description = `${model.title}，${model.orientation === 'horizontal' ? '纵轴' : '横轴'}为${model.xLabel}，数值指标为${model.yLabel}，共 ${model.categories.length} 个位置。`
   return <div className="dianzhi-chart-plot" ref={container} role="group" aria-roledescription="可选择的图表" aria-label={description}
+    style={model.orientation === 'horizontal' ? { height: Math.max(320, Math.min(1000, model.categories.length * 32 + 76)) } : undefined}
     tabIndex={onSelect ? 0 : undefined} onKeyDown={(event) => {
       if (!onSelect) return
       if (event.key === 'Escape') { onSelect(null); event.preventDefault(); return }
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
       const current = selection?.to ?? -1
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? model.categories.length - 1
-        : Math.max(0, Math.min(model.categories.length - 1, current + (event.key === 'ArrowRight' ? 1 : -1)))
-      onSelect({ from: event.shiftKey && selection ? selection.from : next, to: next })
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? model.categories.length - 1 : Math.max(0, Math.min(model.categories.length - 1, current + (['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1)))
+      onSelect({ from: event.shiftKey && selection ? selection.from : next, to: next, panelId: model.panelId })
     }} />
 }

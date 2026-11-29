@@ -1,5 +1,6 @@
 import type { CellValue, ChartPayload, ChartSpec, Period } from '../../../../desktop/data-contract'
 import { collectChartPoints, isDay, isoDay } from '../../../../desktop/chart-points'
+import { chartMetrics, validateChartSpec } from '../../../../desktop/chart-spec'
 
 export { isFiniteNumber } from '../../../../desktop/chart-points'
 const millisecondsPerDay = 86_400_000
@@ -12,6 +13,14 @@ export type PlottedSeries = {
   name: string
   values: (number | null)[]
   color: string
+  index: number
+  yKey: string
+  type: 'line' | 'bar'
+  axis: 'left' | 'right'
+  unit: string
+  stack?: string
+  panelId: string
+  metricLabel: string
 }
 
 export type ChartModel = {
@@ -25,6 +34,9 @@ export type ChartModel = {
   categoryValues: CellValue[]
   series: PlottedSeries[]
   hasGaps: boolean
+  orientation: 'vertical' | 'horizontal'
+  panels: { id: string; title: string; seriesIndices: number[] }[]
+  panelId?: string
 }
 
 function displayKey(key: CellValue) {
@@ -46,10 +58,15 @@ function addPeriodDays(categories: Set<CellValue>, period: Period) {
 
 export function buildChartModel(payload: ChartPayload): ChartModel | string {
   const { spec, result, comparison } = payload
-  if (spec.type !== 'line' && spec.type !== 'bar') return '当前图表类型不可用。'
-  const points = collectChartPoints(result, spec)
-  if (typeof points === 'string') return points
-  const { xColumn, yColumn, dateAxis, categories, groups } = points
+  const invalid = validateChartSpec(result, spec)
+  if (invalid) return invalid
+  const metrics = chartMetrics(spec)
+  const collected = metrics.map((metric) => ({ metric, points: collectChartPoints(result, { ...spec, yKey: metric.yKey }) }))
+  const first = collected[0].points
+  if (typeof first === 'string') return first
+  const { xColumn, yColumn, dateAxis } = first
+  const categories = new Set(first.categories)
+  for (const { points } of collected) if (typeof points !== 'string') for (const category of points.categories) categories.add(category)
 
   if (dateAxis && comparison) {
     addPeriodDays(categories, comparison.baseline)
@@ -58,33 +75,51 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
   const orderedCategories = [...categories]
   if (dateAxis) orderedCategories.sort((left, right) => String(left).localeCompare(String(right)))
 
-  const orderedGroups = [...groups.entries()]
-  if (comparison) {
-    const displayOrder = (key: CellValue) => key === '前期' ? 0 : key === '本期' ? 1 : 2
-    orderedGroups.sort(([left], [right]) => displayOrder(left) - displayOrder(right))
-  }
-  const series = orderedGroups.map(([key, points], index): PlottedSeries => {
-    const period = key === '前期' ? comparison?.baseline : key === '本期' ? comparison?.current : undefined
-    return {
-      key,
-      name: period ? `${key === '前期' ? '前' : '后'} ${period.daysExpected} 天` : displayKey(key),
-      values: orderedCategories.map((category) => points.get(category) ?? null),
-      color: comparison && key === '前期' ? baselineColor : comparison && key === '本期' ? currentColor
-        : seriesColors[index % seriesColors.length],
+  const series: PlottedSeries[] = []
+  for (const { metric, points: values } of collected) {
+    if (typeof values === 'string') return values
+    const groups = [...values.groups.entries()]
+    if (comparison) {
+      const order = (key: CellValue) => key === '前期' ? 0 : key === '本期' ? 1 : 2
+      groups.sort(([left], [right]) => order(left) - order(right))
     }
-  })
+    for (const [key, points] of groups) {
+      const index = series.length
+      const period = key === '前期' ? comparison?.baseline : key === '本期' ? comparison?.current : undefined
+      const groupLabel = period ? `${key === '前期' ? '前' : '后'} ${period.daysExpected} 天` : displayKey(key)
+      const metricLabel = metric.label ?? values.yColumn.label
+      series.push({
+        key, index, yKey: metric.yKey, type: metric.type, axis: metric.axis, unit: metric.unit ?? values.yColumn.unit ?? comparison?.unit ?? '',
+        stack: metric.stack, panelId: metric.panelId, metricLabel,
+        name: spec.seriesKey ? metrics.length > 1 ? `${metricLabel} · ${groupLabel}` : groupLabel : metricLabel,
+        values: orderedCategories.map((category) => points.get(category) ?? null),
+        color: comparison && metrics.length === 1 && key === '前期' ? baselineColor : comparison && metrics.length === 1 && key === '本期' ? currentColor : seriesColors[index % seriesColors.length],
+      })
+    }
+  }
+  const panelIds = [...new Set(series.map((entry) => entry.panelId))]
+  const panels = panelIds.map((id) => ({ id, title: spec.panels?.find((panel) => panel.id === id)?.title ?? '', seriesIndices: series.filter((entry) => entry.panelId === id).map((entry) => entry.index) }))
+  const metricLabels = [...new Set(series.map((entry) => entry.metricLabel))]
   return {
     title: spec.title.trim() || yColumn.label,
     type: spec.type,
     xLabel: xColumn.label,
-    yLabel: yColumn.label,
+    yLabel: metricLabels.join(' / '),
     unit: yColumn.unit || comparison?.unit || '',
     dateAxis,
     categories: orderedCategories.map(displayKey),
     categoryValues: orderedCategories,
     series,
     hasGaps: orderedCategories.some((_, index) => series.every(({ values }) => values[index] === null)),
+    orientation: spec.orientation ?? 'vertical', panels,
   }
+}
+
+export function chartPanelModels(model: ChartModel): ChartModel[] {
+  return model.panels.map((panel) => ({ ...model, panelId: panel.id,
+    title: panel.title || model.title, series: model.series.filter((entry) => panel.seriesIndices.includes(entry.index)),
+    yLabel: [...new Set(model.series.filter((entry) => panel.seriesIndices.includes(entry.index)).map((entry) => entry.metricLabel))].join(' / '),
+  }))
 }
 
 const numbers = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
