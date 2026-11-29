@@ -81,7 +81,7 @@ export function createArtifactTools({ store, scope, cwd, allowedRoots, emit, sig
       try { decoded = JSON.parse(text) } catch { throw new Error('数据文件不是有效 UTF-8 JSON、CSV 或 TSV。') }
     }
     if (!decoded || Array.isArray(decoded) || typeof decoded !== 'object') throw new Error('JSON 数据需包含 columns、rows 和 sources。')
-    const result = queryResultSchema.parse({ sources: [], ...decoded, resultId: randomUUID() })
+    const result = queryResultSchema.parse({ sources: [], scope: '由脚本生成并登记的数据，统计范围由生成脚本确定。', ...decoded, resultId: randomUUID() })
     await store.saveResult(scope, result)
     return result
   }

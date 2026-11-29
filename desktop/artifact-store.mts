@@ -26,6 +26,27 @@ const comparisonSchema = z.object({
 const payloadSchema = z.object({ chartId: z.uuid(), spec: chartSpecSchema, result: queryResultSchema, comparison: comparisonSchema.optional() })
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
+const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+  let crc = value
+  for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1
+  return crc >>> 0
+})
+function validatePng(bytes: Buffer) {
+  let offset = 8, chunks = 0, imageData = false, ended = false
+  while (offset + 12 <= bytes.length && chunks++ < 10_000) {
+    const length = bytes.readUInt32BE(offset), end = offset + 12 + length
+    if (end > bytes.length) throw new Error('PNG 图片尚未完整写入。')
+    const type = bytes.subarray(offset + 4, offset + 8).toString('ascii')
+    if (chunks === 1 && (type !== 'IHDR' || length !== 13)) throw new Error('PNG 图片头无效。')
+    let crc = 0xffffffff
+    for (let index = offset + 4; index < end - 4; index += 1) crc = crcTable[(crc ^ bytes[index]) & 0xff] ^ (crc >>> 8)
+    if (((crc ^ 0xffffffff) >>> 0) !== bytes.readUInt32BE(end - 4)) throw new Error('PNG 图片校验失败，文件可能损坏。')
+    if (type === 'IDAT' && length > 0) imageData = true
+    if (type === 'IEND') { ended = length === 0 && end === bytes.length; break }
+    offset = end
+  }
+  if (!ended || !imageData) throw new Error('PNG 图片没有完整的图像数据。')
+}
 
 export function artifactName(raw: string) {
   let name = basename(raw.replaceAll('\\', '/')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[ .]+$/g, '')
@@ -62,6 +83,7 @@ function imageInfo(bytes: Buffer) {
   if (bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) && bytes.subarray(12, 16).toString() === 'IHDR') {
     mimeType = 'image/png'; width = bytes.readUInt32BE(16); height = bytes.readUInt32BE(20)
     if (!bytes.subarray(-12).equals(Buffer.from([0,0,0,0,73,69,78,68,174,66,96,130]))) throw new Error('PNG 图片尚未完整写入。')
+    // Validate chunks after the cheap pixel bound below; headers alone do not prove a usable image.
   } else if (bytes.length >= 14 && ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString()) && bytes.at(-1) === 0x3b) {
     mimeType = 'image/gif'; width = bytes.readUInt16LE(6); height = bytes.readUInt16LE(8)
   } else if (bytes.length >= 30 && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') {
@@ -86,6 +108,7 @@ function imageInfo(bytes: Buffer) {
     }
   } else throw new Error('请选择完整的 PNG、JPEG、GIF 或 WebP 图片。')
   if (!width || !height || width * height > MAX_PIXELS || width > 20_000 || height > 20_000) throw new Error('图片尺寸无效或超过 4000 万像素。')
+  if (mimeType === 'image/png') validatePng(bytes)
   return { mimeType, width, height }
 }
 

@@ -8,7 +8,7 @@ import { createArtifactStore } from '../desktop-dist/artifact-store.mjs'
 import { createArtifactTools } from '../desktop-dist/artifact-tools.mjs'
 import { validateChartSpec } from '../desktop-dist/chart-spec.js'
 
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=', 'base64')
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64')
 const scope = () => ({ workspaceId: 'default', runId: randomUUID(), conversationId: randomUUID() })
 const result = () => ({ resultId: randomUUID(), columns: [{ key: 'day', label: '日期', kind: 'date' }, { key: 'sales', label: '销售额', kind: 'number', unit: '元' }, { key: 'orders', label: '订单数', kind: 'number', unit: '单' }], rows: [{ day: '2026-11-29', sales: 240, orders: 12 }, { day: '2026-11-30', sales: 160, orders: 8 }], sources: [] })
 async function fixture(t) {
@@ -45,6 +45,8 @@ test('missing files, masquerading images, incomplete images, oversized pixels an
   await assert.rejects(publish(fake), /完整/)
   const incomplete = join(workspace, 'incomplete.png'); await writeFile(incomplete, png.subarray(0, 40))
   await assert.rejects(publish(incomplete), /完整/)
+  const corrupt = join(workspace, 'corrupt.png'), corruptBytes = Buffer.from(png); corruptBytes[42] ^= 1
+  await writeFile(corrupt, corruptBytes); await assert.rejects(publish(corrupt), /校验/)
   const tooLarge = Buffer.from(png); tooLarge.writeUInt32BE(20_000, 16); tooLarge.writeUInt32BE(20_000, 20)
   const large = join(workspace, 'large.png'); await writeFile(large, tooLarge)
   await assert.rejects(publish(large), /像素/)
