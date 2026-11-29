@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -10,12 +10,14 @@ import type { AttachmentRecord } from './attachment-contract.js'
 import { attachmentCommandSchema } from './attachment-contract.js'
 import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddressSchema, sheetFiltersSchema } from './context-contract.js'
 import { taskCommandSchema } from './task-service.mjs'
+import { systemProxyEnvironment } from './network-environment.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
 let window: BrowserWindow | undefined
 let worker: ReturnType<typeof utilityProcess.fork> | undefined
 let quitting = false
+let workerEnvironment: NodeJS.ProcessEnv | undefined
 const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject: (error: Error) => void }>()
 
 const id = z.string().min(1).max(128)
@@ -42,6 +44,7 @@ function startWorker() {
   const runner = utilityProcess.fork(resolve(root, 'desktop-dist/worker.mjs'), [profile], {
     cwd: profile,
     serviceName: '店知 Agent',
+    env: workerEnvironment,
   })
   runner.on('message', (reply: Reply) => {
     if ('taskEvent' in reply) {
@@ -68,6 +71,23 @@ function startWorker() {
     pending.clear()
   })
   return runner
+}
+
+async function resolveWorkerEnvironment() {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    const routes = await Promise.race([
+      Promise.all([
+        session.defaultSession.resolveProxy('https://api.anthropic.com/api/web/domain_info?domain=example.com'),
+        session.defaultSession.resolveProxy('https://example.com/'),
+        session.defaultSession.resolveProxy(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/'),
+      ]),
+      new Promise<undefined>((resolve) => { timeout = setTimeout(() => resolve(undefined), 3_000) }),
+    ])
+    if (routes) return { ...process.env, ...systemProxyEnvironment(process.env, { preflight: routes[0], publicWeb: routes[1], model: routes[2] }) }
+  } catch { /* An unavailable system proxy resolver does not prevent local features. */ }
+  finally { clearTimeout(timeout) }
+  return { ...process.env }
 }
 
 function showTaskNotification(runner: ReturnType<typeof utilityProcess.fork>, reply: Extract<Reply, { notificationId: string }>) {
@@ -195,12 +215,13 @@ if (!app.requestSingleInstanceLock()) {
     if (window?.isMinimized()) window.restore()
     window?.focus()
   })
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     const profile = app.getPath('userData')
     mkdirSync(profile, { recursive: true })
     for (const file of [resolve(profile, '.env'), ...(!app.isPackaged ? [resolve(root, '.env')] : [])]) {
       if (existsSync(file)) process.loadEnvFile(file)
     }
+    workerEnvironment = await resolveWorkerEnvironment()
     Menu.setApplicationMenu(null)
     app.setAppUserModelId('com.shop-assistent.desktop')
     ipcMain.handle('data:request', handleDataRequest)

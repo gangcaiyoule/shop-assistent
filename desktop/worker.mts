@@ -23,6 +23,7 @@ const conversations = new ConversationStore(profile)
 let active: { id: string; controller: AbortController; done: Promise<void> } | undefined
 let backgroundRuns = 0
 let dataWrites = 0
+let pendingDataWrite: Promise<void> = Promise.resolve()
 let shuttingDown = false
 const notifications = new Map<string, { resolve(): void; reject(error: Error): void }>()
 
@@ -77,6 +78,10 @@ const tasks = createTaskService(profile, {
     else signal.addEventListener('abort', abort, { once: true })
     const turn: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
     try {
+      // A save may have started after the scheduler's canRun check. Reserve the reader first,
+      // then await that existing write before reading revisions or making SDK input copies.
+      await pendingDataWrite
+      controller.signal.throwIfAborted()
       const workspace = await findWorkspace(task.workspaceId)
       // Each background run owns its cwd and SDK profile. It cannot resume or overwrite a chat run.
       const directory = join(workspace.path, '.shop-assistant', 'tasks', task.id, run.id)
@@ -112,9 +117,12 @@ async function executeData(command: DataCommand): Promise<DataOutput> {
   switch (command.method) {
     case 'saveSheet': {
       if (active || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
+      if (dataWrites) throw new WorkbookError('WRITE_FAILED', '正在保存数据，请完成后再保存其他修改。')
       dataWrites += 1
+      let finishWrite!: () => void
+      pendingDataWrite = new Promise<void>((resolve) => { finishWrite = resolve })
       try { return await workbooks.saveSheet(command.input) }
-      finally { dataWrites -= 1 }
+      finally { dataWrites -= 1; finishWrite() }
     }
     case 'pickWorkbook': return workbooks.pickWorkbook(command.filePath)
     case 'listWorkbooks': return workbooks.listWorkbooks()
