@@ -4,7 +4,8 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
-import { findGitBash } from '../desktop-dist/shell-environment.mjs'
+import { findGitBash, prepareShell } from '../desktop-dist/shell-environment.mjs'
+import { spawnSync } from 'node:child_process'
 import { applyEvent } from '../desktop-dist/protocol.js'
 
 const assistant = (id, content, uuid = crypto.randomUUID()) => ({ type: 'assistant', uuid, parent_tool_use_id: null, message: { id, content } })
@@ -78,4 +79,18 @@ test('Git Bash override accepts a real executable and rejects missing paths and 
   assert.equal(await findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: path }), path)
   await assert.rejects(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: folder }), /路径/)
   await assert.rejects(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: join(folder, 'missing.exe') }), /路径/)
+})
+
+test('redirected Python and isolated Python with explicit UTF-8 preserve Chinese through Git Bash', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'shop-python-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const env = await prepareShell(folder)
+  const shell = env.CLAUDE_CODE_GIT_BASH_PATH ?? 'bash'
+  const source = 'import sys; print("\\u671b\\u6c5f\\u8def\\u5e97 \\u5916\\u5356"); print(sys.stdout.encoding)'
+  for (const flags of ['', '-I -X utf8']) {
+    const result = spawnSync(shell, ['-c', `python ${flags} -c '${source}'`], { env, encoding: 'utf8', timeout: 15_000 })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /望江路店 外卖/)
+    assert.match(result.stdout.toLowerCase(), /utf-8/)
+  }
 })

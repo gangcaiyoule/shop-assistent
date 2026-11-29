@@ -7,6 +7,8 @@ import { createAttachmentStore, MAX_IMAGE_BYTES } from '../desktop-dist/attachme
 import { createWorkbookStore } from '../desktop-dist/data/workbook-store.mjs'
 import { agentTools, agentUserMessage } from '../desktop-dist/agent.mjs'
 import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
+import { createAvailableWorkbookStore } from '../desktop-dist/attachment-workbook.mjs'
+import { createAttachmentTools } from '../desktop-dist/attachment-tools.mjs'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6f8AAAAASUVORK5CYII=', 'base64')
 async function setup(t) {
@@ -50,38 +52,49 @@ test('rejects spoofed content, unsupported spreadsheets, malformed base64 and ov
   await assert.rejects(attachments.add({ name: 'large.png', mimeType: '', data: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64') }), /5 MB/)
 })
 
-test('workbook attachment requires sheet confirmation, restores expired previews, and keeps workbook after attachment deletion', async (t) => {
+test('Excel attachments are immediately readable, survive restart, expose their real path, and never publish an imported workbook', async (t) => {
   const { profile, workbooks, attachments } = await setup(t)
-  const pending = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
-  assert.equal(pending.status, 'needs_confirmation')
-  assert.equal(pending.preview.sheets.length, 2)
-  await assert.rejects(attachments.resolve([pending.id]), /请先确认/)
-  const options = pending.preview.sheets.map((sheet) => ({ sheetId: sheet.sheetId, headerRow: sheet.headerRow }))
+  const record = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
+  assert.equal(record.status, 'ready')
+  assert.equal(record.sheetCount, 2)
+  assert.equal(record.preview, undefined)
+  assert.equal(record.workbook, undefined)
+  assert.deepEqual(await workbooks.listWorkbooks(), [])
   const restartedWorkbooks = createWorkbookStore(profile)
   const restarted = createAttachmentStore(profile, restartedWorkbooks)
-  const ready = await restarted.confirmWorkbook(pending.id, options)
-  assert.equal(ready.status, 'ready')
-  assert.equal(ready.preview, undefined)
-  assert.equal(ready.workbook.sheets[0].headerRow, 3)
-  assert.deepEqual(await restarted.confirmWorkbook(pending.id, options), ready)
-  const resolved = await restarted.resolve([ready.id])
-  assert.equal(resolved[0].record.workbook.fileId, ready.workbook.fileId)
-  const data = await restartedWorkbooks.readSheetPage({ fileId: ready.workbook.fileId, sheetId: ready.workbook.sheets[0].sheetId, offset: 0, limit: 40 })
+  const [resolved] = await restarted.resolve([record.id])
+  assert.equal(resolved.workbook.summary.fileId, record.id)
+  assert.equal(resolved.workbook.summary.sheets[0].headerRow, 3)
+  const combined = createAvailableWorkbookStore(restartedWorkbooks, [resolved], [])
+  const data = await combined.readSheetPage({ fileId: record.id, sheetId: resolved.workbook.summary.sheets[0].sheetId, offset: 0, limit: 40 })
   assert.ok(data.rows.length > 0)
-  assert.equal(await restarted.preview(ready.id), null)
-  await restarted.remove(ready.id)
-  assert.equal((await restartedWorkbooks.listWorkbooks())[0].fileId, ready.workbook.fileId)
-  assert.equal((await workbooks.listWorkbooks())[0].fileId, ready.workbook.fileId)
+  assert.deepEqual(await readFile(resolved.path), await readFile('docs/fixtures/shop-sales-test.xlsx'))
+  const [discover] = createAttachmentTools([resolved], new AbortController().signal, () => {})
+  const listed = JSON.parse((await discover.handler({})).content[0].text).attachments[0]
+  assert.equal(listed.path, resolved.path)
+  assert.equal(listed.fileId, record.id)
+  assert.equal(listed.sheets[0].headerRow, 3)
+  assert.deepEqual(await restartedWorkbooks.listWorkbooks(), [])
+  await assert.rejects(combined.saveSheet({ fileId: record.id }), /仅供读取/)
+  await restarted.remove(record.id)
+  assert.deepEqual(await restartedWorkbooks.listWorkbooks(), [])
 })
 
-test('evicted workbook previews can be confirmed and failed confirmations can be retried', async (t) => {
-  const { attachments } = await setup(t)
-  const pending = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
-  for (let i = 0; i < 3; i++) await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
-  await assert.rejects(attachments.confirmWorkbook(pending.id, []), /至少选择/)
-  const ready = await attachments.confirmWorkbook(pending.id, [{ sheetId: pending.preview.sheets[0].sheetId, headerRow: 3 }])
+test('legacy pending Excel attachments migrate to ready without confirming or importing sheets', async (t) => {
+  const { profile, workbooks, attachments } = await setup(t)
+  const record = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
+  const path = join(profile, 'attachments', record.id, 'record.json')
+  const saved = JSON.parse(await readFile(path, 'utf8'))
+  saved.status = 'needs_confirmation'
+  saved.preview = { previewId: 'expired', fileName: saved.name, sizeBytes: saved.size, sheets: [] }
+  await writeFile(path, JSON.stringify(saved))
+  const restarted = createAttachmentStore(profile, workbooks)
+  const ready = await restarted.get(record.id)
   assert.equal(ready.status, 'ready')
-  assert.equal(ready.workbook.sheets.length, 1)
+  assert.equal(ready.sheetCount, 2)
+  assert.equal(ready.preview, undefined)
+  assert.equal((await restarted.available([record.id]))[0].workbook.summary.sheets.length, 2)
+  assert.deepEqual(await workbooks.listWorkbooks(), [])
 })
 
 test('native picker reads are bounded and attachment batches enforce distinct IDs and image total size', async (t) => {
@@ -96,6 +109,11 @@ test('native picker reads are bounded and attachment batches enforce distinct ID
   const records = []
   for (let i = 0; i < 5; i++) records.push(await attachments.add({ name: `${i}.png`, mimeType: 'image/png', data: padded.toString('base64') }))
   await assert.rejects(attachments.resolve(records.map((record) => record.id)), /合计不能超过 20 MB/)
+  const old = await attachments.available([...records.map((record) => record.id), image.id])
+  assert.ok(old.every((attachment) => attachment.image === undefined))
+  const many = []
+  for (let i = 0; i < 13; i++) many.push(await attachments.add({ name: `history${i}.png`, mimeType: 'image/png', data: png.toString('base64') }))
+  assert.equal((await attachments.available(many.map((record) => record.id))).length, 13)
   const disk = JSON.parse(await readFile(join(profile, 'attachments', image.id, 'record.json'), 'utf8'))
   assert.equal(disk.data, undefined)
 })

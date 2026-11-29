@@ -4,6 +4,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { attachmentInputSchema, type AttachmentInput, type AttachmentRecord } from './attachment-contract.js'
 import type { SheetImportOptions, WorkbookStore } from './data-contract.js'
+import { readAttachmentWorkbook, type AttachmentWorkbook } from './attachment-workbook.mjs'
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 export const MAX_WORKBOOK_BYTES = 32 * 1024 * 1024
@@ -17,6 +18,7 @@ export type ResolvedAttachment = {
   record: AttachmentRecord
   path: string
   image?: { mimeType: ImageMimeType; data: string }
+  workbook?: AttachmentWorkbook
 }
 
 const sheetSchema = z.object({
@@ -29,6 +31,7 @@ const recordSchema = z.object({
   preview: z.object({ previewId: z.string(), fileName: z.string(), sizeBytes: z.number(), sheets: z.array(sheetSchema) }).optional(),
   workbook: z.object({ fileId: uuid, fileName: z.string(), importedAt: z.string(), revision: z.string().optional(), sheets: z.array(sheetSchema) }).optional(),
   storedName: z.string().min(1).max(255),
+  sheetCount: z.int().nonnegative().optional(),
 })
 type StoredAttachment = z.infer<typeof recordSchema>
 
@@ -102,9 +105,26 @@ function publicRecord(stored: StoredAttachment): AttachmentRecord {
   return structuredClone(record)
 }
 
-export function createAttachmentStore(profile: string, workbooks: WorkbookStore) {
+export function createAttachmentStore(profile: string, _workbooks?: WorkbookStore) {
   const root = resolve(profile, 'attachments')
   let queue = Promise.resolve()
+  const parsed = new Map<string, { bytes: Buffer; workbook: AttachmentWorkbook }>()
+  async function workbookFor(stored: StoredAttachment, bytes?: Buffer) {
+    const data = bytes ?? await boundedRead(join(directory(stored.id), stored.storedName), MAX_WORKBOOK_BYTES)
+    const cached = parsed.get(stored.id)
+    if (cached?.bytes.equals(data)) return cached.workbook
+    const workbook = await readAttachmentWorkbook(data, stored)
+    parsed.delete(stored.id)
+    parsed.set(stored.id, { bytes: data, workbook })
+    while (parsed.size > 2) parsed.delete(parsed.keys().next().value!)
+    return workbook
+  }
+  async function ready(stored: StoredAttachment) {
+    if (stored.kind === 'image') return stored
+    const workbook = await workbookFor(stored)
+    // Legacy pending attachments also become readable without importing into the data workspace.
+    return { ...stored, status: 'ready' as const, preview: undefined, sheetCount: workbook.summary.sheets.length }
+  }
   function mutate<T>(operation: () => Promise<T>): Promise<T> {
     const pending = queue.then(operation)
     queue = pending.then(() => {}, () => {})
@@ -134,18 +154,17 @@ export function createAttachmentStore(profile: string, workbooks: WorkbookStore)
     const id = randomUUID()
     const target = directory(id)
     await mkdir(target, { recursive: true })
-    let preview: AttachmentRecord['preview']
     try {
       await writeFile(join(target, storedName), bytes, { flag: 'wx' })
-      if (type.kind === 'workbook') preview = await workbooks.pickWorkbook(join(target, storedName))
       const stored: StoredAttachment = {
         id, name: storedName, storedName, ...type, size: bytes.length, createdAt: new Date().toISOString(),
-        status: preview ? 'needs_confirmation' : 'ready', ...(preview ? { preview } : {}),
+        status: 'ready',
       }
+      if (type.kind === 'workbook') stored.sheetCount = (await workbookFor(stored, bytes)).summary.sheets.length
       await persist(stored)
       return publicRecord(stored)
     } catch (error) {
-      if (preview) await workbooks.discardPreview({ previewId: preview.previewId }).catch(() => {})
+      parsed.delete(id)
       await rm(target, { recursive: true, force: true })
       throw error
     }
@@ -158,30 +177,21 @@ export function createAttachmentStore(profile: string, workbooks: WorkbookStore)
     addFile(path: string) {
       return mutate(async () => save(basename(path), await boundedRead(path, extname(path).toLowerCase() === '.xlsx' ? MAX_WORKBOOK_BYTES : MAX_IMAGE_BYTES), ''))
     },
-    get(id: string): Promise<AttachmentRecord> { return queue.then(async () => publicRecord(await read(id))) },
-    confirmWorkbook(id: string, sheets: SheetImportOptions[]) {
+    get(id: string): Promise<AttachmentRecord> { return queue.then(async () => publicRecord(await ready(await read(id)))) },
+    /** Compatibility with saved older clients; new Excel attachments are already ready. */
+    confirmWorkbook(id: string, _sheets: SheetImportOptions[]) {
       return mutate(async () => {
         const stored = await read(id)
         if (stored.kind !== 'workbook') throw new Error('这份附件不是工作簿。')
-        if (stored.status === 'ready') return publicRecord(stored)
-        let workbook: AttachmentRecord['workbook']
-        try {
-          workbook = await workbooks.commitImport({ previewId: stored.preview!.previewId, sheets })
-        } catch (error) {
-          if ((error as { code?: string }).code !== 'PREVIEW_EXPIRED') throw error
-          stored.preview = await workbooks.pickWorkbook(join(directory(id), stored.storedName))
-          await persist(stored)
-          workbook = await workbooks.commitImport({ previewId: stored.preview.previewId, sheets })
-        }
-        const ready: StoredAttachment = { ...stored, status: 'ready', workbook, preview: undefined }
-        await persist(ready)
-        return publicRecord(ready)
+        const record = await ready(stored)
+        await persist(record)
+        return publicRecord(record)
       })
     },
     remove(id: string) {
       return mutate(async () => {
         const stored = await read(id)
-        if (stored.preview) await workbooks.discardPreview({ previewId: stored.preview.previewId })
+        parsed.delete(id)
         // Only this validated attachment directory is removed; imported workbooks are independent.
         await rm(directory(id), { recursive: true, force: true })
       })
@@ -194,14 +204,23 @@ export function createAttachmentStore(profile: string, workbooks: WorkbookStore)
       const type = classify(stored.storedName, bytes, stored.mimeType)
       return `data:${type.mimeType};base64,${bytes.toString('base64')}`
     },
+    async available(ids: string[]): Promise<ResolvedAttachment[]> {
+      await queue
+      const result: ResolvedAttachment[] = []
+      for (const id of new Set(ids)) {
+        const stored = await ready(await read(id))
+        result.push({ record: publicRecord(stored), path: join(directory(id), stored.storedName),
+          ...(stored.kind === 'workbook' ? { workbook: await workbookFor(stored) } : {}) })
+      }
+      return result
+    },
     async resolve(ids: string[]): Promise<ResolvedAttachment[]> {
       await queue
       if (ids.length > MAX_ATTACHMENTS || new Set(ids).size !== ids.length) throw new Error('每条消息最多添加 12 份不同的附件。')
       const result: ResolvedAttachment[] = []
       let imageBytes = 0
       for (const id of ids) {
-        const stored = await read(id)
-        if (stored.status !== 'ready') throw new Error(`请先确认「${stored.name}」的工作表和表头。`)
+        const stored = await ready(await read(id))
         const path = join(directory(id), stored.storedName)
         let image: ResolvedAttachment['image']
         if (stored.kind === 'image') {
@@ -211,8 +230,8 @@ export function createAttachmentStore(profile: string, workbooks: WorkbookStore)
           imageBytes += bytes.length
           if (imageBytes > MAX_MESSAGE_IMAGE_BYTES) throw new Error('每条消息的图片合计不能超过 20 MB。')
           image = { mimeType: type.mimeType as ImageMimeType, data: bytes.toString('base64') }
-        } else if (!stored.workbook) throw new Error('这份工作簿尚未导入完成。')
-        result.push({ record: publicRecord(stored), path, ...(image ? { image } : {}) })
+        }
+        result.push({ record: publicRecord(stored), path, ...(image ? { image } : { workbook: await workbookFor(stored) }) })
       }
       return result
     },
