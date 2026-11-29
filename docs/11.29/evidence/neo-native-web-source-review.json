@@ -1,0 +1,76 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "method": "Read-only source review; no Neo service invocation, configuration change, or live provider probe in this revision.",
+  "repository": "E:\\Project\\hdu-help\\hduhelp-neo",
+  "commit": "97911829de7c5bf417d41f5af37ad9a96e24e537",
+  "sdkVersion": "0.3.318",
+  "conclusions": [
+    "Neo Work executor starts Claude Agent SDK without tools: [], retaining built-ins; Workflow is explicitly disallowed.",
+    "WebSearch and WebFetch are native SDK tools, not custom Neo search/fetch MCP registrations.",
+    "The executor handles WebFetch URL and WebSearch query in items.ts.",
+    "Native tools can pass the executor permission callback under its auto-approval setting.",
+    "sessionEnv configures model routing, applicable CA trust and optional ANTHROPIC_SMALL_FAST_MODEL.",
+    "No skipWebFetchPreflight or TLS verification bypass was found in the reviewed executor setup.",
+    "The previous Windows WebFetch failure is still valid evidence, but does not require replacing native fetch."
+  ],
+  "planDecision": {
+    "preferredWebTools": [
+      "WebSearch",
+      "WebFetch"
+    ],
+    "customFetch": "Optional fallback after native-path investigation; not a default deliverable.",
+    "addSkills": false,
+    "workstreams": [
+      "A: shared assistant and frontend data/chart interactions",
+      "B: networking, multimodal inputs and attachments",
+      "C: generic scheduler and task UI",
+      "Primary agent: contracts, IPC, process integration, isolation and acceptance"
+    ],
+    "businessCodeChanges": false,
+    "configChanges": false,
+    "developmentSubagentsStarted": false
+  },
+  "sources": [
+    {
+      "path": "agent-executor/package.json",
+      "sha256": "accb7d6060a187a2a4ef539a87aae191efcd762899d706f12995bef5339eb8ee"
+    },
+    {
+      "path": "agent-executor/src/session.ts",
+      "sha256": "c288114a893adca38e57adda3efeb359780db372d886b32ac253a57088f1dbfe"
+    },
+    {
+      "path": "agent-executor/src/prompts.ts",
+      "sha256": "beaf68b4c3d316fc870db943cf56a404e3b6b71d182c94eff2616325191fd764"
+    },
+    {
+      "path": "agent-executor/src/items.ts",
+      "sha256": "c9021405d4ad2300ebb1d07faa39e7aa00863b2d7aa6d1ad9ef4e8c9bae1c9df"
+    },
+    {
+      "path": "agent-executor/src/platform_ca.ts",
+      "sha256": "0809c8a7ac4c65e56f98f7d766bbc2f75a2cc8180059d119725f4f920d1bc943"
+    },
+    {
+      "path": "agent-executor/src/prepare.ts",
+      "sha256": "bf96184f514b0c21870b9b521c000aeac6ebe23f961b7dfe5a4f926af149087c"
+    },
+    {
+      "path": "agent-executor/test/runtime.test.ts",
+      "sha256": "0583fc0616d4e6f80fc7ddbffb3cbb12de02f05af84e04fd7a6115e168009b63"
+    },
+    {
+      "path": "agent-executor/test/prompts.test.ts",
+      "sha256": "5177cd98164e27edc576567126898ff7d17cb1969956430f17bd8e34edb5baa7"
+    },
+    {
+      "path": "application/agent/realtime_prepare.go",
+      "sha256": "6290a283c18ecd48c627ef989b375b29db57177a969de75e354bb8b1fa2d2d0c"
+    },
+    {
+      "path": "docs/agent-executor.md",
+      "sha256": "345d74487ae69766a565b3002d2453271a7fa839d3e78866f1c14286d7d7be24"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "sdkVersion": "0.3.318",
+  "configuration": "Same existing repository development settings; no credential values recorded",
+  "usesShopData": false,
+  "initialTools": [
+    "WebFetch",
+    "WebSearch"
+  ],
+  "url": "https://code.claude.com/docs/en/tools-reference.md",
+  "toolCallCount": 2,
+  "toolErrorCount": 2,
+  "toolResults": [
+    {
+      "isError": true,
+      "content": "Unable to verify if domain code.claude.com is safe to fetch. This may be due to network restrictions or enterprise security policies blocking claude.ai."
+    },
+    {
+      "isError": true,
+      "content": "Unable to verify if domain code.claude.com is safe to fetch. This may be due to network restrictions or enterprise security policies blocking claude.ai."
+    }
+  ],
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "turns": 3
+  },
+  "interpretation": "SDK run success means the model reported the failure successfully; both WebFetch calls failed. This does not establish failures for every domain.",
+  "independentHttpRead": "The same public document was readable through a normal host HTTP request."
+}
