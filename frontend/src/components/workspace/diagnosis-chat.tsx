@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
-import { ToolCallList } from './tool-call-list'
+import { ToolCallList } from './tool-trace'
 
 type DiagnosisChatProps = {
   messages: ChatMessage[]
@@ -27,10 +27,12 @@ type DiagnosisChatProps = {
   disabled: boolean
   historyError: string | null
   welcome: ReactNode
+  composerContext?: ReactNode
+  notice?: ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome,
+  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, notice,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -68,7 +70,7 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} />
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} notice={notice} />
   </main>
 }
 
@@ -96,8 +98,8 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
       <MessageHeader>店知助手</MessageHeader>
     </div>
     <MessageContent className="assistant-content">
-      {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
-      {message.pending && !message.text && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在查找线索…</p>}
+      <AssistantParts message={message} />
+      {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
       {onOpenChart && message.charts?.map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
@@ -105,7 +107,6 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
           <ArrowRight size={15} aria-hidden="true" />
         </button>
       )}
-      {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
       {message.error && <div className="message-error" role="alert">
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
@@ -115,7 +116,29 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
   </Message>
 }
 
-function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled'>) {
+function AssistantParts({ message }: { message: ChatMessage }) {
+  if (!message.parts?.length) return <>
+    {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
+    {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
+  </>
+  const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
+  const groups: ({ type: 'text'; text: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
+  for (const part of message.parts) {
+    if (part.type === 'text') groups.push(part)
+    else {
+      const call = calls.get(part.call_id)
+      if (!call) continue
+      const last = groups.at(-1)
+      if (last?.type === 'tools') last.calls.push(call)
+      else groups.push({ type: 'tools', calls: [call] })
+    }
+  }
+  return groups.map((group, index) => group.type === 'text'
+    ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
+    : <ToolCallList key={index} calls={group.calls} />)
+}
+
+function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice'>) {
   const overLimit = Array.from(draft.trim()).length > 1000
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -124,6 +147,8 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<
   }
 
   return <div className="composer-dock">
+    {notice && <div className="chat-width composer-notice">{notice}</div>}
+    {composerContext && <div className="chat-width">{composerContext}</div>}
     <form className="chat-width composer" onSubmit={submit}>
       <InputGroup className="composer-group">
         <InputGroupTextarea

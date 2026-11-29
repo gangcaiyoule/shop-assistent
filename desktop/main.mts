@@ -5,11 +5,13 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { DataCommand, Reply, Request, WorkerValue } from './protocol.js'
+import type { ChatSnapshot } from './chat-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
 let window: BrowserWindow | undefined
 let worker: ReturnType<typeof utilityProcess.fork> | undefined
+let quitting = false
 const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject: (error: Error) => void }>()
 
 const id = z.string().min(1).max(128)
@@ -142,6 +144,27 @@ if (!app.requestSingleInstanceLock()) {
     }
     Menu.setApplicationMenu(null)
     ipcMain.handle('data:request', handleDataRequest)
+    ipcMain.handle('chat:pickWorkspace', async (event) => {
+      const owner = senderWindow(event)
+      const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
+      if (snapshot.current) throw new Error('对话开始后不能更改工作目录，请新建对话。')
+      const selected = snapshot.workspaces.find((item) => item.id === snapshot.draftWorkspaceId)
+      const picked = await dialog.showOpenDialog(owner, {
+        title: '选择新对话的工作文件夹', defaultPath: selected?.path,
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (picked.canceled || !picked.filePaths[0]) return null
+      return callWorker({ id: randomUUID(), action: 'addWorkspace', path: picked.filePaths[0] })
+    })
+    for (const action of ['selectWorkspace', 'openConversation'] as const) {
+      ipcMain.handle(`chat:${action}`, (event, targetId: unknown) => {
+        senderWindow(event)
+        const target = z.string().min(1).max(128).parse(targetId)
+        return callWorker(action === 'selectWorkspace'
+          ? { id: randomUUID(), action, workspaceId: target }
+          : { id: randomUUID(), action, conversationId: target })
+      })
+    }
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
       ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown) => {
         senderWindow(event)
@@ -160,5 +183,16 @@ if (!app.requestSingleInstanceLock()) {
     createWindow()
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('before-quit', () => worker?.kill())
+  app.on('before-quit', (event) => {
+    if (!worker || quitting) return
+    event.preventDefault()
+    quitting = true
+    // Let the worker abort the SDK tree before terminating the worker itself.
+    const fallback = setTimeout(() => { worker?.kill(); app.quit() }, 10_000)
+    void callWorker({ id: randomUUID(), action: 'shutdown' }).catch(() => undefined).finally(() => {
+      clearTimeout(fallback)
+      worker?.kill()
+      app.quit()
+    })
+  })
 }

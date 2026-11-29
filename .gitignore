@@ -9,4 +9,5 @@ design-preview/
 /node_modules/
 /desktop-dist/
 /release/
+/output/
 .idea/

@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { ChartNoAxesCombined, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, MessageCircleDashed, SquarePen, X } from 'lucide-react'
+import { ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, SquarePen, Store, X } from 'lucide-react'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel,
@@ -15,7 +15,9 @@ import { errorMessage } from '@/lib/errors'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
-import { useDesktopChat } from './use-desktop-chat'
+import { useConversations } from './use-conversations'
+import { ConversationNavigation } from './conversation-navigation'
+import { WorkspacePicker } from './workspace-picker'
 import './desktop-shell.css'
 
 const pages = [
@@ -32,9 +34,9 @@ function subscribeToWindowWidth(onChange: () => void) {
 }
 
 export function DesktopApp({ api }: { api: DesktopAPI }) {
-  const chat = useDesktopChat(api)
+  const chat = useConversations(api)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
-  const navigationDefault = windowWidth <= 960 ? 146 : windowWidth <= 1170 ? 169 : 209
+  const navigationDefault = windowWidth <= 960 ? 190 : 248
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
   const [changedFiles, setChangedFiles] = useState<Set<string>>(() => new Set())
@@ -47,6 +49,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const [activeFileId, setActiveFileId] = useState<string | null>(null)
   const [locateRange, setLocateRange] = useState<RangeRef | null>(null)
   const [openChartId, setOpenChartId] = useState<string | null>(null)
+  const [navigationHidden, setNavigationHidden] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     let current = true
@@ -109,6 +113,37 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     setPage('data')
   }
 
+  async function newConversation() {
+    if (chat.sending || chat.restoring) return
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null) }
+  }
+
+  async function openConversation(id: string) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并打开对话？')) return
+    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null) }
+  }
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); void newConversation() }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [chat.reset, chat.sending, chat.restoring, sheetDirty])
+
+  const notice = chat.actionError || chat.workspace?.available === false ? <Alert variant="destructive">
+    <CircleAlert aria-hidden="true" />
+    <AlertTitle>{chat.workspace?.available === false ? '工作文件夹不可用' : '操作未完成'}</AlertTitle>
+    <AlertDescription>
+      <p>{chat.actionError ?? '请恢复原路径后重试。使用其他文件夹，请新建对话。'}</p>
+      <Button type="button" variant="link" size="sm" disabled={chat.restoring || chat.sending} onClick={() => void chat.retryHistory()}>重新检查</Button>
+    </AlertDescription>
+  </Alert> : undefined
+
+  const workspacePicker = chat.isDraft && !chat.historyError ? <WorkspacePicker workspace={chat.workspace} workspaces={chat.snapshot?.workspaces ?? []}
+    disabled={chat.restoring || chat.sending} open={pickerOpen} onOpenChange={setPickerOpen} onSelect={chat.selectWorkspace} onPick={chat.pickWorkspace} /> : undefined
+
   const chatProps = {
     draft: chat.draft,
     onDraft: chat.setDraft,
@@ -119,17 +154,21 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     describeContext,
     sending: chat.sending,
     restoring: chat.restoring,
-    disabled: chat.restoring || !!chat.historyError || chat.sending,
+    disabled: chat.restoring || !!chat.historyError || chat.sending || chat.workspace?.available === false,
     historyError: chat.historyError,
+    notice,
   }
 
   return <ResizablePanelGroup className="desktop-shell" style={{ height: '100dvh' }}
     resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={navigation.saveWidth}>
-    <ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
+    {!navigationHidden && <><ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
       groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
       <SidebarProvider className="h-full min-h-0" style={{ '--sidebar-width': '100%' } as CSSProperties}>
         <Sidebar collapsible="none" className="desktop-sidebar">
-          <SidebarHeader><Brand /></SidebarHeader>
+          <SidebarHeader className="desktop-brand-header"><Brand /><Button type="button" variant="ghost" size="icon-sm" aria-label="收起侧栏" onClick={() => setNavigationHidden(true)}><PanelLeftClose /></Button></SidebarHeader>
+          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.sending || chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
+            <SquarePen data-icon="inline-start" />新对话<kbd>Ctrl N</kbd>
+          </Button>
           <SidebarGroup className="p-0">
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
@@ -143,7 +182,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </nav>
           </SidebarGroup>
           <SidebarContent className="desktop-library">
-            <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
+            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} disabled={chat.sending || chat.restoring} onOpen={(id) => void openConversation(id)} />}
+            {page === 'data' && <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
               <SidebarGroupLabel asChild><h2 id="desktop-library-heading">已导入文件</h2></SidebarGroupLabel>
               {libraryLoading && <p role="status">正在读取文件…</p>}
               {libraryError && <div className="desktop-library-error">
@@ -159,7 +199,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
                   </SidebarMenuButton>
                 </SidebarMenuItem>)}
               </SidebarMenu>
-            </SidebarGroup>
+            </SidebarGroup>}
           </SidebarContent>
           <SidebarFooter className="p-0">
             <p className="desktop-sidebar-note"><HardDrive size={15} aria-hidden="true" />文件存于本机</p>
@@ -167,40 +207,25 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         </Sidebar>
       </SidebarProvider>
     </ResizablePanel>
-    <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick />
+    <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick /></>}
     <ResizablePanel className="desktop-pane" style={{ overflow: 'hidden' }}>
+      {navigationHidden && page !== 'chat' && <div className="desktop-collapsed-navigation"><Button type="button" variant="ghost" size="sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen data-icon="inline-start" />展开侧栏</Button></div>}
       {page === 'chat' && <div className="desktop-chat-layout">
         <header className="workspace-header">
-          <h1 className="workspace-title"><MessageCircle size={16} aria-hidden="true" />诊断对话</h1>
-          <div className="header-actions">
-            {(chat.messages.length > 0 || chat.historyError) &&
-              <Button className="new-chat" type="button" size="sm" variant="ghost" onClick={chat.reset}
-                disabled={chat.sending || chat.restoring} aria-label="新对话" title="新对话">
-                <SquarePen size={16} aria-hidden="true" /><span>新对话</span>
-              </Button>}
+          <div className="desktop-chat-heading">
+            {navigationHidden && <Button type="button" variant="ghost" size="icon-sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen /></Button>}
+            <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
           </div>
         </header>
-        <DiagnosisChat {...chatProps} messages={chat.messages} onSend={(message) => chat.send(message)}
+        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} onSend={(message) => chat.send(message)} composerContext={workspacePicker}
           welcome={<div className="welcome-copy">
-            <div className="welcome-icon"><MessageCircleDashed size={23} aria-hidden="true" /></div>
-            <h2>想了解什么经营问题？</h2>
-            <p>可以先描述你观察到的变化。</p>
+            <div className="welcome-icon"><Store aria-hidden="true" /></div>
+            <h2>今天，想弄清哪件事？</h2>
+            <p>从店里的文件出发，把经营问题一步步看清楚。</p>
+            <div className="desktop-suggestions"><Button variant="outline" size="sm" onClick={() => chat.setDraft('分析这周的销售变化，找出下降最多的商品。')}><ChartNoAxesCombined data-icon="inline-start" />分析销售变化</Button>
+              <Button variant="outline" size="sm" onClick={() => chat.setDraft('把本月的经营数据整理成一份周报。')}><FileSpreadsheet data-icon="inline-start" />整理经营周报</Button></div>
           </div>}
         />
-        <aside className="evidence-sidebar" aria-label="经营数据">
-          <Card className="gap-3 border-0 py-0 shadow-none" aria-labelledby="sales-overview-title">
-            <CardHeader className="px-0">
-              <CardTitle id="sales-overview-title" role="heading" aria-level={2}>销量概览</CardTitle>
-            </CardHeader>
-            <CardContent className="px-0">
-              {selectedChart
-                ? <Button className="chat-chart-link" variant="outline" type="button" onClick={() => openChart(selectedChart.chart)}>
-                    <ChartNoAxesCombined data-icon="inline-start" aria-hidden="true" /><span>{selectedChart.chart.spec.title}</span>
-                  </Button>
-                : <div className="empty-chart">暂无销量数据</div>}
-            </CardContent>
-          </Card>
-        </aside>
       </div>}
       {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
         locateRange={locateRange} onImported={afterImport} onDirtyChange={setSheetDirty}
@@ -215,7 +240,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             <p>已引用数据</p>
             <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{describeContext(selection)}</span>
           </div>
-          <DiagnosisChat {...chatProps}
+          <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps}
             messages={chat.messages.filter((message) => message.context?.fileId === selection.fileId)}
             onSend={(message) => chat.send(message, selection)}
             welcome={<div className="welcome-copy"><h2>想了解这段数据的什么？</h2><p>可以比较周期变化，或按表里已有的列拆分。</p></div>}
