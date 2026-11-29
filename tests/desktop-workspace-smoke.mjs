@@ -90,8 +90,9 @@ try {
   console.log('PASS: actual Bash cwd and generated file use the selected folder; IPC rejects rebinding')
 
   await page.getByRole('button', { name: '新对话', exact: true }).click()
-  await page.getByRole('button', { name: '选择其他文件夹…', exact: true }).waitFor()
-  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '选择工作文件夹', exact: true }).waitFor()
+  assert.equal(await page.locator('.workspace-picker-popover').count(), 0)
+  assert.equal((await snapshot(page)).draftWorkspaceId, workspaceA)
   await browse(page, branch)
   await send(page, '核对湖滨分店的执行环境。用 Bash 调用 Node 将 84 写入 outputs/分店验证.txt，文件内容必须只有数字 84，再读回。只回复结果。')
   assert.equal((await readFile(join(branch, 'outputs', '分店验证.txt'), 'utf8')).trim(), '84')
