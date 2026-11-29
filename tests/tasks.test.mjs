@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createTaskService, nextScheduledAt } from '../desktop-dist/task-service.mjs'
@@ -127,6 +127,40 @@ test('timeout aborts the executor; a supplied failure preserves output and tool 
   await service.start(); await service.runNow(task.id); await service.whenIdle()
   assert.equal((await service.runs())[0].status, 'failed')
   assert.match((await service.runs())[0].error, /时限/)
+  assert.equal((await service.runs())[0].output, 'partial output')
+})
+
+test('concurrent startup and shutdown cannot leave a timer or start a new execution', async (t) => {
+  const { service, executions } = await setup(t)
+  const starting = service.start()
+  const shuttingDown = service.shutdown()
+  const outcomes = await Promise.allSettled([starting, shuttingDown])
+  assert.equal(outcomes[0].status, 'rejected')
+  assert.match(outcomes[0].reason.message, /已经关闭/)
+  assert.equal(outcomes[1].status, 'fulfilled')
+  assert.equal(executions.length, 0)
+  await assert.rejects(service.start(), /已经关闭/)
+})
+
+test('separate tasks execute sequentially and retained history remains bounded', async (t) => {
+  let inFlight = 0, highWater = 0, finishFirst, markStarted
+  const firstStarted = new Promise((resolve) => { markStarted = resolve })
+  const finish = new Promise((resolve) => { finishFirst = resolve })
+  let calls = 0
+  const { service } = await setup(t, { maxHistory: 2, execute: async () => {
+    calls += 1; inFlight += 1; highWater = Math.max(highWater, inFlight)
+    if (calls === 1) { markStarted(); await finish }
+    inFlight -= 1
+    return { output: 'done' }
+  } })
+  const first = await service.save(input()), second = await service.save(input())
+  await service.start(); await service.runNow(first.id); await firstStarted
+  await service.runNow(second.id)
+  assert.equal(calls, 1)
+  finishFirst(); await service.whenIdle()
+  assert.equal(calls, 2); assert.equal(highWater, 1)
+  await service.runNow(first.id); await service.whenIdle()
+  assert.equal((await service.runs()).length, 2)
 })
 
 test('restart marks saved queued/running records interrupted; history and schedules survive', async (t) => {

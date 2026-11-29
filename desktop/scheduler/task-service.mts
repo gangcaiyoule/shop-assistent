@@ -250,13 +250,15 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
 
   const service: TaskService = {
     async start() {
-      if (stopping) throw new Error('任务服务已经关闭。')
-      await locked(() => {})
-      if (started) return
-      started = true
-      timer = setInterval(() => { void service.checkNow().catch(report) }, options.checkIntervalMs ?? 15_000)
-      timer.unref?.()
-      await service.checkNow()
+      const initialized = await locked(() => {
+        if (stopping) throw new Error('任务服务已经关闭。')
+        if (started) return false
+        started = true
+        timer = setInterval(() => { void service.checkNow().catch(report) }, options.checkIntervalMs ?? 15_000)
+        timer.unref?.()
+        return true
+      })
+      if (initialized) await service.checkNow()
     },
     async checkNow() {
       await locked(async () => {
