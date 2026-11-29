@@ -63,6 +63,9 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
         const call = calls.get(block.tool_use_id)
         // Ignore resumed history and duplicate MCP/result frames.
         if (!call || call.result !== undefined) continue
+        // Native web tools can yield while still running; their final result arrives later.
+        if (results.length === 1 && event.tool_use_result && typeof event.tool_use_result === 'object'
+          && 'detachedToolCall' in event.tool_use_result && event.tool_use_result.detachedToolCall === true) continue
         call.result = bounded(results.length === 1 && event.tool_use_result !== undefined ? event.tool_use_result : block.content ?? '')
         call.ok = !block.is_error
         emit({ type: 'tool_result', ...call })

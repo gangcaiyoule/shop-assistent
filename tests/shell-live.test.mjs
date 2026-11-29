@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, access, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, access, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -90,7 +90,9 @@ test('live SDK: workbook snapshot is readable by Shell while existing MCP querie
     '2. 用 Bash 运行 Python 标准库 zipfile/xml 脚本，读取 inputPath 的 xl/workbook.xml，打印工作表名以及 XLSX_SHELL_OK，不要改写这个文件。',
     '3. 用 query_table 按 B 列分组、F 列求和，沿用当前筛选条件。再用该结果的 resultId 调用 create_chart 画柱状图。最后报告本次筛选的销售额合计。',
   ].join('\n') })
-  assert.deepEqual(await readFile(join(state.workspace, 'inputs', `${summary.fileId}.xlsx`)), original)
+  const inputRuns = await readdir(join(state.workspace, 'inputs'))
+  assert.equal(inputRuns.length, 1)
+  assert.deepEqual(await readFile(join(state.workspace, 'inputs', inputRuns[0], `${summary.fileId}.xlsx`)), original)
   assert.deepEqual(await readFile(workbookPath), original)
   assert.ok(state.turn.tools.some((call) => call.tool === 'Bash' && call.ok && JSON.stringify(call.result).includes('XLSX_SHELL_OK')))
   assert.ok(state.turn.tools.some((call) => call.tool === 'query_table' && call.ok))
