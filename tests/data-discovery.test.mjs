@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkbookStore } from '../desktop-dist/data/workbook-store.mjs'
 import { createDataTools } from '../desktop-dist/data-tools.mjs'
+import { createArtifactStore } from '../desktop-dist/artifact-store.mjs'
+import { createArtifactTools } from '../desktop-dist/artifact-tools.mjs'
 
 const call = async (tools, name, input = {}) => {
   const reply = await tools.find((tool) => tool.name === name).handler(input)
@@ -17,7 +19,7 @@ async function setup(t) {
   const preview = await store.pickWorkbook('docs/fixtures/shop-sales-test.xlsx')
   const summary = await store.commitImport({ previewId: preview.previewId, sheets: preview.sheets.map((sheet) => ({ sheetId: sheet.sheetId, headerRow: sheet.headerRow })) })
   const ref = { fileId: summary.fileId, sheetId: summary.sheets[0].sheetId }
-  return { store, summary, ref }
+  return { profile, store, summary, ref }
 }
 
 test('stable discovery starts empty and only exposes explicitly associated conversation workbooks', async (t) => {
@@ -83,4 +85,18 @@ test('data registry preserves real query results for chart creation in a later t
   const chart = await call(next.tools, 'create_chart', { resultId: query.resultId, type: 'bar', title: '杯数', xKey: 'B', yKey: 'value' })
   assert.ok(chart.chartId)
   assert.equal(charts[0].result.resultId, query.resultId)
+})
+
+test('real artifact registry keeps an empty grouped query valid and declines to publish an empty chart', async (t) => {
+  const { profile, store, ref } = await setup(t)
+  const events = []
+  const published = createArtifactTools({ store: createArtifactStore(profile), scope: { workspaceId: 'default', conversationId: crypto.randomUUID(), runId: crypto.randomUUID() }, cwd: profile, allowedRoots: [profile], emit: (event) => events.push(event) })
+  const first = await createDataTools(store, ref, new AbortController().signal, () => {}, [], { registry: published.registry })
+  const result = await call(first.tools, 'query_table', { groupBy: ['B'], filters: [{ columnId: 'B', op: 'eq', value: '不存在的品项' }], metric: { op: 'sum', columnId: 'D' } })
+  assert.equal(result.isError, undefined)
+  assert.equal(result.matchedRows, 0)
+  assert.deepEqual((await published.registry.getResult(result.resultId)).rows, [])
+  const chart = await call(first.tools, 'create_chart', { resultId: result.resultId, type: 'bar', title: '空查询', xKey: 'B', yKey: 'value' })
+  assert.equal(chart.isError, true)
+  assert.equal(events.some((event) => event.type === 'artifact_ready'), false)
 })
