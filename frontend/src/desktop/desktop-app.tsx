@@ -26,6 +26,7 @@ import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
+import { ResearchConnection } from './research-connection'
 import './desktop-shell.css'
 
 const pages = [
@@ -284,6 +285,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onRestore: chat.retryHistory,
     onRetry: (question: typeof chat.messages[number]) => { submittedInputs.current = null; return chat.send(question.text, question.context, question.options, question.attachments) },
     onOpenChart: openChart,
+    onOpenResearch: api.research ? (refId: string) => api.research!.openReference(refId).then(() => undefined) : undefined,
     describeContext,
     sending: chat.sending,
     restoring: chat.restoring,
@@ -325,7 +327,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     composerAttachments: <><ContextReferences references={references} describeContext={describeContext} onRemove={(id) => { setReferences((items) => items.filter((item) => item.id !== id)); setReferenceError(null) }} />
       {referenceError && <p className="composer-error" role="alert">{referenceError}</p>}
       {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} disabled={chat.sending || chat.restoring} />}</>,
-    composerActions: <><ChatAttachmentButton attachments={attachments} disabled={chat.sending || chat.restoring} /><WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={chat.sending || chat.restoring} /></>,
+    composerActions: <><ChatAttachmentButton attachments={attachments} disabled={chat.sending || chat.restoring} /><WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={chat.sending || chat.restoring} /><ResearchConnection api={api.research} disabled={chat.sending || chat.restoring} /></>,
     onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
     onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
     sendBlocked: attachments.pending,

@@ -7,6 +7,7 @@ import type { ChatSendOptions } from './context-contract.js'
 import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
 import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
+import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -52,7 +53,7 @@ export type DesktopChat = {
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts }
+export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -65,7 +66,7 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
@@ -78,6 +79,7 @@ export type Request = { id: string } & (
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
   | { action: 'artifact'; command: ArtifactCommand }
+  | { action: 'research'; command: ResearchCommand }
   | { action: 'notificationResult'; error?: string }
 )
 
