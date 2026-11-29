@@ -22,7 +22,7 @@ type GridProps = {
   onEditorText?: (text: string) => void
   onSaveCell?: () => void
   onCancelEdit?: () => void
-  onPageBoundary?: (direction: -1 | 1, selection: CellSelection, dragging: boolean, extend: boolean) => boolean
+  onPageBoundary?: (direction: -1 | 1, selection: CellSelection, extend: boolean) => boolean
   onAsk?: () => void
   onCopy?: () => void
 }
@@ -33,7 +33,6 @@ type Drag = {
   focus: CellAddress
   x: number
   y: number
-  waiting?: -1 | 1
 }
 
 function addressOf(target: EventTarget | null, frame: HTMLElement): CellAddress | null {
@@ -57,8 +56,8 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
   const drag = useRef<Drag | null>(null)
   const animation = useRef(0)
   const [actions, setActions] = useState<{ x: number; y: number } | null>(null)
-  const latest = useRef({ busy, onSelect, onPageBoundary })
-  latest.current = { busy, onSelect, onPageBoundary }
+  const latest = useRef({ busy, onSelect })
+  latest.current = { busy, onSelect }
   const selectable = Boolean(onSelect)
   const actionsEnabled = Boolean(onAsk)
   const rectangle = selection ? boundsOf(selection) : null
@@ -75,15 +74,6 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
   }
 
   useLayoutEffect(() => {
-    const current = drag.current
-    if (current?.waiting && !busy && rows.length && frame.current) {
-      const direction = current.waiting
-      current.waiting = undefined
-      frame.current.scrollTop = direction > 0 ? 0 : frame.current.scrollHeight
-      current.focus = { row: (direction > 0 ? rows[0] : rows.at(-1)!).excelRow, column: current.focus.column }
-      onSelect?.({ anchor: current.anchor, focus: current.focus })
-      animation.current = requestAnimationFrame(updateDrag)
-    }
     if (reveal) {
       findCell(reveal)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       if (!editor) findCell(reveal)?.focus({ preventScroll: true })
@@ -99,7 +89,7 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     animation.current = 0
     const current = drag.current
     const viewport = frame.current
-    if (!current || !viewport || current.waiting || latest.current.busy) return
+    if (!current || !viewport || latest.current.busy) return
     const box = viewport.getBoundingClientRect()
     const visibleTop = box.top + (heading.current?.getBoundingClientRect().height ?? 0) + 1
     const visibleLeft = box.left + 44
@@ -123,9 +113,6 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     }
     if (viewport.scrollLeft !== left || viewport.scrollTop !== top) {
       animation.current = requestAnimationFrame(updateDrag)
-    } else if (dy && latest.current.onPageBoundary) {
-      const direction = dy > 0 ? 1 : -1
-      if (latest.current.onPageBoundary(direction, { anchor: current.anchor, focus: current.focus }, true, true)) current.waiting = direction
     }
   }
 
@@ -214,7 +201,7 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     const direction = event.key === 'ArrowUp' && rowIndex === 0 && cell.row === rows[0].excelRow ? -1
       : event.key === 'ArrowDown' && rowIndex === rows.length - 1 && cell.row === rows.at(-1)?.excelRow ? 1 : null
     setActions(null)
-    if (direction && onPageBoundary?.(direction, { anchor: event.shiftKey && selection ? selection.anchor : next, focus: next }, false, event.shiftKey)) return
+    if (direction && event.shiftKey && onPageBoundary?.(direction, { anchor: selection?.anchor ?? next, focus: next }, true)) return
     onSelect({ anchor: event.shiftKey && selection ? selection.anchor : next, focus: next })
     findCell(next)?.focus()
   }

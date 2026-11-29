@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from 'lucide-react'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
@@ -41,8 +41,8 @@ function subscribeToWindowWidth(onChange: () => void) {
 }
 
 export function DesktopApp({ api }: { api: DesktopAPI }) {
-  const chat = useConversations(api)
   const attachments = useChatAttachments(api.attachments)
+  const submittedInputs = useRef<{ referenceIds: string[]; attachmentIds: string[] } | null>(null)
   const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
   const navigationDefault = windowWidth <= 960 ? 190 : 248
@@ -57,6 +57,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const [libraryError, setLibraryError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [activeFileId, setActiveFileId] = useState<string | null>(null)
+  const [chosenWorkbookId, setChosenWorkbookId] = useState<string | null>(null)
   const [locateRange, setLocateRange] = useState<RangeRef | null>(null)
   const [openChartId, setOpenChartId] = useState<string | null>(null)
   const [navigationHidden, setNavigationHidden] = useState(false)
@@ -66,6 +67,14 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const [referenceError, setReferenceError] = useState<string | null>(null)
   const [focusKey, setFocusKey] = useState(0)
   const [dataEpoch, setDataEpoch] = useState(0)
+  const chat = useConversations(api, { onAccepted: () => {
+    const submitted = submittedInputs.current
+    if (!submitted) return
+    submittedInputs.current = null
+    setReferences((previous) => previous.filter((reference) => !submitted.referenceIds.includes(reference.id)))
+    attachments.markSentAndClear(submitted.attachmentIds)
+    setReferenceError(null)
+  } })
   const assistantOverlay = windowWidth <= (navigationHidden ? 900 : 1100)
   const dockVisible = assistantOpen && page !== 'chat'
   useEffect(() => { try { localStorage.setItem('shop.layout.assistantOpen', String(assistantOpen)) } catch { /* Keep the session preference. */ } }, [assistantOpen])
@@ -87,16 +96,6 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     return () => { current = false }
   }, [api, loadAttempt])
 
-  useEffect(() => {
-    const imported = attachments.items.flatMap((item) => item.record?.workbook ? [item.record.workbook] : [])
-    if (!imported.length) return
-    setLibrary((previous) => {
-      const changes = imported.filter((item) => !previous.some((file) => file.fileId === item.fileId && file.revision === item.revision))
-      return changes.length ? [...changes, ...previous.filter((file) => !changes.some((item) => item.fileId === file.fileId))] : previous
-    })
-    setActiveFileId((current) => current ?? imported[0].fileId)
-  }, [attachments.items])
-
   const workbook = library.find((file) => file.fileId === activeFileId) ?? null
   const charts = chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart) => ({
     chart, question: chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined,
@@ -106,6 +105,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   function openWorkbook(id: string) {
     if (id !== activeFileId && sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并切换工作簿？')) return
     setActiveFileId(id)
+    setChosenWorkbookId(id)
     setLocateRange(null)
     setPage('data')
   }
@@ -139,6 +139,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并定位数据？')) return
     if (sheetDirty) setDataEpoch((value) => value + 1)
     setActiveFileId(ref.fileId)
+    setChosenWorkbookId(ref.fileId)
     setLocateRange({ ...ref })
     setPage('data')
   }
@@ -146,12 +147,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   async function newConversation() {
     if (chat.sending || chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
-    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   async function openConversation(id: string) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并打开对话？')) return
-    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   function changePage(next: Page) {
@@ -178,7 +179,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务结果。'); return }
     if (workspaceId && workspaceId !== chat.workspace?.id) {
       if (!await chat.reset()) return
-      setReferences([]); attachments.clear(); setOpenChartId(null); setPickerOpen(false)
+      setReferences([]); attachments.clear(); setOpenChartId(null); setChosenWorkbookId(null); setPickerOpen(false)
       if (!await chat.selectWorkspace(workspaceId)) return
     }
     setReferenceError(null)
@@ -217,7 +218,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
     onRestore: chat.retryHistory,
-    onRetry: (question: typeof chat.messages[number]) => chat.send(question.text, question.context, question.options),
+    onRetry: (question: typeof chat.messages[number]) => { submittedInputs.current = null; return chat.send(question.text, question.context, question.options, question.attachments) },
     onOpenChart: openChart,
     describeContext,
     sending: chat.sending,
@@ -228,18 +229,23 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     focusKey,
     onSend: (message: string) => {
       if (attachments.pending) return
-      const result = chat.send(message.trim() || '请分析我上传的附件，并说明关键发现。', undefined, { references, attachmentIds: attachments.readyIds, webEnabled })
-      attachments.markSent()
-      return result
+      const records = attachments.items.flatMap((item) => item.state === 'ready' && item.record ? [item.record] : [])
+      const workbookIds = page === 'data' && workbook ? [workbook.fileId]
+        : page === 'charts' && selectedChart ? [...new Set(selectedChart.chart.result.sources.map((source) => source.fileId))]
+        : chosenWorkbookId ? [chosenWorkbookId] : []
+      submittedInputs.current = { referenceIds: references.map((reference) => reference.id), attachmentIds: records.map((record) => record.id) }
+      return chat.send(message, undefined, {
+        ...(references.length ? { references } : {}), ...(records.length ? { attachmentIds: records.map((record) => record.id) } : {}), ...(workbookIds.length ? { workbookIds } : {}), webEnabled,
+      }, records)
     },
     composerAttachments: <><ContextReferences references={references} describeContext={describeContext} onRemove={(id) => { setReferences((items) => items.filter((item) => item.id !== id)); setReferenceError(null) }} />
       {referenceError && <p className="composer-error" role="alert">{referenceError}</p>}
-      {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} data={api.data} disabled={chat.sending || chat.restoring} />}</>,
+      {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} disabled={chat.sending || chat.restoring} />}</>,
     composerActions: <><ChatAttachmentButton attachments={attachments} disabled={chat.sending || chat.restoring} /><WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={chat.sending || chat.restoring} /></>,
     onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
     onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
     sendBlocked: attachments.pending,
-    canSendEmpty: attachments.readyIds.length > 0,
+    canSendEmpty: attachments.readyIds.length > 0 || references.length > 0,
     renderMessageAttachments: (message: typeof chat.messages[number]) => {
       if (message.role !== 'user') return null
       const records = message.attachments ?? attachments.items.flatMap((item) => item.record && message.options?.attachmentIds?.includes(item.record.id) ? [item.record] : [])

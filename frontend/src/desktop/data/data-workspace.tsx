@@ -183,9 +183,9 @@ function WorkbookScreen({ data, workbook, locateRange, onAskAssistant, onSaved, 
     })
   }
 
-  function movePage(direction: -1 | 1, selection: CellSelection, dragging: boolean, extend: boolean) {
+  function movePage(direction: -1 | 1, selection: CellSelection, extend: boolean) {
     if (!ready || pendingMove.current || direction < 0 && view.offset === 0 || direction > 0 && view.offset + pageSize >= matchedRows) return false
-    if (!dragging) pendingMove.current = { direction, anchor: selection.anchor, column: selection.focus.column, extend }
+    pendingMove.current = { direction, anchor: selection.anchor, column: selection.focus.column, extend }
     setView((current) => ({ ...current, offset: current.offset + direction * pageSize, reveal: null }))
     return true
   }

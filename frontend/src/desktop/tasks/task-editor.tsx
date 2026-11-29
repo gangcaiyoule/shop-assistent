@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { errorMessage } from '@/lib/errors'
+import { TaskDatePicker } from './task-date-picker'
 
 const frequencyNames: Record<TaskSchedule['kind'], string> = { daily: '每天', weekly: '每周', interval: '固定间隔', once: '仅一次' }
 const weekDays = [{ day: 1, label: '一' }, { day: 2, label: '二' }, { day: 3, label: '三' }, { day: 4, label: '四' }, { day: 5, label: '五' }, { day: 6, label: '六' }, { day: 0, label: '日' }]
@@ -61,7 +62,7 @@ export function TaskEditor({ task, workspaces, defaultWorkspaceId, onSave, onBac
     }
     setErrors(next); setSaveError(null)
     if (Object.keys(next).length) {
-      const controls: Record<string, string> = { title: 'task-title', prompt: 'task-prompt', workspace: 'task-workspace', time: 'task-time', minutes: 'task-minutes', onceAt: 'task-once-at', timezone: 'task-timezone', days: 'task-frequency' }
+      const controls: Record<string, string> = { title: 'task-title', prompt: 'task-prompt', workspace: 'task-workspace', time: 'task-time', minutes: 'task-minutes', onceAt: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(onceAt.split('T')[1] ?? '') ? 'task-once-at' : 'task-once-time', timezone: 'task-timezone', days: 'task-frequency' }
       requestAnimationFrame(() => document.getElementById(controls[Object.keys(next)[0]])?.focus())
       return
     }
@@ -121,11 +122,18 @@ export function TaskEditor({ task, workspaces, defaultWorkspaceId, onSave, onBac
             <FieldLabel htmlFor="task-minutes">间隔分钟数</FieldLabel>
             <Input id="task-minutes" type="number" min={1} max={525600} step={1} inputMode="numeric" value={minutes} onChange={(event) => { setMinutes(event.target.value); clearError('minutes') }} disabled={saving} aria-invalid={!!errors.minutes} />
             <FieldError>{errors.minutes}</FieldError>
-          </Field> : kind === 'once' ? <Field data-invalid={!!errors.onceAt}>
-            <FieldLabel htmlFor="task-once-at">执行日期和时间</FieldLabel>
-            <Input id="task-once-at" type="datetime-local" value={onceAt} onChange={(event) => { setOnceAt(event.target.value); clearError('onceAt') }} disabled={saving} aria-invalid={!!errors.onceAt} />
-            <FieldError>{errors.onceAt}</FieldError>
-          </Field> : <Field data-invalid={!!errors.time}>
+          </Field> : kind === 'once' ? <>
+            <Field data-invalid={!!errors.onceAt}>
+              <FieldLabel htmlFor="task-once-at">执行日期</FieldLabel>
+              <TaskDatePicker id="task-once-at" value={onceAt.split('T')[0]} timezone={timezone} onChange={(date) => { setOnceAt(`${date}T${onceAt.split('T')[1] ?? '09:00'}`); clearError('onceAt') }} disabled={saving} invalid={!!errors.onceAt} />
+            </Field>
+            <Field data-invalid={!!errors.onceAt}>
+              <FieldLabel htmlFor="task-once-time">执行时间</FieldLabel>
+              <Input id="task-once-time" type="time" step={60} value={onceAt.split('T')[1] ?? ''} onChange={(event) => { setOnceAt(`${onceAt.split('T')[0]}T${event.target.value}`); clearError('onceAt') }} disabled={saving} aria-invalid={!!errors.onceAt} aria-describedby="task-once-at-error task-once-zone-help" />
+              <FieldDescription id="task-once-zone-help">按 {timezone || '所选时区'} 的当地时间执行。</FieldDescription>
+              <FieldError id="task-once-at-error">{errors.onceAt}</FieldError>
+            </Field>
+          </> : <Field data-invalid={!!errors.time}>
             <FieldLabel htmlFor="task-time">执行时间</FieldLabel>
             <Input id="task-time" type="time" value={time} onChange={(event) => { setTime(event.target.value); clearError('time') }} disabled={saving} aria-invalid={!!errors.time} />
             <FieldError>{errors.time}</FieldError>

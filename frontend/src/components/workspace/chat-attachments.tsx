@@ -2,18 +2,14 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type Dra
 import { AlertCircle, FileSpreadsheet, Globe, ImageIcon, Paperclip, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import type { AttachmentRecord, DesktopAttachments } from '../../../../desktop/attachment-contract'
-import type { DesktopData, ImportPreview, SheetImportOptions, SheetPage } from '../../../../desktop/data-contract'
 
 export type ChatAttachmentItem = {
   id: string
   name: string
-  state: 'uploading' | 'confirming' | 'ready' | 'needs_confirmation' | 'error'
+  state: 'uploading' | 'ready' | 'error'
   record?: AttachmentRecord
   preview?: string
   error?: string
@@ -49,11 +45,15 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
 
   const accept = useCallback(async (record: AttachmentRecord, localId?: string, file?: File, generation = epoch.current) => {
     if (generation !== epoch.current) { await api?.remove(record.id).catch(() => {}); return }
-    const item: ChatAttachmentItem = { id: record.id, name: record.name, record, state: record.status, file }
+    const item: ChatAttachmentItem = { id: record.id, name: record.name, record, state: record.status === 'ready' ? 'ready' : 'error', file,
+      ...(record.status !== 'ready' ? { error: '请移除此旧附件后重新添加。' } : {}) }
     if (localId) change((previous) => previous.map((entry) => entry.id === localId ? item : entry))
     else change((previous) => [...previous, item])
     if (record.kind === 'image') {
-      try { update(record.id, { preview: await api!.preview(record.id) ?? undefined }) }
+      try {
+        const preview = await api!.preview(record.id)
+        update(record.id, preview ? { preview } : { error: '图片预览暂不可用，请重试。' })
+      }
       catch (failure) { update(record.id, { error: '缩略图暂不可用：' + message(failure) }) }
     }
   }, [api, update, change])
@@ -99,7 +99,7 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
 
   const remove = useCallback(async (id: string) => {
     const item = current.current.find((entry) => entry.id === id)
-    if (!item || item.state === 'uploading' || item.state === 'confirming') return
+    if (!item || item.state === 'uploading') return
     try {
       if (item.record && !item.sent) await api?.remove(item.record.id)
       change((previous) => previous.filter((entry) => entry.id !== id))
@@ -107,20 +107,14 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
     } catch (failure) { update(id, { error: message(failure) }) }
   }, [api, update, change])
 
-  const confirm = useCallback(async (id: string, sheets: SheetImportOptions[]) => {
-    if (!api) return
-    update(id, { state: 'confirming', error: undefined })
-    try {
-      const record = await api.confirmWorkbook(id, sheets)
-      update(id, { record, state: record.status })
-    } catch (failure) { update(id, { state: 'needs_confirmation', error: message(failure) }) }
-  }, [api, update])
-
   const retry = useCallback(async (id: string) => {
     const item = current.current.find((entry) => entry.id === id)
     if (item?.file && item.state === 'error') await upload(id, item.file)
     else if (item?.record?.kind === 'image' && api) {
-      try { update(id, { preview: await api.preview(id) ?? undefined, error: undefined }) }
+      try {
+        const preview = await api.preview(id)
+        update(id, { preview: preview ?? undefined, error: preview ? undefined : '图片预览暂不可用，请重试。' })
+      }
       catch (failure) { update(id, { error: message(failure) }) }
     }
   }, [api, update, upload])
@@ -128,9 +122,10 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
   return {
     items, canPick: typeof api?.pick === 'function', readyIds: items.filter((entry) => entry.state === 'ready').map((entry) => entry.id),
     pending: picking || items.some((entry) => entry.state !== 'ready'), error,
-    pick, addFiles, remove, retry, confirm,
+    pick, addFiles, remove, retry,
     clear: () => { epoch.current++; change(() => []); setError(null); setPicking(false) },
-    markSent: () => change((previous) => previous.map((entry) => entry.state === 'ready' ? { ...entry, sent: true } : entry)),
+    // Accepted messages own these files. Consume only the composer references, preserving the stored bytes for history.
+    markSentAndClear: (ids: string[]) => change((previous) => previous.filter((entry) => !ids.includes(entry.id))),
     onPaste: (event: ClipboardEvent) => {
       const files = event.clipboardData.files
       if (files.length) { event.preventDefault(); void addFiles(files) }
@@ -146,18 +141,47 @@ export function ChatMessageAttachments({ records, api }: { records: AttachmentRe
   return <AttachmentGroup aria-label="消息附件">{records.map((record) => <MessageAttachment key={record.id} record={record} api={api} />)}</AttachmentGroup>
 }
 
+function workbookDescription(record: AttachmentRecord) {
+  const count = record.sheetCount ?? record.workbook?.sheets.length
+  return `Excel${count === undefined ? '' : ` · ${count} 张工作表`} · ${bytesLabel(record.size)}`
+}
+
+function ImageAttachment({ name, preview, state = 'done', description, actions, history = false }: {
+  name: string; preview?: string | null; state?: 'uploading' | 'error' | 'done'; description: string
+  actions?: import('react').ReactNode; history?: boolean
+}) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => { setFailed(false) }, [preview])
+  const available = Boolean(preview && !failed)
+  return <Dialog>
+    <Attachment orientation="vertical" size={history ? 'default' : 'sm'} state={failed ? 'error' : state} className={history ? 'w-40' : 'w-24'}>
+      <AttachmentMedia variant={available ? 'image' : 'icon'}>{available ? <img src={preview!} alt={name} onError={() => setFailed(true)} /> : <ImageIcon />}</AttachmentMedia>
+      <AttachmentContent><AttachmentTitle title={name}>{name}</AttachmentTitle><AttachmentDescription>{failed ? '无法显示图片，请重新添加。' : description}</AttachmentDescription></AttachmentContent>
+      <DialogTrigger asChild><AttachmentTrigger aria-label={'预览图片 ' + name} disabled={!available} /></DialogTrigger>
+      {actions}
+    </Attachment>
+    <DialogContent showCloseButton={false} className="w-[min(960px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-y-auto sm:max-w-none">
+      <DialogHeader className="pr-8"><DialogTitle className="break-all">{name}</DialogTitle><DialogDescription>完整图片预览</DialogDescription></DialogHeader>
+      <DialogClose asChild><Button type="button" variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="关闭图片预览"><X /></Button></DialogClose>
+      {available ? <img src={preview!} alt={name} className="max-h-[calc(100dvh-160px)] w-full object-contain" /> : <p>图片暂不可用。</p>}
+    </DialogContent>
+  </Dialog>
+}
+
 function MessageAttachment({ record, api }: { record: AttachmentRecord; api?: DesktopAttachments }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   useEffect(() => {
     let live = true
-    if (record.kind === 'image' && api) void api.preview(record.id).then((value) => { if (live) setPreview(value) }).catch(() => { if (live) setUnavailable(true) })
+    setPreview(null); setUnavailable(false)
+    if (record.kind === 'image') {
+      if (!api) setUnavailable(true)
+      else void api.preview(record.id).then((value) => { if (live) { setPreview(value); setUnavailable(!value) } }).catch(() => { if (live) setUnavailable(true) })
+    }
     return () => { live = false }
   }, [api, record.id, record.kind])
-  return <Attachment size="sm" state={unavailable ? 'error' : 'done'}>
-    <AttachmentMedia variant={preview ? 'image' : 'icon'}>{preview ? <img src={preview} alt={record.name} /> : record.kind === 'image' ? <ImageIcon /> : <FileSpreadsheet />}</AttachmentMedia>
-    <AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{unavailable ? '本机附件已不可用' : record.kind === 'workbook' ? `${record.workbook?.sheets.length ?? 0} 张工作表 · ${bytesLabel(record.size)}` : bytesLabel(record.size)}</AttachmentDescription></AttachmentContent>
-  </Attachment>
+  if (record.kind === 'image') return <ImageAttachment name={record.name} preview={preview} history state={unavailable ? 'error' : 'done'} description={unavailable ? '本机图片已不可用' : bytesLabel(record.size)} />
+  return <Attachment size="sm"><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{workbookDescription(record)}</AttachmentDescription></AttachmentContent></Attachment>
 }
 
 export function ChatAttachmentButton({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
@@ -169,64 +193,21 @@ export function WebSearchToggle({ enabled, onChange, disabled }: { enabled: bool
   return <Button type="button" variant={enabled ? 'secondary' : 'ghost'} size="sm" aria-pressed={enabled} title={enabled ? '允许搜索互联网并读取网页' : '本轮关闭联网搜索'} disabled={disabled} onClick={() => onChange(!enabled)}><Globe data-icon="inline-start" />联网{enabled ? '已开启' : '已关闭'}</Button>
 }
 
-export function ChatAttachmentTray({ attachments, data, disabled }: { attachments: ChatAttachments; data?: DesktopData; disabled?: boolean }) {
+export function ChatAttachmentTray({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
   return <div className="flex min-w-0 flex-col gap-2" aria-label="本轮附件">
     {attachments.error && <Alert variant="destructive"><AlertCircle /><AlertDescription>{attachments.error}</AlertDescription></Alert>}
     <AttachmentGroup>
-      {attachments.items.map((item) => <Attachment key={item.id} size="sm" state={item.state === 'error' ? 'error' : item.state === 'uploading' ? 'uploading' : item.state === 'confirming' ? 'processing' : 'done'}>
-        <AttachmentMedia variant={item.preview ? 'image' : 'icon'}>{item.preview ? <img src={item.preview} alt={item.name} /> : item.record?.kind === 'image' ? <ImageIcon /> : <FileSpreadsheet />}</AttachmentMedia>
-        <AttachmentContent><AttachmentTitle title={item.name}>{item.name}</AttachmentTitle><AttachmentDescription>{item.state === 'uploading' ? '正在添加…' : item.state === 'confirming' ? '正在导入…' : item.error ?? (item.state === 'needs_confirmation' ? '请确认工作表和表头' : item.record ? bytesLabel(item.record.size) : '未能添加')}</AttachmentDescription></AttachmentContent>
-        <AttachmentActions>
+      {attachments.items.map((item) => {
+        const isImage = item.record?.kind === 'image' || item.file?.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(item.name)
+        const state = item.state === 'error' ? 'error' : item.state === 'uploading' ? 'uploading' : 'done'
+        const description = item.state === 'uploading' ? '正在添加…' : item.error ?? (item.record ? isImage ? bytesLabel(item.record.size) : workbookDescription(item.record) : '未能添加')
+        const actions = <AttachmentActions>
           {item.error && (item.file || item.record?.kind === 'image') && <AttachmentAction aria-label={'重试 ' + item.name} disabled={disabled} onClick={() => void attachments.retry(item.id)}><RefreshCw /></AttachmentAction>}
-          <AttachmentAction aria-label={'移除 ' + item.name} disabled={disabled || item.state === 'uploading' || item.state === 'confirming'} onClick={() => void attachments.remove(item.id)}><X /></AttachmentAction>
+          <AttachmentAction aria-label={'移除 ' + item.name} disabled={disabled || item.state === 'uploading'} onClick={() => void attachments.remove(item.id)}><X /></AttachmentAction>
         </AttachmentActions>
-      </Attachment>)}
+        return isImage ? <ImageAttachment key={item.id} name={item.name} preview={item.preview} state={state} description={description} actions={actions} />
+          : <Attachment key={item.id} size="sm" state={state}><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={item.name}>{item.name}</AttachmentTitle><AttachmentDescription>{description}</AttachmentDescription></AttachmentContent>{actions}</Attachment>
+      })}
     </AttachmentGroup>
-    {attachments.items.filter((item) => item.record?.preview).map((item) => <WorkbookAttachmentConfirmation key={item.id} preview={item.record!.preview!} data={data} busy={disabled || item.state === 'confirming'} error={item.error} onConfirm={(sheets) => void attachments.confirm(item.id, sheets)} />)}
   </div>
-}
-
-function WorkbookAttachmentConfirmation({ preview, data, busy, error, onConfirm }: { preview: ImportPreview; data?: DesktopData; busy?: boolean; error?: string; onConfirm: (sheets: SheetImportOptions[]) => void }) {
-  const [active, setActive] = useState(preview.sheets[0]?.sheetId)
-  const [included, setIncluded] = useState(() => new Set(preview.sheets.filter((sheet) => sheet.columnCount > 0).map((sheet) => sheet.sheetId)))
-  const [headers, setHeaders] = useState<Record<string, string>>({})
-  const [page, setPage] = useState<SheetPage | null>(null)
-  const [previewError, setPreviewError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const sheet = preview.sheets.find((entry) => entry.sheetId === active)
-  const header = sheet ? headers[sheet.sheetId] ?? String(sheet.headerRow) : ''
-  const valid = (raw: string, max: number) => /^[1-9]\d*$/.test(raw) && Number(raw) <= max ? Number(raw) : null
-  const effective = sheet ? valid(header, sheet.headerRow + sheet.rowCount) : null
-  useEffect(() => {
-    let live = true
-    setPage(null); setPreviewError(null)
-    if (!data || !active || !effective || !sheet?.columnCount) { setLoading(false); return }
-    setLoading(true)
-    void data.previewSheet({ previewId: preview.previewId, sheetId: active, headerRow: effective }).then((reply) => {
-      if (!live) return
-      if (reply.ok) setPage(reply.data)
-      else setPreviewError(reply.error.message)
-    }).catch((failure) => { if (live) setPreviewError(message(failure)) }).finally(() => { if (live) setLoading(false) })
-    return () => { live = false }
-  }, [data, active, effective, preview.previewId, sheet?.columnCount, attempt])
-  const selected = preview.sheets.filter((entry) => included.has(entry.sheetId)).map((entry) => ({ sheetId: entry.sheetId, headerRow: valid(headers[entry.sheetId] ?? String(entry.headerRow), entry.headerRow + entry.rowCount) }))
-  const canConfirm = selected.length > 0 && selected.every((entry) => entry.headerRow !== null) && !busy && !loading
-  return <section className="flex min-w-0 flex-col gap-3 rounded-lg border p-3" aria-label={'确认导入 ' + preview.fileName}>
-    <FieldSet><FieldLegend>导入 {preview.fileName}</FieldLegend><FieldDescription>选择工作表并确认表头，导入后助手才能读取数据。</FieldDescription>
-      <FieldGroup className="gap-3">
-        {preview.sheets.map((entry) => <Field key={entry.sheetId} orientation="horizontal" data-disabled={busy || entry.columnCount === 0}>
-          <Checkbox id={`${preview.previewId}-${entry.sheetId}`} checked={included.has(entry.sheetId)} disabled={busy || entry.columnCount === 0} onCheckedChange={(checked) => setIncluded((previous) => { const next = new Set(previous); if (checked === true) next.add(entry.sheetId); else next.delete(entry.sheetId); return next })} />
-          <FieldLabel htmlFor={`${preview.previewId}-${entry.sheetId}`}>{entry.name}</FieldLabel>
-          <Button type="button" variant="ghost" size="xs" disabled={busy || entry.columnCount === 0} onClick={() => setActive(entry.sheetId)}>{active === entry.sheetId ? '正在预览' : '预览'}</Button>
-        </Field>)}
-        {sheet && <Field data-invalid={effective === null} data-disabled={busy}><FieldLabel htmlFor={`${preview.previewId}-header`}>{sheet.name}的表头行</FieldLabel><Input id={`${preview.previewId}-header`} type="number" min={1} max={sheet.headerRow + sheet.rowCount} value={header} disabled={busy} aria-invalid={effective === null} onChange={(event) => setHeaders((previous) => ({ ...previous, [sheet.sheetId]: event.target.value }))} /><FieldDescription>{effective === null ? '请输入有效的表头行号。' : '如果文件开头是标题，请改为列名所在的行。'}</FieldDescription></Field>}
-      </FieldGroup>
-    </FieldSet>
-    {loading && <p role="status">正在读取预览…</p>}
-    {previewError && <Alert><AlertCircle /><AlertDescription>{previewError}<Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>重试预览</Button></AlertDescription></Alert>}
-    {page && <div className="max-h-48 overflow-auto"><Table><TableHeader><TableRow>{page.columns.slice(0, 8).map((column) => <TableHead key={column.id}>{column.id} · {column.label}</TableHead>)}</TableRow></TableHeader><TableBody>{page.rows.slice(0, 4).map((row) => <TableRow key={row.excelRow}>{page.columns.slice(0, 8).map((column) => <TableCell key={column.id}>{String(row.values[column.id] ?? '')}</TableCell>)}</TableRow>)}</TableBody></Table></div>}
-    {error && <Alert variant="destructive"><AlertCircle /><AlertDescription>{error}</AlertDescription></Alert>}
-    <Button type="button" size="sm" disabled={!canConfirm} onClick={() => onConfirm(selected.map((entry) => ({ sheetId: entry.sheetId, headerRow: entry.headerRow! })))}>{busy ? '正在导入…' : `确认导入 ${selected.length} 张工作表`}</Button>
-  </section>
 }
