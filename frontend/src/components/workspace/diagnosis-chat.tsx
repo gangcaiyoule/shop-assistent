@@ -22,6 +22,7 @@ type DiagnosisChatProps = {
   onRestore: () => void
   onRetry?: (question: ChatMessage) => void
   onOpenChart?: (chart: ChartPayload, question?: string) => void
+  onOpenResearch?: (refId: string) => Promise<void>
   describeContext?: (context: DataContext) => string
   sending: boolean
   restoring: boolean
@@ -43,7 +44,7 @@ type DiagnosisChatProps = {
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, notice,
-  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, onOpenResearch,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -68,7 +69,7 @@ export function DiagnosisChat({
                   ? () => onRetry ? onRetry(question) : onSend(question.text)
                   : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
-                  <ChatTurn message={message} onRetry={retry} disabled={disabled}
+                  <ChatTurn message={message} onRetry={retry} disabled={disabled} onOpenResearch={onOpenResearch}
                     attachments={renderMessageAttachments?.(message)}
                     artifacts={renderMessageArtifacts?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
@@ -88,10 +89,11 @@ export function DiagnosisChat({
   </main>
 }
 
-function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts }: {
+function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
   message: ChatMessage
   onRetry?: () => void
   onOpenChart?: (chart: ChartPayload) => void
+  onOpenResearch?: (refId: string) => Promise<void>
   disabled: boolean
   contextLabel?: string
   attachments?: ReactNode
@@ -113,7 +115,7 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
       <MessageHeader>店知助手</MessageHeader>
     </div>
     <MessageContent className="assistant-content">
-      <AssistantParts message={message} />
+      <AssistantParts message={message} onOpenResearch={onOpenResearch} />
       {artifacts}
       {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
       {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
@@ -132,10 +134,10 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
   </Message>
 }
 
-function AssistantParts({ message }: { message: ChatMessage }) {
+function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
   if (!message.parts?.length) return <>
     {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
-    {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
+    {message.tools?.length ? <ToolCallList calls={message.tools} onOpenResearch={onOpenResearch} /> : null}
   </>
   const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
   const groups: ({ type: 'text'; text: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
@@ -151,7 +153,7 @@ function AssistantParts({ message }: { message: ChatMessage }) {
   }
   return groups.map((group, index) => group.type === 'text'
     ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
-    : <ToolCallList key={index} calls={group.calls} />)
+    : <ToolCallList key={index} calls={group.calls} onOpenResearch={onOpenResearch} />)
 }
 
 function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty'>) {

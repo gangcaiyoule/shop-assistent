@@ -25,6 +25,16 @@ const api: DesktopAPI = {
     readSheetPage: (input) => ipcRenderer.invoke('data:request', { method: 'readSheetPage', input }),
     readRange: (input) => ipcRenderer.invoke('data:request', { method: 'readRange', input }),
   },
+  research: {
+    status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
+    prepare: () => ipcRenderer.invoke('research:request', { method: 'prepare' }),
+    updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),
+    bind: (profileId) => ipcRenderer.invoke('research:request', { method: 'bind', profileId }),
+    disconnect: () => ipcRenderer.invoke('research:request', { method: 'disconnect' }),
+    login: () => ipcRenderer.invoke('research:request', { method: 'login' }),
+    openReference: (refId) => ipcRenderer.invoke('research:request', { method: 'openReference', refId }),
+    openBrowser: (page) => ipcRenderer.invoke('research:browser', page),
+  },
   attachments: {
     save: (id) => ipcRenderer.invoke('attachment:request', { method: 'save', id }),
     copyImage: (id) => ipcRenderer.invoke('attachment:request', { method: 'copyImage', id }),

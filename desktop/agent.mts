@@ -8,6 +8,8 @@ import { attachmentSources, createAttachmentTools } from './attachment-tools.mjs
 import { builtinTools, prepareShell } from './shell-environment.mjs'
 import { createSdkEventHandler } from './sdk-events.mjs'
 import { createSdkProcessOwner } from './sdk-process.mjs'
+import { createResearchTool } from './research-tools.mjs'
+import type { ResearchService } from './research-service.mjs'
 import type { DataContext, WorkbookStore } from './data-contract.js'
 import type { ChatEvent, Turn } from './protocol.js'
 import type { ContextReference } from './context-contract.js'
@@ -49,6 +51,7 @@ type Options = {
   availableAttachments?: ResolvedAttachment[]
   availableReferences?: ContextReference[]
   extraTools?: SdkMcpToolDefinition<any>[]
+  research?: ResearchService
   dataRegistry?: DataResultRegistry
 }
 
@@ -64,7 +67,7 @@ export async function* agentUserMessage(text: string, attachments: ResolvedAttac
   ] } }
 }
 
-export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], dataRegistry }: Options) {
+export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry }: Options) {
   if (!process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
     throw new Error('尚未配置模型凭据。请按项目 README 配置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。')
   }
@@ -88,7 +91,8 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     inputPaths[id] = inputPath
   }
   const workbook = await createDataTools(store, contexts, controller.signal, emit, references, { workbookIds: [...authorizedIds, ...attachedIds], inputPaths, registry: dataRegistry, availableReferences })
-  const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...extraTools]
+  const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...extraTools,
+    ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled)] : [])]
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
   const current = [
     webEnabled ? '本轮允许联网搜索与网页阅读。' : '本轮联网搜索已关闭，不要搜索或抓取网页。',
@@ -109,7 +113,9 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     stream = query({
       prompt: attachments.some((attachment) => attachment.image) ? agentUserMessage(prompt, attachments, sessionId) : prompt,
       options: {
-        systemPrompt: [chatPrompt, dataGuidance].join('\n'),
+        systemPrompt: [chatPrompt, dataGuidance, ...(research ? [
+          '查询小红书时使用 research 工具（sources=["xiaohongshu"]，kind="note"），先搜索取得 refId 再读取正文或评论。sources 动作只返回本地已知状态。未连接或需要登录时引导用户点输入框旁的“调研渠道”，不要通过 Shell 读取 Cookie、切换浏览器账号或反复重试。工具尚未实现的渠道不得声称已查询；评论只是已加载样本，文字读取不代表看过图片视频。'
+        ] : [])].join('\n'),
         cwd: workspace,
         env: { ...env, CLAUDE_CONFIG_DIR: configDir },
         abortController: controller,

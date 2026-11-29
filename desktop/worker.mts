@@ -15,6 +15,8 @@ import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type Co
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
+import { createResearchService } from './research-service.mjs'
+import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
 
@@ -26,6 +28,7 @@ const configDir = join(profile, 'agent-profile')
 const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
+const research = createResearchService(profile)
 const conversations = new ConversationStore(profile)
 let active: { id: string; controller: AbortController; done: Promise<void> } | undefined
 let backgroundRuns = 0
@@ -104,7 +107,7 @@ const tasks = createTaskService(profile, {
         message: `这是定时任务「${task.title}」。原始工作文件夹是 ${JSON.stringify(workspace.path)}，可从该目录读取业务文件。当前目录是本次任务的独立执行目录，生成结果放在当前目录的 outputs 中。\n\n${task.prompt}`,
         references, webEnabled: task.webEnabled !== false, workbooks, workbookPaths: workbookPaths(references),
         workbookIds: [...new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))],
-        extraTools: publishing.tools, dataRegistry: publishing.registry,
+        extraTools: publishing.tools, research, dataRegistry: publishing.registry,
         emit(event) { applyEvent(turn, event) },
       })
       turn.finished = true
@@ -249,7 +252,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       conversation.sessionId = await runAgent({
         sessionId, workspace: workspace.path, configDir, controller, previous, message: request.message,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
-        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, dataRegistry: publishing.registry,
+        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
         emit,
       })
@@ -292,6 +295,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'attachment': reply({ id: data.id, value: await executeAttachment(data.command) }); return
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
+      case 'research': reply({ id: data.id, value: await research.command(researchCommandSchema.parse(data.command)) }); return
       case 'history':
         if (!active) await recoverCurrentArtifacts()
         reply({ id: data.id, value: await conversations.snapshot() }); return
