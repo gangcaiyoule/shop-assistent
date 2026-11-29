@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
-import { ToolCallList } from './tool-trace'
+import { ToolCallList, ToolTraceProvider } from './tool-trace'
 import { ContextReferences } from '@/desktop/context-references'
 
 type DiagnosisChatProps = {
@@ -48,7 +48,7 @@ export function DiagnosisChat({
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
-  return <main className="diagnosis-chat" aria-label="诊断对话">
+  return <ToolTraceProvider><main className="diagnosis-chat" aria-label="诊断对话">
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="diagnosis-scroll">
         <MessageScrollerViewport className="diagnosis-viewport" aria-label="对话消息">
@@ -86,7 +86,7 @@ export function DiagnosisChat({
     </MessageScrollerProvider>
     <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} notice={notice}
       focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
-  </main>
+  </main></ToolTraceProvider>
 }
 
 function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
@@ -137,12 +137,12 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
 function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
   if (!message.parts?.length) return <>
     {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
-    {message.tools?.length ? <ToolCallList calls={message.tools} onOpenResearch={onOpenResearch} /> : null}
+    {message.tools?.length ? <ToolCallList calls={message.tools} pending={message.pending} awaitingResponse={message.pending} onOpenResearch={onOpenResearch} /> : null}
   </>
   const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
   const groups: ({ type: 'text'; text: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
   for (const part of message.parts) {
-    if (part.type === 'text') groups.push(part)
+    if (part.type === 'text') { if (part.text.trim()) groups.push(part) }
     else {
       const call = calls.get(part.call_id)
       if (!call) continue
@@ -153,7 +153,7 @@ function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onO
   }
   return groups.map((group, index) => group.type === 'text'
     ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
-    : <ToolCallList key={index} calls={group.calls} onOpenResearch={onOpenResearch} />)
+    : <ToolCallList key={`tools:${group.calls[0].call_id}`} calls={group.calls} pending={message.pending} awaitingResponse={message.pending && index === groups.length - 1} onOpenResearch={onOpenResearch} />)
 }
 
 function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty'>) {
