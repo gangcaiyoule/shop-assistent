@@ -78,7 +78,8 @@ export function useConversations(api: DesktopChat) {
   }
 
   async function send(message: string, context?: DataContext, options?: ChatSendOptions) {
-    const text = message.trim()
+    const hasInputs = !!context || !!options?.references?.length || !!options?.attachmentIds?.length
+    const text = message.trim() || (hasInputs ? '请分析附上的图片、文件或数据。' : '')
     if (!text || active.current || transition.current || restoring || historyError || !snapshot) return
     const id = crypto.randomUUID()
     active.current = id

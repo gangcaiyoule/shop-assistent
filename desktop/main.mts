@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, utilityProcess, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { DataCommand, Reply, Request, WorkerValue } from './protocol.js'
 import type { ChatSnapshot } from './chat-contract.js'
+import type { AttachmentRecord } from './attachment-contract.js'
+import { attachmentCommandSchema } from './attachment-contract.js'
+import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddressSchema, sheetFiltersSchema } from './context-contract.js'
+import { taskCommandSchema } from './task-service.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -16,14 +20,9 @@ const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject:
 
 const id = z.string().min(1).max(128)
 const sheetRef = z.object({ fileId: id, sheetId: id })
-const rangeAddress = z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,6}(?::[A-Z]{1,3}[1-9]\d{0,6})?$/i)
-const cellValue = z.union([z.string().max(32767), z.number(), z.boolean(), z.null()])
-const filterColumn = z.string().regex(/^[A-Z]{1,3}$/)
-const sheetFilters = z.array(z.discriminatedUnion('op', [
-  z.object({ columnId: filterColumn, op: z.enum(['eq', 'neq', 'gte', 'lte', 'contains']), value: cellValue }),
-  z.object({ columnId: filterColumn, op: z.literal('in'), value: z.array(cellValue).max(500) }),
-])).max(12).optional()
-const contextSchema = sheetRef.extend({ range: rangeAddress.optional(), filters: sheetFilters, rowCount: z.number().int().nonnegative().optional() }).optional()
+const rangeAddress = rangeAddressSchema
+const cellValue = cellValueSchema
+const sheetFilters = sheetFiltersSchema.optional()
 const sheetOptions = z.object({ sheetId: id, headerRow: z.number().int().min(1).max(1_048_576) })
 const dataRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('saveSheet'), input: sheetRef.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/), edits: z.array(z.object({ row: z.number().int().positive(), columnId: z.string().regex(/^[A-Z]{1,3}$/), value: cellValue })).min(1).max(1000) }) }),
@@ -45,6 +44,14 @@ function startWorker() {
     serviceName: '店知 Agent',
   })
   runner.on('message', (reply: Reply) => {
+    if ('taskEvent' in reply) {
+      if (window && !window.isDestroyed()) window.webContents.send('task:event', reply.taskEvent)
+      return
+    }
+    if ('notification' in reply) {
+      showTaskNotification(runner, reply)
+      return
+    }
     if ('event' in reply) {
       if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event)
       return
@@ -61,6 +68,31 @@ function startWorker() {
     pending.clear()
   })
   return runner
+}
+
+function showTaskNotification(runner: ReturnType<typeof utilityProcess.fork>, reply: Extract<Reply, { notificationId: string }>) {
+  let settled = false
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const finish = (error?: string) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timeout)
+    if (worker === runner) runner.postMessage({ action: 'notificationResult', id: reply.notificationId, error })
+  }
+  try {
+    if (!Notification.isSupported()) { finish('当前系统不支持桌面通知，请在定时任务中查看执行结果。'); return }
+    const notification = new Notification({ title: reply.notification.title, body: reply.notification.body })
+    notification.once('show', () => finish())
+    notification.once('failed', (_event, error) => finish(error || '系统未能显示桌面通知。'))
+    notification.on('click', () => {
+      if (!window || window.isDestroyed()) createWindow()
+      if (window?.isMinimized()) window.restore()
+      window?.show()
+      window?.focus()
+    })
+    timeout = setTimeout(() => finish('系统未确认通知显示，请在定时任务中查看执行结果。'), 8_000)
+    notification.show()
+  } catch (error) { finish(error instanceof Error ? error.message : '桌面通知发送失败。') }
 }
 
 function callWorker(request: Request) {
@@ -109,6 +141,30 @@ async function handleDataRequest(event: IpcMainInvokeEvent, input: unknown) {
   }
 }
 
+async function handleAttachmentRequest(event: IpcMainInvokeEvent, input: unknown) {
+  const owner = senderWindow(event)
+  const command = attachmentCommandSchema.parse(input)
+  if (command.method !== 'pick') return callWorker({ id: randomUUID(), action: 'attachment', command })
+  const picked = await dialog.showOpenDialog(owner, {
+    title: '添加图片或 Excel', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: '图片与 Excel', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'xlsx'] }],
+  })
+  if (picked.canceled) return []
+  if (picked.filePaths.length > 12) throw new Error('每次最多添加 12 个附件。')
+  const records: AttachmentRecord[] = []
+  try {
+    // Read one bounded file at a time; a multi-selection never creates an unbounded IPC payload.
+    for (const path of picked.filePaths) {
+      const value = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'addFile', path } })
+      records.push(value as AttachmentRecord)
+    }
+    return records
+  } catch (error) {
+    for (const record of records) await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'remove', id: record.id } }).catch(() => undefined)
+    throw error
+  }
+}
+
 function createWindow() {
   window = new BrowserWindow({
     title: '店知',
@@ -123,8 +179,11 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  const openLink = (url: string) => {
+    try { if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url) } catch { /* Invalid URLs are ignored. */ }
+  }
+  window.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' } })
+  window.webContents.on('will-navigate', (event, url) => { event.preventDefault(); openLink(url) })
   window.on('closed', () => { window = undefined })
   void window.loadFile(page)
 }
@@ -143,7 +202,13 @@ if (!app.requestSingleInstanceLock()) {
       if (existsSync(file)) process.loadEnvFile(file)
     }
     Menu.setApplicationMenu(null)
+    app.setAppUserModelId('com.shop-assistent.desktop')
     ipcMain.handle('data:request', handleDataRequest)
+    ipcMain.handle('attachment:request', handleAttachmentRequest)
+    ipcMain.handle('task:request', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'task', command: taskCommandSchema.parse(input) })
+    })
     ipcMain.handle('chat:pickWorkspace', async (event) => {
       const owner = senderWindow(event)
       const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
@@ -166,7 +231,7 @@ if (!app.requestSingleInstanceLock()) {
       })
     }
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
-      ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown) => {
+      ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {
         senderWindow(event)
         const id = randomUUID()
         if (action === 'history' || action === 'reset') return callWorker({ id, action })
@@ -174,13 +239,20 @@ if (!app.requestSingleInstanceLock()) {
         if (action === 'cancel') return callWorker({ id, action, runId })
         if (typeof message !== 'string') throw new Error('无效的消息')
         const text = message.trim()
-        if (!text || Array.from(text).length > 1000 || text.includes('\0')) throw new Error('问题长度应为 1 至 1000 字')
-        const context = contextSchema.safeParse(dataContext)
+        const options = chatSendOptionsSchema.optional().safeParse(sendOptions)
+        if (!options.success) throw new Error('引用或附件无效，请重新选择。')
+        if (Array.from(text).length > 1000 || text.includes('\0')) throw new Error('问题不能超过 1000 字。')
+        const context = dataContextSchema.optional().safeParse(dataContext)
         if (!context.success) throw new Error('数据选区无效。')
-        return callWorker({ id, action, runId, message: text, context: context.data })
+        if (!text && !context.data && !options.data?.references?.length && !options.data?.attachmentIds?.length) throw new Error('请填写问题或添加附件、数据引用。')
+        return callWorker({ id, action, runId, message: text || '请分析附上的图片、文件或数据。', context: context.data, options: options.data })
       })
     }
     createWindow()
+    // Restore scheduling even when the user never opens the task page.
+    void callWorker({ id: randomUUID(), action: 'history' }).catch((error) => {
+      console.error('本地服务启动失败：', error instanceof Error ? error.message : '未知错误')
+    })
   })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
