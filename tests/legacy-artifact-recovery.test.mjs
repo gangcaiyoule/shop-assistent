@@ -52,6 +52,16 @@ test('only finished inline/local Markdown targets beneath outputs are considered
   assert.equal(h.conversation.turns[0].artifacts[0].name, 'named.png')
 })
 
+test('modern turns with explicit published artifacts do not create a second legacy copy', async (t) => {
+  const h = await fixture(t, '已生成 `outputs/charts/modern.png`。')
+  const path = join(h.outputs, 'modern.png'); await writeFile(path, png)
+  const artifact = await h.store.publishFile({ workspaceId: h.workspace.id, conversationId: h.conversation.id, runId: randomUUID() }, { path, kind: 'image' }, { allowedRoots: [h.workspace.path] })
+  h.conversation.turns[0].artifacts = [artifact]
+  assert.equal(await recoverLegacyArtifacts(h.conversation, h.workspace, h.store), false)
+  assert.deepEqual(h.conversation.turns[0].artifacts, [artifact])
+  assert.equal((await h.store.list()).length, 1)
+})
+
 test('absolute local Markdown paths work, but traversal and symlink escapes cannot expose another directory', async (t) => {
   const h = await fixture(t, '')
   const outside = join(h.folder, 'outside'); await mkdir(outside); await writeFile(join(outside, 'secret.png'), png)

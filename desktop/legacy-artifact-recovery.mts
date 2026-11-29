@@ -63,6 +63,9 @@ export async function recoverLegacyArtifacts(conversation: Conversation, workspa
   for (const turn of conversation.turns) {
     if (!turn.finished || !turn.answer) continue
     const runId = legacyArtifactRunId(turn.question, turn.answer)
+    // Modern turns already own explicitly published artifacts; recovery must not
+    // copy them again merely because their prose also names an outputs path.
+    if (turn.artifacts?.some((artifact) => artifact.scope.runId !== runId)) continue
     for (const path of candidates(turn.answer, workspace.path)) {
       if (considered++ >= 100) return changed
       try {
