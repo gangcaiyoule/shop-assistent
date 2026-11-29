@@ -7,7 +7,7 @@ export type SheetFilter = { columnId: string } & (
   | { op: 'eq' | 'neq' | 'gte' | 'lte' | 'contains'; value: CellValue }
   | { op: 'in'; value: CellValue[] }
 )
-export type DataContext = SheetRef & { range?: string; filters?: SheetFilter[]; rowCount?: number }
+export type DataContext = SheetRef & { range?: string; filters?: SheetFilter[]; rowCount?: number; revision?: string; rowIds?: number[] }
 export type EditCell = { row: number; columnId: string; value: CellValue }
 export type SaveSheetInput = SheetRef & { revision: string; edits: EditCell[] }
 

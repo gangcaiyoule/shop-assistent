@@ -3,6 +3,8 @@ import type {
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
 import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
+import type { ChatSendOptions } from './context-contract.js'
+import type { AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -24,6 +26,8 @@ export type Turn = {
   context?: DataContext
   charts?: ChartPayload[]
   parts?: AssistantPart[]
+  options?: ChatSendOptions
+  attachments?: AttachmentRecord[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -38,12 +42,12 @@ export type DesktopChat = {
   pickWorkspace(): Promise<ChatSnapshot | null>
   selectWorkspace(workspaceId: string): Promise<ChatSnapshot>
   openConversation(conversationId: string): Promise<ChatSnapshot>
-  send(runId: string, message: string, context?: DataContext): Promise<void>
+  send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData }
+export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -63,7 +67,7 @@ export type Request = { id: string } & (
   | { action: 'addWorkspace'; path: string }
   | { action: 'selectWorkspace'; workspaceId: string }
   | { action: 'openConversation'; conversationId: string }
-  | { action: 'send'; runId: string; message: string; context?: DataContext }
+  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
   | { action: 'data'; command: DataCommand }
 )

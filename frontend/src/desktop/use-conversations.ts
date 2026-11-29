@@ -3,6 +3,7 @@ import type { ChatEvent, DesktopAPI, DesktopChat } from '../../../desktop/protoc
 import type { ChatSnapshot } from '../../../desktop/chat-contract'
 import { applyEvent as applyTurnEvent } from '../../../desktop/protocol'
 import type { DataContext } from '../../../desktop/data-contract'
+import type { ChatSendOptions } from '../../../desktop/context-contract'
 import { errorMessage } from '@/lib/errors'
 import type { ChatMessage } from '@/lib/conversation'
 
@@ -10,8 +11,8 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 
 function messagesOf(snapshot: ChatSnapshot): ChatMessage[] {
   return (snapshot.current?.turns ?? []).flatMap<ChatMessage>((turn, index) => [
-    { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context },
-    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, parts: turn.parts },
+    { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
+    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, parts: turn.parts, options: turn.options },
   ])
 }
 function failure(error: unknown, fallback: string) {
@@ -76,7 +77,7 @@ export function useConversations(api: DesktopChat) {
     }
   }
 
-  async function send(message: string, context?: DataContext) {
+  async function send(message: string, context?: DataContext, options?: ChatSendOptions) {
     const text = message.trim()
     if (!text || active.current || transition.current || restoring || historyError || !snapshot) return
     const id = crypto.randomUUID()
@@ -85,11 +86,11 @@ export function useConversations(api: DesktopChat) {
     setDraft('')
     setActionError(null)
     setMessages((previous) => [...previous,
-      { id: `question-${id}`, role: 'user', text, context },
-      { id, role: 'assistant', text: '', tools: [], pending: true, context },
+      { id: `question-${id}`, role: 'user', text, context, options },
+      { id, role: 'assistant', text: '', tools: [], pending: true, context, options },
     ])
     let errorText: string | undefined
-    try { await api.send(id, text, context) } catch (error) {
+    try { await api.send(id, text, context, options) } catch (error) {
       errorText = failure(error, '执行失败')
       updateAnswer(id, (message) => ({ ...message, error: errorText }))
     } finally {
