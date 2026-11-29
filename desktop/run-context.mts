@@ -7,7 +7,7 @@ import type { Turn } from './protocol.js'
 /** Validate scope before persisting a turn or starting any model subprocess. */
 export async function prepareReferences(store: WorkbookStore, references: ContextReference[], legacy?: DataContext, refresh = false) {
   let selected = references
-  if (legacy && !selected.some((reference) => reference.kind === 'table' && reference.context.fileId === legacy.fileId && reference.context.sheetId === legacy.sheetId && reference.context.range === legacy.range)) {
+  if (legacy) {
     selected = appendReference(selected, { id: 'current-selection', kind: 'table', context: legacy, revision: legacy.revision })
   }
   if (!selected.length) return []
@@ -43,6 +43,15 @@ export function completeInterruptedTools(turn: Turn) {
     tool.ok = false
     tool.result = { error: '调用已中断。' }
   }
+}
+
+export function waitForWrite(pending: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => { signal.removeEventListener('abort', abort); reject(signal.reason ?? new Error('任务已停止。')) }
+    if (signal.aborted) { abort(); return }
+    signal.addEventListener('abort', abort, { once: true })
+    pending.then(() => { signal.removeEventListener('abort', abort); resolve() }, (error) => { signal.removeEventListener('abort', abort); reject(error) })
+  })
 }
 
 export function taskToolFailure(turn: Turn) {

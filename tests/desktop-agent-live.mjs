@@ -15,6 +15,7 @@ await Promise.all([mkdir(profile), mkdir(output, { recursive: true })])
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const evidence = []
+const webOnly = process.argv.includes('--web-only')
 const errors = []
 let app
 
@@ -48,6 +49,7 @@ try {
   const page = await app.firstWindow()
   page.on('pageerror', (error) => errors.push(error.message))
   await page.waitForFunction(() => window.shopDesktop?.attachments && window.shopDesktop?.tasks)
+  if (!webOnly) {
   const nonce = String(randomInt(1000, 9999))
   const png = await app.evaluate(async ({ BrowserWindow }, nonce) => {
     const fixture = new BrowserWindow({ show: false, width: 600, height: 300, webPreferences: { contextIsolation: true, sandbox: true } })
@@ -69,7 +71,16 @@ try {
   assert.match(search.turn.answer, /https:\/\//)
   evidence.push({ check: 'websearch', passed: true, answer: search.turn.answer, tools: search.turn.tools.map(({ tool, ok }) => ({ tool, ok })) })
   console.log('PASS: native SDK WebSearch executed and produced a source link')
+  }
 
+  await page.evaluate(() => window.shopDesktop.reset())
+  const fetch = await send(page, '请必须使用原生 WebFetch 读取 https://ui.shadcn.com/docs/components/radix/button.md ，只回复该组件的名称与一个用法。不要调用 WebSearch 或 Bash。', { references: [], attachmentIds: [], webEnabled: true })
+  const fetchCall = fetch.turn.tools.find((tool) => tool.tool === 'WebFetch' && tool.ok)
+  assert.ok(fetchCall, 'WebFetch must pass the original domain preflight with the desktop network environment: ' + JSON.stringify(fetch.turn.tools.find((tool) => tool.tool === 'WebFetch')?.result).slice(0, 1500))
+  evidence.push({ check: 'webfetch-system-proxy', passed: true, answer: fetch.turn.answer, tools: fetch.turn.tools.map(({ tool, ok }) => ({ tool, ok })) })
+  console.log('PASS: desktop inherited the existing system proxy and native WebFetch read the shadcn documentation')
+
+  if (!webOnly) {
   await page.evaluate(() => window.shopDesktop.reset())
   const bytes = await readFile(join(root, 'docs', 'fixtures', 'shop-sales-test.xlsx'))
   const pending = await page.evaluate((data) => window.shopDesktop.attachments.add({ name: '经营数据.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data }), bytes.toString('base64'))
@@ -120,8 +131,9 @@ try {
   assert.deepEqual(await page.evaluate(() => window.shopDesktop.history()), beforeTask)
   evidence.push({ check: 'task-cancel-process', passed: true, status: cancelled.status, childProcessExited: true })
   console.log('PASS: cancelling a background task terminated its real command process and preserved the chat')
+  }
   assert.deepEqual(errors, [])
-  await writeFile(join(output, 'verification.json'), JSON.stringify({ date: new Date().toISOString(), evidence, rendererErrors: errors }, null, 2))
+  await writeFile(join(output, webOnly ? 'network-verification.json' : 'verification.json'), JSON.stringify({ date: new Date().toISOString(), evidence, rendererErrors: errors }, null, 2))
 } finally {
   await app?.close()
   assert.ok(resolve(temporary).startsWith(resolve(tmpdir()) + (process.platform === 'win32' ? '\\' : '/')))

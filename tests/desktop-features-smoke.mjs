@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { _electron } from 'playwright-core'
 import electron from 'electron'
 
@@ -10,23 +11,27 @@ const temporary = await mkdtemp(join(tmpdir(), '店知 features-'))
 const profile = join(temporary, '应用数据')
 const output = join(root, 'output', 'features-smoke')
 await Promise.all([mkdir(profile), mkdir(output, { recursive: true })])
+const offlineEntry = join(temporary, 'offline-main.mjs')
+await writeFile(offlineEntry, `process.loadEnvFile = () => {};\ndelete process.env.ANTHROPIC_API_KEY;\ndelete process.env.ANTHROPIC_AUTH_TOKEN;\nawait import(${JSON.stringify(pathToFileURL(join(root, 'desktop-dist', 'main.mjs')).href)});\n`)
 const env = { ...process.env }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) delete env[key]
 const errors = []
 let app
 async function launch() {
-  app = await _electron.launch({ executablePath: electron, args: [root, `--user-data-dir=${profile}`, '--force-device-scale-factor=1'], env, timeout: 30_000 })
+  app = await _electron.launch({ executablePath: electron, args: [offlineEntry, `--user-data-dir=${profile}`, '--force-device-scale-factor=1'], env, timeout: 30_000 })
   const page = await app.firstWindow()
   page.on('pageerror', (error) => errors.push(error.message))
   await page.waitForFunction(() => window.shopDesktop?.attachments && window.shopDesktop?.tasks)
   return page
 }
 async function waitForRun(page, id) {
-  await page.waitForFunction(async (id) => {
-    const run = (await window.shopDesktop.tasks.runs()).find((run) => run.id === id)
-    return run && !['queued', 'running'].includes(run.status)
-  }, id, { timeout: 30_000 })
-  return page.evaluate(async (id) => (await window.shopDesktop.tasks.runs()).find((run) => run.id === id), id)
+  const end = Date.now() + 30_000
+  while (Date.now() < end) {
+    const run = await page.evaluate(async (id) => (await window.shopDesktop.tasks.runs()).find((run) => run.id === id), id)
+    if (run && !['queued', 'running'].includes(run.status)) return run
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('Task did not settle within 30 seconds')
 }
 
 try {

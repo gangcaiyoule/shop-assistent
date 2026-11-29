@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inputSignature, prepareReferences, taskToolFailure } from '../desktop-dist/run-context.mjs'
+import { inputSignature, prepareReferences, taskToolFailure, waitForWrite } from '../desktop-dist/run-context.mjs'
 import { attachmentCommandSchema } from '../desktop-dist/attachment-contract.js'
 import { chatSendOptionsSchema } from '../desktop-dist/context-contract.js'
 
@@ -28,6 +28,8 @@ test('multiple workbook references are validated together and chart sources cann
   const selected = await prepareReferences(store(), [ref, other], context)
   assert.equal(selected.length, 2, 'Do not duplicate the legacy context')
   assert.equal(selected[1].context.revision, revision)
+  const separate = await prepareReferences(store(), [ref], { ...context, rowIds: [18, 20], filters: [{ columnId: 'C', op: 'eq', value: '堂食' }] })
+  assert.equal(separate.length, 2, 'Same range with different filters or rows represents separate evidence')
   await assert.rejects(prepareReferences(store(), [{ id: 'chart', kind: 'chart', sources: [{ fileId: 'deleted', sheetId: 'Sales', range: 'A1:C2' }] }]), /不可用/)
 })
 
@@ -53,4 +55,15 @@ test('renderer IPC cannot supply native file paths or unbounded references', () 
   assert.equal(chatSendOptionsSchema.safeParse({ references: Array.from({ length: 33 }, () => ref) }).success, false)
   assert.equal(chatSendOptionsSchema.safeParse({ attachmentIds: ['../../secret'] }).success, false)
   assert.equal(chatSendOptionsSchema.safeParse({ references: [ref], attachmentIds: [] }).success, true)
+})
+
+test('a task waiting for a workbook write cancels promptly without interrupting that write', async () => {
+  let finish
+  const pending = new Promise((resolve) => { finish = resolve })
+  const controller = new AbortController()
+  const waiting = waitForWrite(pending, controller.signal)
+  controller.abort(new Error('已取消'))
+  await assert.rejects(waiting, /已取消/)
+  finish()
+  await waitForWrite(pending, new AbortController().signal)
 })

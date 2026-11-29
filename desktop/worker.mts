@@ -7,7 +7,7 @@ import { attachmentCommandSchema, type AttachmentCommand, type AttachmentOutput 
 import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
-import { completeInterruptedTools, inputSignature, prepareReferences, taskToolFailure } from './run-context.mjs'
+import { completeInterruptedTools, inputSignature, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -80,7 +80,7 @@ const tasks = createTaskService(profile, {
     try {
       // A save may have started after the scheduler's canRun check. Reserve the reader first,
       // then await that existing write before reading revisions or making SDK input copies.
-      await pendingDataWrite
+      await waitForWrite(pendingDataWrite, controller.signal)
       controller.signal.throwIfAborted()
       const workspace = await findWorkspace(task.workspaceId)
       // Each background run owns its cwd and SDK profile. It cannot resume or overwrite a chat run.
@@ -230,7 +230,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       const running = active
       running?.controller.abort(new Error('应用已关闭。'))
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
-      await Promise.all([running?.done, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await Promise.all([running?.done, pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       reply({ id: data.id })
       return
     }
