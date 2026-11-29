@@ -1,5 +1,7 @@
-import { ChartNoAxesCombined, Grid2X2, X } from 'lucide-react'
-import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChartNoAxesCombined, ChevronDown, Grid2X2, X } from 'lucide-react'
+import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
+import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -37,33 +39,44 @@ function ReferenceDetails({ reference, label }: { reference: ContextReference; l
   </>
 }
 
+function ReferenceChip({ reference, label, onRemove }: { reference: ContextReference; label: string; onRemove?: (id: string) => void }) {
+  const Icon = reference.kind === 'table' ? Grid2X2 : ChartNoAxesCombined
+  return <Popover>
+    <Attachment size="xs" className="reference-chip">
+      <AttachmentMedia><Icon /></AttachmentMedia>
+      <AttachmentContent><AttachmentTitle title={label}>{label}</AttachmentTitle></AttachmentContent>
+      <PopoverTrigger asChild><AttachmentTrigger aria-label={`查看引用详情 ${label}`} /></PopoverTrigger>
+      {onRemove && <AttachmentActions><AttachmentAction aria-label={`移除引用 ${label}`} onClick={() => onRemove(reference.id)}><X /></AttachmentAction></AttachmentActions>}
+    </Attachment>
+    <PopoverContent align="start" className="reference-details"><ReferenceDetails reference={reference} label={label} /></PopoverContent>
+  </Popover>
+}
+
 export function ContextReferences({ references, onRemove, describeContext }: {
-  references: ContextReference[]
-  onRemove?: (id: string) => void
-  describeContext?: (context: DataContext) => string
+  references: ContextReference[]; onRemove?: (id: string) => void; describeContext?: (context: DataContext) => string
 }) {
+  const container = useRef<HTMLDivElement>(null)
+  const measure = useRef<HTMLDivElement>(null)
+  const [collapsed, setCollapsed] = useState(false)
+  useLayoutEffect(() => {
+    const update = () => setCollapsed(references.length > 1 && Boolean(container.current && measure.current && measure.current.scrollWidth > container.current.clientWidth))
+    const observer = new ResizeObserver(update)
+    if (container.current) observer.observe(container.current)
+    if (measure.current) observer.observe(measure.current)
+    update()
+    return () => observer.disconnect()
+  }, [references, onRemove, describeContext])
   if (!references.length) return null
-  return <div className="context-references flex min-w-0 flex-col gap-2" aria-label={onRemove ? '待发送的数据引用' : '提问引用的数据'}>
-    {onRemove && <div className="flex items-center justify-between gap-2"><Badge variant="secondary">{references.length} 段数据</Badge><span className="text-xs text-muted-foreground">随本条问题发送</span></div>}
-    <ul className="context-reference-list flex min-w-0 flex-col gap-1.5">
-      {references.map((reference) => {
-        const Icon = reference.kind === 'table' ? Grid2X2 : ChartNoAxesCombined
-        const label = referenceLabel(reference, describeContext)
-        return <li key={reference.id} className="min-w-0">
-          <Popover>
-            <Attachment size="xs" className="w-full">
-              <AttachmentMedia><Icon /></AttachmentMedia>
-              <AttachmentContent>
-                <AttachmentTitle title={label}>{label}</AttachmentTitle>
-                <AttachmentDescription>{reference.kind === 'chart' ? `${reference.title} · ${reference.rows.length} 条数据` : reference.context.filters?.length ? `表格选区 · ${reference.context.filters.length} 个筛选条件` : '表格选区'}</AttachmentDescription>
-              </AttachmentContent>
-              <PopoverTrigger asChild><AttachmentTrigger aria-label={`查看引用详情 ${label}`} /></PopoverTrigger>
-              {onRemove && <AttachmentActions><AttachmentAction aria-label={`移除引用 ${label}`} onClick={() => onRemove(reference.id)}><X /></AttachmentAction></AttachmentActions>}
-            </Attachment>
-            <PopoverContent align="start" className="w-80 max-w-[calc(100vw-24px)]"><ReferenceDetails reference={reference} label={label} /></PopoverContent>
-          </Popover>
-        </li>
-      })}
-    </ul>
+  const list = <ul className="context-reference-list" aria-label={onRemove ? '待发送引用列表' : '消息引用列表'}>{references.map((reference) => <li key={reference.id}>
+    <ReferenceChip reference={reference} label={referenceLabel(reference, describeContext)} onRemove={onRemove} />
+  </li>)}</ul>
+  return <div ref={container} className="context-references" aria-label={onRemove ? '待发送的数据引用' : '提问引用的数据'}>
+    <div ref={measure} className="reference-measure" aria-hidden="true">{references.map((reference) => {
+      const Icon = reference.kind === 'table' ? Grid2X2 : ChartNoAxesCombined
+      return <span key={reference.id} className="reference-chip-measure"><Icon /><span>{referenceLabel(reference, describeContext)}</span>{onRemove && <X />}</span>
+    })}</div>
+    {collapsed ? <Popover><PopoverTrigger asChild><Button type="button" variant="outline" size="sm" className="reference-summary">已引用 {references.length} 段数据<ChevronDown data-icon="inline-end" /></Button></PopoverTrigger>
+      <PopoverContent align="start" className="reference-summary-content"><PopoverHeader><PopoverTitle>{onRemove ? '待发送的数据引用' : '本条消息的数据引用'}</PopoverTitle><PopoverDescription>点击范围查看详情{onRemove ? '，或逐段移除。' : '。'}</PopoverDescription></PopoverHeader>{list}</PopoverContent>
+    </Popover> : list}
   </div>
 }

@@ -56,3 +56,34 @@ test('ambiguous duplicate points and mixed-unit axes are rejected instead of sil
   assert.match(buildChartModel(payload({}, [{ day: '2026-11-29', sales: 2 }, { day: '2026-11-29', sales: 3 }])), /多条记录/)
   assert.match(buildChartModel(payload({ type: 'combo', series: [{ yKey: 'sales' }, { yKey: 'orders' }] })), /单位/)
 })
+
+test('hidden metrics never enter keyboard/range references, and real zero and null values survive', () => {
+  const chart = payload({ type: 'combo', series: [{ yKey: 'sales', type: 'bar' }, { yKey: 'orders', type: 'line', axis: 'right' }] }, [
+    { day: '2026-11-29', sales: 0, orders: 12 }, { day: '2026-11-30', sales: null, orders: 8 },
+  ])
+  const model = buildChartModel(chart)
+  const ref = chartReference(chart, model, { from: 0, to: 1 }, { 1: false })
+  assert.deepEqual(ref.columns.map((column) => column.key), ['day', 'sales'])
+  assert.deepEqual(ref.rows, [{ day: '2026-11-29', sales: 0 }, { day: '2026-11-30', sales: null }])
+  assert.equal(chartReference(chart, model, { from: 0, to: 0, seriesIndex: 1 }, { 1: false }), null)
+  assert.equal(chartReference(chart, model, { from: 0, to: 1 }, { 0: false, 1: false }), null)
+})
+
+test('filtering grouped multi-metric series excludes hidden values independently for each group', () => {
+  const chart = payload({ type: 'combo', seriesKey: 'channel', series: [{ yKey: 'sales', type: 'bar' }, { yKey: 'orders', type: 'line', axis: 'right' }] }, [
+    { day: '2026-11-29', sales: 120, orders: 12, channel: '堂食' },
+    { day: '2026-11-29', sales: 80, orders: 8, channel: '外卖' },
+  ])
+  const model = buildChartModel(chart)
+  const ref = chartReference(chart, model, { from: 0, to: 0 }, { 0: false, 3: false })
+  assert.deepEqual(ref.rows, [{ day: '2026-11-29', orders: 12, channel: '堂食' }, { day: '2026-11-29', sales: 80, channel: '外卖' }])
+  assert.match(ref.label, /销售额 · 外卖/)
+  assert.match(ref.label, /订单数 · 堂食/)
+})
+
+test('panel-local models resolve global series IDs rather than treating them as array offsets', () => {
+  const chart = payload({ type: 'combo', series: [{ yKey: 'sales', type: 'bar', panelId: 'money' }, { yKey: 'orders', type: 'line', panelId: 'volume' }], panels: [{ id: 'money', title: '金额' }, { id: 'volume', title: '数量' }] })
+  const panel = chartPanelModels(buildChartModel(chart))[1]
+  const ref = chartReference(chart, panel, { from: 1, to: 1, seriesIndex: 1, panelId: 'volume' })
+  assert.deepEqual(ref.rows, [{ day: '2026-11-30', orders: 8 }])
+})

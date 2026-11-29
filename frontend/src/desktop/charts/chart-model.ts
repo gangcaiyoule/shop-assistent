@@ -1,5 +1,5 @@
 import type { CellValue, ChartPayload, ChartSpec, Period } from '../../../../desktop/data-contract'
-import { collectChartPoints, isDay, isoDay } from '../../../../desktop/chart-points'
+import { collectChartPoints, isDay, isFiniteNumber, isoDay } from '../../../../desktop/chart-points'
 import { chartMetrics, validateChartSpec } from '../../../../desktop/chart-spec'
 
 export { isFiniteNumber } from '../../../../desktop/chart-points'
@@ -12,6 +12,7 @@ export type PlottedSeries = {
   key: CellValue
   name: string
   values: (number | null)[]
+  valueStates: ('value' | 'empty' | 'missing')[]
   color: string
   index: number
   yKey: string
@@ -38,6 +39,9 @@ export type ChartModel = {
   panels: { id: string; title: string; seriesIndices: number[] }[]
   panelId?: string
 }
+
+/** ECharts legend names must stay unique even when business labels repeat. */
+export function legendName(series: PlottedSeries) { return `${series.index}:${series.name}` }
 
 function displayKey(key: CellValue) {
   if (key == null || key === '') return '（空白）'
@@ -78,6 +82,13 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
   const series: PlottedSeries[] = []
   for (const { metric, points: values } of collected) {
     if (typeof values === 'string') return values
+    const presence = new Map<CellValue, Map<CellValue, 'value' | 'empty' | 'missing'>>()
+    for (const row of result.rows) {
+      const group = spec.seriesKey ? row[spec.seriesKey] ?? null : values.yColumn.label
+      const states = presence.get(group) ?? new Map<CellValue, 'value' | 'empty' | 'missing'>()
+      states.set(row[spec.xKey] ?? null, isFiniteNumber(row[metric.yKey]) ? 'value' : Object.hasOwn(row, metric.yKey) && row[metric.yKey] !== undefined ? 'empty' : 'missing')
+      presence.set(group, states)
+    }
     const groups = [...values.groups.entries()]
     if (comparison) {
       const order = (key: CellValue) => key === '前期' ? 0 : key === '本期' ? 1 : 2
@@ -93,6 +104,7 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
         stack: metric.stack, panelId: metric.panelId, metricLabel,
         name: spec.seriesKey ? metrics.length > 1 ? `${metricLabel} · ${groupLabel}` : groupLabel : metricLabel,
         values: orderedCategories.map((category) => points.get(category) ?? null),
+        valueStates: orderedCategories.map((category) => presence.get(key)?.get(category) ?? 'missing'),
         color: comparison && metrics.length === 1 && key === '前期' ? baselineColor : comparison && metrics.length === 1 && key === '本期' ? currentColor : seriesColors[index % seriesColors.length],
       })
     }

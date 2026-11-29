@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "usedActualModelPayloads": true,
+  "source": "advanced-chart-sdk-live-verification.json",
+  "chatCards": 4,
+  "galleryCharts": 4,
+  "renderedPanels": [
+    1,
+    1,
+    2,
+    3
+  ],
+  "chartSelectionAddedToAssistant": true,
+  "sameConversation": true,
+  "rendererErrors": 0,
+  "verifiedAt": "2026-11-29T16:33:11.665Z"
+}

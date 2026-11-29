@@ -21,6 +21,8 @@ export type DesktopAttachments = {
   confirmWorkbook(id: string, sheets: SheetImportOptions[]): Promise<AttachmentRecord>
   remove(id: string): Promise<void>
   preview(id: string): Promise<string | null>
+  save(id: string): Promise<boolean>
+  copyImage(id: string): Promise<void>
 }
 
 export const attachmentInputSchema = z.object({
@@ -34,9 +36,12 @@ export const attachmentCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('confirmWorkbook'), id: z.uuid(), sheets: z.array(sheetOptionsSchema).min(1).max(256) }),
   z.object({ method: z.literal('remove'), id: z.uuid() }),
   z.object({ method: z.literal('preview'), id: z.uuid() }),
+  z.object({ method: z.literal('save'), id: z.uuid() }),
+  z.object({ method: z.literal('copyImage'), id: z.uuid() }),
 ])
 
 // Only the trusted main process can supply a filesystem path after the native picker.
 export type AttachmentCommand = Exclude<z.infer<typeof attachmentCommandSchema>, { method: 'pick' }>
   | { method: 'addFile'; path: string }
-export type AttachmentOutput = AttachmentRecord | AttachmentRecord[] | string | null | undefined
+  | { method: 'get'; id: string }
+export type AttachmentOutput = AttachmentRecord | AttachmentRecord[] | string | boolean | null | undefined

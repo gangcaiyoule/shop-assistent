@@ -18,7 +18,7 @@ const server = createServer(async (request, response) => {
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ?? 'C:/Users/zscdavid/AppData/Local/ms-playwright/chromium-1223/chrome-win64/chrome.exe' })
-const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
 await page.addInitScript(() => {
@@ -39,6 +39,8 @@ await page.addInitScript(() => {
   const task = { id: 'task-1', title: '湖滨店巡检', prompt: '检查湖滨店经营数据。', workspaceId: 'branch', schedule: { kind: 'daily', time: '09:00' }, timezone: 'Asia/Shanghai', enabled: true, notifyOnFinish: true, webEnabled: true, revision: 1, createdAt: now, updatedAt: now }
   const run = { id: 'task-run-1', taskId: task.id, taskTitle: task.title, taskRevision: 1, trigger: 'manual', status: 'succeeded', scheduledAt: now, startedAt: now, finishedAt: now, snapshot: task, output: '已生成任务图表和报告。', tools: [], charts: [taskChart], artifacts: [taskArtifact, taskFile] }
   let snapshot = { workspaces: [workspace, branch], draftWorkspaceId: 'default', conversations: [{ id: 'conversation-1', workspaceId: 'default', title: '当前经营会话', turnCount: 1, createdAt: now, updatedAt: now }], current: { id: 'conversation-1', workspaceId: 'default', title: '当前经营会话', turnCount: 1, createdAt: now, updatedAt: now, turns: [{ question: '展示经营分析结果', answer: '已生成分析报告。', tools: [], finished: true, charts: [a], artifacts: [image, file, artifactA] }] } }
+  const imagesOnly = sessionStorage.getItem('images-only') === 'true'
+  if (imagesOnly) { snapshot.current.turns[0].charts = []; snapshot.current.turns[0].artifacts = [image, file] }
   const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180
   const drawing = canvas.getContext('2d'); drawing.fillStyle = '#edf3ff'; drawing.fillRect(0, 0, 320, 180); drawing.fillStyle = '#2344a6'; drawing.font = '22px sans-serif'; drawing.fillText('销售摘要：+12%', 25, 90)
   const dataUrl = canvas.toDataURL('image/png')
@@ -67,7 +69,7 @@ await page.addInitScript(() => {
     data: { listWorkbooks: async () => ({ ok: true, data: [] }) },
     tasks: { list: async () => clone([task]), runs: async () => clone([run]), onEvent: () => () => {} },
     artifacts: {
-      list: async (filter) => { window.__artifactFilters.push(clone(filter)); return clone(filter.conversationId === 'conversation-1' ? [image, file, artifactA, artifactB] : []) },
+      list: async (filter) => { window.__artifactFilters.push(clone(filter)); return clone(filter.conversationId === 'conversation-1' ? imagesOnly ? [image, file] : [image, file, artifactA, artifactB] : []) },
       chart: async (id) => clone(({ 'artifact-a': a, 'artifact-b': b, 'task-artifact': taskChart })[id] ?? null),
       preview: async () => ({ mimeType: 'image/png', dataUrl }),
       open: async (id) => { window.__artifactActions.push(['open', id]) },
@@ -89,7 +91,7 @@ try {
   await published.getByRole('button', { name: '放大查看：销售摘要图片', exact: true }).waitFor()
   assert.equal(await published.locator('[data-kind="chart"]').count(), 1)
   assert.equal(await page.locator('.desktop-chat-layout .chat-chart-link').count(), 0, 'published charts should not duplicate the legacy message link')
-  await published.locator('[data-kind="file"]').getByRole('button', { name: '打开文件', exact: true }).click()
+  await published.locator('[data-kind="file"]').getByRole('button', { name: '打开', exact: true }).click()
   await page.waitForFunction(() => window.__artifactActions.some(([action, id]) => action === 'open' && id === 'report'))
   await page.screenshot({ path: join(output, 'chat-artifacts.png'), fullPage: true })
   console.log('PASS: generated image/file/chart controls are mounted in real assistant messages and published charts do not render duplicate links')
@@ -101,18 +103,19 @@ try {
   await page.getByRole('option', { name: /历史登记趋势 B/ }).click()
   await page.locator('.dianzhi-chart-intro h1').filter({ hasText: '历史登记趋势 B' }).waitFor()
   assert.equal(await page.evaluate(() => window.__resets), 0)
-  assert.ok(await page.locator('[aria-label="本次会话生成的图片和文件"] [data-kind="file"]').count() > 0)
+  assert.equal(await page.locator('.dianzhi-chart-workspace [data-kind]').count(), 0)
   await page.screenshot({ path: join(output, 'conversation-gallery.png'), fullPage: true })
-  console.log('PASS: chart gallery loads persisted chart payloads, deduplicates sources, keeps the conversation, and includes static generated files')
+  console.log('PASS: chart gallery loads persisted chart payloads, deduplicates sources, preserves the conversation, and excludes static files and images')
 
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
   await page.getByRole('button', { name: '记录', exact: true }).click()
   const taskOutput = page.locator('.dianzhi-task-run [aria-label="助手生成的图片和文件"]')
+  await taskOutput.getByText('湖滨任务报告', { exact: true }).waitFor()
   await taskOutput.locator('[data-kind="chart"]').getByRole('button', { name: '查看图表', exact: true }).click()
   await page.getByRole('button', { name: '在分析图表中查看', exact: true }).click()
   await page.locator('.dianzhi-chart-intro h1').filter({ hasText: '湖滨任务趋势 C' }).waitFor()
   assert.equal(await page.evaluate(() => window.__resets), 0, 'viewing a task chart must preserve the current chat')
-  await page.locator('[aria-label="本次会话生成的图片和文件"]').getByText('湖滨任务报告', { exact: true }).waitFor()
+  assert.equal(await page.locator('.dianzhi-chart-workspace [data-kind]').count(), 0)
   await page.screenshot({ path: join(output, 'task-chart-handoff.png'), fullPage: true })
   await page.locator('.dianzhi-chart-plot').focus(); await page.keyboard.press('Home')
   await page.locator('.dianzhi-chart-selection').getByRole('button', { name: '询问助手', exact: true }).click()
@@ -164,6 +167,14 @@ try {
   assert.equal(await page.evaluate(() => window.__sent.length), 0)
   assert.deepEqual(errors, [])
   console.log('PASS: a failed workspace transition retains the exact question and never sends it through the previous workspace')
+  await page.evaluate(() => sessionStorage.setItem('images-only', 'true')); await page.reload()
+  await page.locator('.desktop-chat-layout [data-kind="image"]').waitFor()
+  await page.locator('.desktop-chat-layout [data-kind="file"]').waitFor()
+  await page.getByRole('button', { name: '分析图表', exact: true }).click()
+  await page.getByRole('heading', { name: '还没有分析图表', exact: true }).waitFor()
+  assert.equal(await page.locator('.dianzhi-chart-workspace [data-kind], .dianzhi-chart-workspace img').count(), 0)
+  await page.screenshot({ path: join(output, 'images-only-chart-empty.png'), fullPage: true })
+  console.log('PASS: legacy PNG-only conversations retain chat files and show a chart-only empty state')
   console.log('Screenshots:', output)
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png'), fullPage: true })

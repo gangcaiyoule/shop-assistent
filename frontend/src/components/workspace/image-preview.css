@@ -1,0 +1,14 @@
+.image-viewer[data-slot="dialog-content"] { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); gap: 16px; padding: 18px; border-radius: 12px; box-shadow: 0 4px 8px #00000024; }
+.image-viewer-heading { min-width: 0; padding-inline-end: 36px; text-align: start; }
+.image-viewer-heading [data-slot="dialog-title"] { overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.image-viewer-heading [data-slot="dialog-description"] { font-size: 12px; }
+.image-viewer-close { position: absolute; top: 12px; right: 12px; }
+.image-viewer-canvas { display: flex; justify-content: center; align-items: center; min-height: 0; overflow: auto; border-radius: 8px; background: var(--secondary); }
+.image-viewer-canvas:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.image-viewer-canvas img { display: block; max-width: 100%; max-height: calc(100dvh - 150px); object-fit: contain; }
+.image-action-menu { min-width: 168px; z-index: var(--layer-menu); }
+.image-action-menu .sheet-menu-option { padding-inline-start: 10px; }
+.image-action-menu svg { width: 15px; height: 15px; flex: none; }
+.image-action-feedback { display: block; max-width: 100%; color: var(--muted-foreground); font-size: 12px; white-space: normal; }
+.image-action-feedback[data-error] { color: var(--destructive); }
+@media (max-width: 640px) { .image-viewer[data-slot="dialog-content"] { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: 12px; } }

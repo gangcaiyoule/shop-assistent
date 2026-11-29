@@ -99,12 +99,10 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
 }) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
-      <MessageContent>
-        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>
+      <MessageContent className="user-message-content">
           {attachments}
           {message.options?.references?.length ? <ContextReferences references={message.options.references} /> : contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
-          {message.text}
-        </BubbleContent></Bubble>
+        {message.text && <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>{message.text}</BubbleContent></Bubble>}
       </MessageContent>
     </Message>
   }
@@ -171,7 +169,6 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, compose
     {composerContext && <div className="chat-width">{composerContext}</div>}
     <form className="chat-width composer" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
       <InputGroup className="composer-group">
-        {composerAttachments && <InputGroupAddon align="block-start" className="composer-attachments">{composerAttachments}</InputGroupAddon>}
         <InputGroupTextarea
           ref={textarea}
           aria-label="经营问题"
@@ -188,6 +185,7 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, compose
             }
           }}
         />
+        {composerAttachments && <InputGroupAddon align="block-start" className="composer-attachments">{composerAttachments}</InputGroupAddon>}
         <InputGroupAddon align="block-end" className="composer-actions">
           {composerActions}
           <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>

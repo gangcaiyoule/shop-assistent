@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { _electron } from 'playwright-core'
 import electron from 'electron'
+import { createArtifactStore } from '../desktop-dist/artifact-store.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const temporary = await mkdtemp(join(tmpdir(), '店知 features-'))
@@ -41,6 +42,24 @@ try {
   assert.equal(image.kind, 'image')
   assert.equal(image.status, 'ready')
   assert.match(await page.evaluate((id) => window.shopDesktop.attachments.preview(id), image.id), /^data:image\/png;base64,/)
+  // Replace the OS clipboard boundary so this regression never overwrites the user's clipboard.
+  await app.evaluate(({ clipboard }) => { globalThis.__copiedImages = []; clipboard.writeImage = (image) => globalThis.__copiedImages.push(image.getSize()) })
+  await page.evaluate((id) => window.shopDesktop.attachments.copyImage(id), image.id)
+  assert.deepEqual(await app.evaluate(() => globalThis.__copiedImages), [{ width: 1, height: 1 }])
+  await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true }) })
+  assert.equal(await page.evaluate((id) => window.shopDesktop.attachments.save(id), image.id), false)
+  const downloaded = join(temporary, '下载的参考图.png')
+  await app.evaluate(({ dialog }, destination) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination }) }, downloaded)
+  assert.equal(await page.evaluate((id) => window.shopDesktop.attachments.save(id), image.id), true)
+  assert.deepEqual(await readFile(downloaded), Buffer.from(png, 'base64'))
+  const published = await createArtifactStore(profile).publishFile({ workspaceId: 'default', runId: crypto.randomUUID() }, { path: downloaded, title: 'AI 图片', kind: 'image' }, { allowedRoots: [temporary] })
+  await page.evaluate((id) => window.shopDesktop.artifacts.copyImage(id), published.id)
+  assert.deepEqual(await app.evaluate(() => globalThis.__copiedImages), [{ width: 1, height: 1 }, { width: 1, height: 1 }])
+  const generatedDownload = join(temporary, '下载的AI图片.png')
+  await app.evaluate(({ dialog }, destination) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination }) }, generatedDownload)
+  assert.equal(await page.evaluate((id) => window.shopDesktop.artifacts.save(id), published.id), true)
+  assert.deepEqual(await readFile(generatedDownload), Buffer.from(png, 'base64'))
+  console.log('PASS: both image sources copy decoded pixels via native IPC, download original bytes to the chosen path, and handle cancellation without touching the user clipboard')
   const bytes = await readFile(join(root, 'docs', 'fixtures', 'shop-sales-test.xlsx'))
   const workbook = await page.evaluate((data) => window.shopDesktop.attachments.add({ name: '经营数据.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data }), bytes.toString('base64'))
   assert.equal(workbook.status, 'ready')

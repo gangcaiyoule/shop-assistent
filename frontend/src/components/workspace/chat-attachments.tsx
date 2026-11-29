@@ -3,7 +3,8 @@ import { AlertCircle, FileSpreadsheet, Globe, ImageIcon, Paperclip, RefreshCw, X
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { ImageActionMenu, ImagePreview, type ImageOperations } from './image-preview'
+import './chat-attachments.css'
 import type { AttachmentRecord, DesktopAttachments } from '../../../../desktop/attachment-contract'
 
 export type ChatAttachmentItem = {
@@ -120,6 +121,8 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
   }, [api, update, upload])
 
   return {
+    save: api?.save ? (id: string) => api.save(id) : undefined,
+    copyImage: api?.copyImage ? (id: string) => api.copyImage(id) : undefined,
     items, canPick: typeof api?.pick === 'function', readyIds: items.filter((entry) => entry.state === 'ready').map((entry) => entry.id),
     pending: picking || items.some((entry) => entry.state !== 'ready'), error,
     pick, addFiles, remove, retry,
@@ -146,31 +149,31 @@ function workbookDescription(record: AttachmentRecord) {
   return `Excel${count === undefined ? '' : ` · ${count} 张工作表`} · ${bytesLabel(record.size)}`
 }
 
-function ImageAttachment({ name, preview, state = 'done', description, actions, history = false }: {
+function ImageAttachment({ name, preview, state = 'done', description, actions, history = false, onCopy, onDownload, onRetry }: ImageOperations & {
   name: string; preview?: string | null; state?: 'uploading' | 'error' | 'done'; description: string
-  actions?: import('react').ReactNode; history?: boolean
+  actions?: import('react').ReactNode; history?: boolean; onRetry?: () => void
 }) {
   const [failed, setFailed] = useState(false)
+  const [open, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
   useEffect(() => { setFailed(false) }, [preview])
   const available = Boolean(preview && !failed)
-  return <Dialog>
-    <Attachment orientation="vertical" size={history ? 'default' : 'sm'} state={failed ? 'error' : state} className={history ? 'w-40' : 'w-24'}>
+  return <>
+    <Attachment orientation="vertical" size="sm" state={failed ? 'error' : state} className="chat-image-attachment" data-history={history || undefined} title={name}>
       <AttachmentMedia variant={available ? 'image' : 'icon'}>{available ? <img src={preview!} alt={name} onError={() => setFailed(true)} /> : <ImageIcon />}</AttachmentMedia>
-      <AttachmentContent><AttachmentTitle title={name}>{name}</AttachmentTitle><AttachmentDescription>{failed ? '无法显示图片，请重新添加。' : description}</AttachmentDescription></AttachmentContent>
-      <DialogTrigger asChild><AttachmentTrigger aria-label={'预览图片 ' + name} disabled={!available} /></DialogTrigger>
+      {(failed || state !== 'done') && <AttachmentDescription className="chat-image-status">{failed ? '图片无法显示' : description}</AttachmentDescription>}
+      <ImageActionMenu onCopy={onCopy} onDownload={onDownload}><AttachmentTrigger ref={opener} aria-label={'预览图片 ' + name} disabled={!available} onClick={() => setOpen(true)} /></ImageActionMenu>
       {actions}
+      {failed && onRetry && <AttachmentActions data-image-retry><AttachmentAction aria-label={'重新加载图片 ' + name} onClick={() => { setFailed(false); onRetry() }}><RefreshCw /></AttachmentAction></AttachmentActions>}
     </Attachment>
-    <DialogContent showCloseButton={false} className="w-[min(960px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-y-auto sm:max-w-none">
-      <DialogHeader className="pr-8"><DialogTitle className="break-all">{name}</DialogTitle><DialogDescription>完整图片预览</DialogDescription></DialogHeader>
-      <DialogClose asChild><Button type="button" variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="关闭图片预览"><X /></Button></DialogClose>
-      {available ? <img src={preview!} alt={name} className="max-h-[calc(100dvh-160px)] w-full object-contain" /> : <p>图片暂不可用。</p>}
-    </DialogContent>
-  </Dialog>
+    {available && <ImagePreview name={name} src={preview!} open={open} onOpenChange={setOpen} opener={opener.current} onCopy={onCopy} onDownload={onDownload} onError={() => { setFailed(true); setOpen(false) }} />}
+  </>
 }
 
 function MessageAttachment({ record, api }: { record: AttachmentRecord; api?: DesktopAttachments }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     setPreview(null); setUnavailable(false)
@@ -179,9 +182,11 @@ function MessageAttachment({ record, api }: { record: AttachmentRecord; api?: De
       else void api.preview(record.id).then((value) => { if (live) { setPreview(value); setUnavailable(!value) } }).catch(() => { if (live) setUnavailable(true) })
     }
     return () => { live = false }
-  }, [api, record.id, record.kind])
-  if (record.kind === 'image') return <ImageAttachment name={record.name} preview={preview} history state={unavailable ? 'error' : 'done'} description={unavailable ? '本机图片已不可用' : bytesLabel(record.size)} />
-  return <Attachment size="sm"><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{workbookDescription(record)}</AttachmentDescription></AttachmentContent></Attachment>
+  }, [api, record.id, record.kind, attempt])
+  if (record.kind === 'image') return <ImageAttachment name={record.name} preview={preview} history state={unavailable ? 'error' : preview ? 'done' : 'uploading'} description={unavailable ? '本机图片已不可用' : '正在读取…'}
+    onCopy={api?.copyImage ? () => api.copyImage(record.id) : undefined} onDownload={api?.save ? () => api.save(record.id) : undefined}
+    onRetry={() => setAttempt((value) => value + 1)} actions={unavailable ? <AttachmentActions><AttachmentAction aria-label={'重试 ' + record.name} onClick={() => setAttempt((value) => value + 1)}><RefreshCw /></AttachmentAction></AttachmentActions> : undefined} />
+  return <Attachment size="sm" className="compact-file-attachment"><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{workbookDescription(record)}</AttachmentDescription></AttachmentContent></Attachment>
 }
 
 export function ChatAttachmentButton({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
@@ -205,8 +210,9 @@ export function ChatAttachmentTray({ attachments, disabled }: { attachments: Cha
           {item.error && (item.file || item.record?.kind === 'image') && <AttachmentAction aria-label={'重试 ' + item.name} disabled={disabled} onClick={() => void attachments.retry(item.id)}><RefreshCw /></AttachmentAction>}
           <AttachmentAction aria-label={'移除 ' + item.name} disabled={disabled || item.state === 'uploading'} onClick={() => void attachments.remove(item.id)}><X /></AttachmentAction>
         </AttachmentActions>
-        return isImage ? <ImageAttachment key={item.id} name={item.name} preview={item.preview} state={state} description={description} actions={actions} />
-          : <Attachment key={item.id} size="sm" state={state}><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={item.name}>{item.name}</AttachmentTitle><AttachmentDescription>{description}</AttachmentDescription></AttachmentContent>{actions}</Attachment>
+        return isImage ? <ImageAttachment key={item.id} name={item.name} preview={item.preview} state={item.error ? 'error' : state} description={description} actions={actions}
+          onCopy={item.record && attachments.copyImage ? () => attachments.copyImage!(item.id) : undefined} onDownload={item.record && attachments.save ? () => attachments.save!(item.id) : undefined} onRetry={() => void attachments.retry(item.id)} />
+          : <Attachment key={item.id} size="sm" state={state} className="compact-file-attachment"><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={item.name}>{item.name}</AttachmentTitle><AttachmentDescription>{description}</AttachmentDescription></AttachmentContent>{actions}</Attachment>
       })}
     </AttachmentGroup>
   </div>

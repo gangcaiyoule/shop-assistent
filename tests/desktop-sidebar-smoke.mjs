@@ -43,6 +43,7 @@ await page.addInitScript(() => {
   window.__reads = []
   window.__uploads = []
   window.__removed = []
+  window.__imageActions = []
   const attached = new Map()
   const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 270
   const imageContext = canvas.getContext('2d'); imageContext.fillStyle = '#f3f6fb'; imageContext.fillRect(0, 0, 480, 270)
@@ -62,6 +63,7 @@ await page.addInitScript(() => {
     send: async (runId, question, context, options) => {
       if (window.__rejectNext) { window.__rejectNext = false; throw new Error('引用的数据已修改，请重新选择后提问。') }
       window.__sent.push(clone({ runId, question, context, options }))
+      if (window.__holdAcceptance) await new Promise((done) => { window.__releaseAcceptance = done })
       if (!snapshot.current) {
         snapshot.current = { id: crypto.randomUUID(), workspaceId: snapshot.draftWorkspaceId, title: question, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), turnCount: 0, turns: [] }
         const { turns: _turns, ...summary } = snapshot.current
@@ -87,6 +89,8 @@ await page.addInitScript(() => {
       },
       pick: async () => [],
       preview: async () => imageData,
+      copyImage: async (id) => { window.__imageActions.push(['copy', id]) },
+      save: async (id) => { window.__imageActions.push(['download', id]); return true },
       remove: async (id) => { window.__removed.push(id); attached.delete(id) },
       confirmWorkbook: async (id, sheets) => {
         if (!sheets.length) throw new Error('Select a worksheet')
@@ -116,7 +120,12 @@ await page.addInitScript(() => {
   }
 })
 const cell = (row, column) => page.locator(`[data-grid-row="${row}"][data-grid-column="${column}"]`)
-const basket = () => page.locator('#desktop-assistant [aria-label="待发送的数据引用"] > ul > li')
+const basket = () => page.getByRole('list', { name: '待发送引用列表', exact: true }).locator('> li')
+async function expandReferences(root) {
+  const summary = root.getByRole('button', { name: /^已引用 \d+ 段数据/ })
+  if (await summary.count() && await summary.getAttribute('data-state') !== 'open') await summary.click()
+}
+const expandBasket = () => expandReferences(page.locator('#desktop-assistant [aria-label="待发送的数据引用"]'))
 const action = (name) => page.locator('.sheet-selection-actions').getByRole('button', { name, exact: true })
 async function noOverflow() { assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false) }
 async function holdReply() { await page.evaluate(() => { window.__holdReply = true }) }
@@ -149,6 +158,7 @@ try {
   await action('询问助手').click()
   await cell(50, 2).click()
   await action('询问助手').click()
+  await expandBasket()
   assert.equal(await basket().count(), 2)
   await page.getByRole('textbox', { name: '经营问题' }).fill('比较这两段数据。')
   const resize = page.getByRole('separator', { name: '调整助手栏宽度', exact: true })
@@ -157,16 +167,44 @@ try {
   const initialWidth = await page.locator('#desktop-assistant').evaluate((node) => node.clientWidth)
   await page.getByRole('button', { name: '收起助手', exact: true }).click()
   await page.getByRole('button', { name: '打开助手', exact: true }).click()
+  await expandBasket()
   assert.equal(await basket().count(), 2)
   assert.equal(await page.getByRole('textbox', { name: '经营问题' }).inputValue(), '比较这两段数据。')
   assert.ok(Math.abs(await page.locator('#desktop-assistant').evaluate((node) => node.clientWidth) - initialWidth) < 3)
   await page.screenshot({ path: join(output, 'data-references.png'), fullPage: true })
+  await page.locator('input[aria-label="选择聊天附件"]').setInputFiles([
+    { name: '门店参考图.png', mimeType: 'image/png', buffer: Buffer.from('image fixture') },
+    { name: '经营明细与渠道对比及补充说明的长文件名.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('workbook fixture') },
+  ])
+  await page.getByRole('button', { name: '预览图片 门店参考图.png', exact: true }).waitFor()
+  assert.equal(await page.locator('[aria-label="本轮附件"] [data-slot="attachment"]').first().evaluate((node) => getComputedStyle(node).borderTopColor), 'rgb(229, 229, 229)')
+  await page.screenshot({ path: join(output, 'mixed-draft-1440.png'), fullPage: true })
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.locator('[data-slot="sheet-content"] #desktop-assistant').waitFor()
+  await noOverflow(); await page.screenshot({ path: join(output, 'mixed-draft-1024.png'), fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.getByRole('button', { name: '移除 门店参考图.png', exact: true }).click()
+  await page.getByRole('button', { name: '移除 经营明细与渠道对比及补充说明的长文件名.xlsx', exact: true }).click()
   await holdReply()
+  await page.evaluate(() => { window.__holdAcceptance = true })
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await page.waitForFunction(() => window.__sent.length === 1)
   await page.getByRole('button', { name: '停止回复', exact: true }).waitFor()
-  assert.equal(await basket().count(), 0, 'accepted data references leave the composer immediately')
-  assert.equal(await page.locator('#desktop-assistant .question-bubble [aria-label="提问引用的数据"] > ul > li').count(), 2)
+  assert.equal(await page.getByRole('textbox', { name: '经营问题' }).inputValue(), '比较这两段数据。', 'before acceptance the draft is retained')
+  await cell(48, 2).click(); await action('询问助手').click()
+  await expandBasket()
+  assert.equal(await basket().count(), 3)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => { window.__holdAcceptance = false; window.__releaseAcceptance() })
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="经营问题"]').value === '')
+  await expandBasket()
+  assert.equal(await basket().count(), 1, 'acceptance consumes only the two submitted IDs and keeps the newly added reference')
+  assert.match(await basket().innerText(), /B48/)
+  await basket().getByRole('button', { name: /^移除引用/ }).click()
+  assert.equal(await basket().count(), 0)
+  await expandReferences(page.locator('#desktop-assistant .question-message [aria-label="提问引用的数据"]').last())
+  assert.equal(await page.getByRole('list', { name: '消息引用列表', exact: true }).last().locator('> li').count(), 2)
+  await page.keyboard.press('Escape')
   assert.equal(await page.getByRole('textbox', { name: '经营问题' }).inputValue(), '')
   const sent = await page.evaluate(() => window.__sent[0])
   assert.equal(sent.options.references[0].context.range, 'A39:C45')
@@ -210,6 +248,7 @@ try {
   await page.locator('.dianzhi-chart-plot canvas').waitFor()
   await page.locator('.dianzhi-chart-plot').focus(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+ArrowRight')
   await page.locator('.dianzhi-chart-selection').getByRole('button', { name: '询问助手', exact: true }).click()
+  await expandBasket()
   assert.equal(await basket().count(), 2)
   await basket().last().getByRole('button', { name: /^查看引用详情/ }).click()
   await page.getByRole('region', { name: '图表引用数据预览' }).waitFor()
@@ -244,7 +283,16 @@ try {
   await page.getByRole('dialog', { name: '门店截图.png', exact: true }).waitFor()
   const fullImage = page.getByRole('dialog').locator('img')
   assert.equal(await fullImage.evaluate((node) => getComputedStyle(node).objectFit), 'contain')
+  await fullImage.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制图片', exact: true }).click()
+  await page.waitForFunction(() => window.__imageActions.length === 1)
+  await page.getByRole('group', { name: '图片操作 门店截图.png', exact: true }).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: '下载图片', exact: true }).click()
+  await page.waitForFunction(() => window.__imageActions.length === 2)
+  assert.deepEqual(await page.evaluate(() => window.__imageActions.map(([action]) => action)), ['copy', 'download'])
   await noOverflow(); await page.keyboard.press('Escape')
+  assert.equal(await page.locator('[aria-label="本轮附件"]').getByRole('button', { name: '预览图片 门店截图.png', exact: true }).evaluate((node) => node === document.activeElement), true)
   await page.locator('input[aria-label="选择聊天附件"]').setInputFiles({ name: '本周销售.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('workbook fixture') })
   await page.locator('[aria-label="本轮附件"]').getByText(/Excel · 2 张工作表/).waitFor()
   assert.equal(await page.getByRole('button', { name: /确认导入/ }).count(), 0)
@@ -253,11 +301,11 @@ try {
   await page.waitForFunction(() => window.__sent.length === 3)
   await page.getByRole('button', { name: '停止回复', exact: true }).waitFor()
   assert.equal(await page.locator('[aria-label="本轮附件"]').count(), 0, 'accepted files leave the composer during streaming')
-  await page.locator('.question-bubble').last().getByRole('button', { name: '预览图片 门店截图.png', exact: true }).click()
+  await page.locator('.question-message').last().getByRole('button', { name: '预览图片 门店截图.png', exact: true }).click()
   await page.getByRole('dialog', { name: '门店截图.png', exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'image-preview.png'), fullPage: true })
   await page.getByRole('button', { name: '关闭图片预览', exact: true }).click()
-  assert.equal(await page.evaluate(() => window.__removed.length), 0)
+  assert.equal(await page.evaluate(() => window.__removed.length), 2, 'only the two explicitly removed draft files were deleted; accepted files remain')
   await releaseReply()
   const multimodal = await page.evaluate(() => window.__sent[2])
   assert.equal(multimodal.options.attachmentIds.length, 2)
@@ -278,7 +326,7 @@ try {
   await page.getByRole('textbox', { name: '经营问题' }).waitFor()
   await page.waitForFunction(() => !document.querySelector('textarea[aria-label="经营问题"]').disabled)
   assert.equal(await page.getByRole('textbox', { name: '经营问题' }).inputValue(), '未接受时保留我的问题。')
-  assert.equal(await page.locator('[aria-label="本轮附件"]').getByText('待重试.png', { exact: true }).count(), 1)
+  assert.equal(await page.locator('[aria-label="本轮附件"]').getByRole('button', { name: '预览图片 待重试.png', exact: true }).count(), 1)
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
   await page.getByRole('button', { name: '记录', exact: true }).click()
   await page.locator('.dianzhi-task-run').getByRole('button', { name: '询问助手', exact: true }).click()

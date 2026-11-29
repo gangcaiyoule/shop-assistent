@@ -158,6 +158,7 @@ async function handleData(id: string, command: DataCommand) {
 
 async function executeAttachment(command: AttachmentCommand): Promise<AttachmentOutput> {
   if (command.method === 'addFile') return attachments.addFile(command.path)
+  if (command.method === 'get') return attachments.get(command.id)
   const input = attachmentCommandSchema.parse(command)
   switch (input.method) {
     case 'add': return attachments.add(input.input)

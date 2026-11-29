@@ -1,26 +1,30 @@
 import { useEffect, useRef } from 'react'
 import { BarChart, LineChart, type BarSeriesOption, type LineSeriesOption } from 'echarts/charts'
-import { GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from 'echarts/components'
+import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, type GridComponentOption, type LegendComponentOption, type TooltipComponentOption } from 'echarts/components'
 import { init, use, type ComposeOption, type EChartsType } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ChartComparison } from '../../../../desktop/data-contract'
-import { formatValue, isFiniteNumber, shortDate, type ChartModel } from './chart-model'
-import type { ChartSelection } from './chart-selection'
+import { formatValue, isFiniteNumber, legendName, shortDate, type ChartModel } from './chart-model'
+import type { ChartSelection, SeriesVisibility } from './chart-selection'
 
-use([BarChart, LineChart, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
-type PlotOption = ComposeOption<LineSeriesOption | BarSeriesOption | GridComponentOption | TooltipComponentOption>
+use([BarChart, LineChart, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
+type PlotOption = ComposeOption<LineSeriesOption | BarSeriesOption | GridComponentOption | LegendComponentOption | TooltipComponentOption>
 const fontFamily = 'Geist, Inter, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif'
 const axisInk = '#5f6878'
 
-export function buildChartOption(model: ChartModel, comparison?: ChartComparison, selection?: ChartSelection | null): PlotOption {
+const allVisible: SeriesVisibility = {}
+const escapeTooltip = (value: unknown) => String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
+
+export function buildChartOption(model: ChartModel, comparison?: ChartComparison, selection?: ChartSelection | null, visibility: SeriesVisibility = allVisible): PlotOption {
   const { categories, dateAxis, series } = model
   const horizontal = model.orientation === 'horizontal'
   const current = comparison?.current
   const firstIndex = comparison ? categories.indexOf(comparison.current.from) : -1
   const lastIndex = comparison ? categories.indexOf(comparison.current.to) : -1
   const chartSeries = series.map((entry, index): LineSeriesOption | BarSeriesOption => {
-    const { name, values, color, unit, type } = entry
-    const selected = selection && (!selection.panelId || selection.panelId === model.panelId) && (selection.seriesIndex === undefined || selection.seriesIndex === entry.index)
+    const { values, color, unit, type } = entry
+    const selected = selection && (!selection.panelId || selection.panelId === model.panelId)
+      && (selection.seriesIndex === undefined ? entry.index === series.find((candidate) => visibility[candidate.index] !== false)?.index : selection.seriesIndex === entry.index)
     const from = selected ? Math.min(selection.from, selection.to) : firstIndex
     const to = selected ? Math.max(selection.from, selection.to) : lastIndex
     const shadeCurrent = type === 'line' && dateAxis && current && firstIndex >= 0 && lastIndex >= 0 && index === 0
@@ -28,7 +32,7 @@ export function buildChartOption(model: ChartModel, comparison?: ChartComparison
       horizontal ? { yAxis: from } : { xAxis: from }, horizontal ? { yAxis: to } : { xAxis: to },
     ]] } } : {}
     const common = {
-      name, data: values, ...(horizontal ? { xAxisIndex: entry.axis === 'right' ? 1 : 0 } : { yAxisIndex: entry.axis === 'right' ? 1 : 0 }),
+      id: `series-${entry.index}`, name: legendName(entry), data: values, ...(horizontal ? { xAxisIndex: entry.axis === 'right' ? 1 : 0 } : { yAxisIndex: entry.axis === 'right' ? 1 : 0 }),
       tooltip: { valueFormatter: (value: unknown) => isFiniteNumber(value) ? formatValue(value, unit) : '无数值' },
       ...area,
     }
@@ -54,17 +58,30 @@ export function buildChartOption(model: ChartModel, comparison?: ChartComparison
   })
   return {
     animation: false, textStyle: { fontFamily, color: axisInk },
+    legend: { show: false, data: series.map(legendName), selected: Object.fromEntries(series.map((entry) => [legendName(entry), visibility[entry.index] !== false])) },
     grid: { left: horizontal ? 108 : 52, right: hasRight && !horizontal ? 52 : 24, top: hasRight && horizontal ? 42 : 32, bottom: 42, outerBounds: { left: 4, right: 4, top: 2, bottom: 2 } },
-    tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, backgroundColor: '#fff', borderColor: '#dbe2f0', textStyle: { color: '#202b42', fontFamily, fontSize: 12 }, axisPointer: { type: series.every((entry) => entry.type === 'bar') ? 'shadow' : 'line' } },
+    tooltip: { trigger: 'axis', renderMode: 'html', confine: true, backgroundColor: '#fff', borderColor: '#e5e5e5', textStyle: { color: '#262626', fontFamily, fontSize: 12 }, axisPointer: { type: series.every((entry) => entry.type === 'bar') ? 'shadow' : 'line' },
+      formatter: (input: unknown) => {
+        const points = (Array.isArray(input) ? input : [input]) as { seriesIndex?: number; dataIndex?: number; axisValue?: unknown }[]
+        const categoryIndex = points[0]?.dataIndex ?? categories.indexOf(String(points[0]?.axisValue ?? ''))
+        const rows = series.flatMap((entry) => {
+          if (visibility[entry.index] === false || categoryIndex < 0) return []
+          const value = entry.values[categoryIndex]
+          const text = isFiniteNumber(value) ? formatValue(value, entry.unit) : entry.valueStates[categoryIndex] === 'empty' ? '空值' : '缺失'
+          return [`<div class="chart-tooltip-row"><span><i style="background:${entry.color}"></i>${escapeTooltip(entry.name)}</span><strong>${escapeTooltip(text)}</strong></div>`]
+        })
+        return rows.length ? `<div class="chart-tooltip-title">${escapeTooltip(points[0]?.axisValue ?? '')}</div>${rows.join('')}` : ''
+      },
+    },
     xAxis: horizontal ? valueAxes : categoryAxis, yAxis: horizontal ? categoryAxis : valueAxes, series: chartSeries,
   } as PlotOption
 }
 
-export function ChartPlot({ model, comparison, selection, onSelect }: { model: ChartModel; comparison?: ChartComparison; selection?: ChartSelection | null; onSelect?: (selection: ChartSelection | null) => void }) {
+export function ChartPlot({ model, comparison, selection, onSelect, visibility = allVisible }: { model: ChartModel; comparison?: ChartComparison; selection?: ChartSelection | null; onSelect?: (selection: ChartSelection | null) => void; visibility?: SeriesVisibility }) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<EChartsType | null>(null)
-  const latest = useRef({ model, comparison, selection, onSelect })
-  latest.current = { model, comparison, selection, onSelect }
+  const latest = useRef({ model, comparison, selection, onSelect, visibility })
+  latest.current = { model, comparison, selection, onSelect, visibility }
   useEffect(() => {
     if (!container.current) return
     const element = container.current
@@ -73,7 +90,7 @@ export function ChartPlot({ model, comparison, selection, onSelect }: { model: C
       if (instance.current) { instance.current.resize(); return }
       const chart = init(element, undefined, { renderer: 'canvas' })
       instance.current = chart
-      chart.setOption(buildChartOption(latest.current.model, latest.current.comparison, latest.current.selection), { notMerge: true })
+      chart.setOption(buildChartOption(latest.current.model, latest.current.comparison, latest.current.selection, latest.current.visibility), { notMerge: true })
       let start: { index: number; x: number; y: number } | null = null
       let dragged = false
       const categoryAt = (x: number, y: number) => {
@@ -103,7 +120,7 @@ export function ChartPlot({ model, comparison, selection, onSelect }: { model: C
     observer.observe(element); mountOrResize()
     return () => { observer.disconnect(); instance.current?.dispose(); instance.current = null }
   }, [])
-  useEffect(() => { instance.current?.setOption(buildChartOption(model, comparison, selection), { notMerge: true }) }, [model, comparison, selection])
+  useEffect(() => { instance.current?.setOption(buildChartOption(model, comparison, selection, visibility), { notMerge: true }) }, [model, comparison, selection, visibility])
   const description = `${model.title}，${model.orientation === 'horizontal' ? '纵轴' : '横轴'}为${model.xLabel}，数值指标为${model.yLabel}，共 ${model.categories.length} 个位置。`
   return <div className="dianzhi-chart-plot" ref={container} role="group" aria-roledescription="可选择的图表" aria-label={description}
     style={model.orientation === 'horizontal' ? { height: Math.max(320, Math.min(1000, model.categories.length * 32 + 76)) } : undefined}

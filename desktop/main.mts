@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
@@ -11,7 +12,7 @@ import { attachmentCommandSchema } from './attachment-contract.js'
 import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddressSchema, sheetFiltersSchema } from './context-contract.js'
 import { taskCommandSchema } from './task-service.mjs'
 import { systemProxyEnvironment } from './network-environment.mjs'
-import { artifactCommandSchema, type OutputArtifact } from './artifact-contract.js'
+import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from './artifact-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -165,6 +166,18 @@ async function handleDataRequest(event: IpcMainInvokeEvent, input: unknown) {
 async function handleAttachmentRequest(event: IpcMainInvokeEvent, input: unknown) {
   const owner = senderWindow(event)
   const command = attachmentCommandSchema.parse(input)
+  if (command.method === 'save' || command.method === 'copyImage') {
+    const preview = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'preview', id: command.id } })
+    if (typeof preview !== 'string') throw new Error('图片已不可用，请重新添加。')
+    if (command.method === 'copyImage') { copyImage(preview); return }
+    const record = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'get', id: command.id } }) as AttachmentRecord
+    const picked = await dialog.showSaveDialog(owner, { title: '下载图片', defaultPath: basename(record.name) })
+    if (picked.canceled || !picked.filePath) return false
+    const data = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(preview)
+    if (!data) throw new Error('图片格式无效，无法下载。')
+    await writeFile(picked.filePath, Buffer.from(data[1], 'base64'))
+    return true
+  }
   if (command.method !== 'pick') return callWorker({ id: randomUUID(), action: 'attachment', command })
   const picked = await dialog.showOpenDialog(owner, {
     title: '添加图片或 Excel', properties: ['openFile', 'multiSelections'],
@@ -186,9 +199,21 @@ async function handleAttachmentRequest(event: IpcMainInvokeEvent, input: unknown
   }
 }
 
+function copyImage(dataUrl: string) {
+  const image = nativeImage.createFromDataURL(dataUrl)
+  if (image.isEmpty()) throw new Error('图片无法解码，未能复制。')
+  clipboard.writeImage(image)
+}
+
 async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) {
   const owner = senderWindow(event)
   const command = artifactCommandSchema.parse(input)
+  if (command.method === 'copyImage') {
+    const preview = await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'preview', id: command.id } }) as ArtifactPreview | null
+    if (!preview) throw new Error('图片已不可用，请重新生成。')
+    copyImage(preview.dataUrl)
+    return
+  }
   if (!['open', 'reveal', 'save'].includes(command.method)) return callWorker({ id: randomUUID(), action: 'artifact', command })
   if (!('id' in command)) throw new Error('产物编号无效。')
   const resolved = await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'resolvePath', id: command.id } }) as { path: string; artifact: OutputArtifact }
@@ -198,7 +223,7 @@ async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) 
     if (error) throw new Error('无法打开文件：' + error)
     return
   }
-  const picked = await dialog.showSaveDialog(owner, { title: '保存助手生成的文件', defaultPath: basename(resolved.artifact.name) })
+  const picked = await dialog.showSaveDialog(owner, { title: resolved.artifact.kind === 'image' ? '下载图片' : '保存助手生成的文件', defaultPath: basename(resolved.artifact.name) })
   if (picked.canceled || !picked.filePath) return false
   await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'copyTo', id: command.id, path: picked.filePath } })
   return true

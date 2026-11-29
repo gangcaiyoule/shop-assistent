@@ -50,7 +50,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const routingTaskChart = useRef(false)
   const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
-  const navigationDefault = windowWidth <= 960 ? 190 : 248
+  const navigationDefault = windowWidth <= 960 ? 190 : 208
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
   const assistant = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', 360)
@@ -434,7 +434,6 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           return current && (original ? original !== current : changedFiles.has(ref.fileId))
         }))}
         charts={charts} onChooseChart={(id) => { const entry = charts.find(({ chart }) => chart.chartId === id); if (entry) setOpenedChart(entry) }}
-        artifacts={selectedChart?.artifacts ?? conversationArtifacts} artifactApi={api.artifacts}
         resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={(reference) => void askChart(reference)} /></div>
       {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
         workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}

@@ -26,6 +26,8 @@ const api: DesktopAPI = {
     readRange: (input) => ipcRenderer.invoke('data:request', { method: 'readRange', input }),
   },
   attachments: {
+    save: (id) => ipcRenderer.invoke('attachment:request', { method: 'save', id }),
+    copyImage: (id) => ipcRenderer.invoke('attachment:request', { method: 'copyImage', id }),
     add: (input) => ipcRenderer.invoke('attachment:request', { method: 'add', input }),
     pick: () => ipcRenderer.invoke('attachment:request', { method: 'pick' }),
     confirmWorkbook: (id, sheets) => ipcRenderer.invoke('attachment:request', { method: 'confirmWorkbook', id, sheets }),
@@ -33,6 +35,7 @@ const api: DesktopAPI = {
     preview: (id) => ipcRenderer.invoke('attachment:request', { method: 'preview', id }),
   },
   artifacts: {
+    copyImage: (id) => ipcRenderer.invoke('artifact:request', { method: 'copyImage', id }),
     list: (filter) => ipcRenderer.invoke('artifact:request', { method: 'list', filter }),
     preview: (id) => ipcRenderer.invoke('artifact:request', { method: 'preview', id }),
     chart: (id) => ipcRenderer.invoke('artifact:request', { method: 'chart', id }),

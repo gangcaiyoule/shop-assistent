@@ -67,7 +67,7 @@ try {
   const result = { passed: true, usedActualModelPayloads: true, source: 'advanced-chart-sdk-live-verification.json',
     chatCards: 4, galleryCharts: 4, renderedPanels: proof.chartPayloads.map((chart) => chart.spec.panels?.length ?? 1),
     chartSelectionAddedToAssistant: true, sameConversation: true, rendererErrors: 0, verifiedAt: new Date().toISOString() }
-  await writeFile(join(root, 'docs/11.29/evidence/advanced-chart-electron-verification.json'), JSON.stringify(result, null, 2) + '\n')
+  await writeFile(join(output, 'verification.json'), JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result, null, 2))
 } finally {
   await app?.close()

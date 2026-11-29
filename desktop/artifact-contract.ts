@@ -24,6 +24,7 @@ export type DesktopArtifacts = {
   open(id: string): Promise<void>
   reveal(id: string): Promise<void>
   save(id: string): Promise<boolean>
+  copyImage(id: string): Promise<void>
 }
 const id = z.string().min(1).max(128)
 export const artifactScopeSchema = z.object({ workspaceId: id, runId: id, conversationId: id.optional(), taskId: id.optional() })
@@ -40,6 +41,7 @@ export const artifactCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('open'), id: z.uuid() }),
   z.object({ method: z.literal('reveal'), id: z.uuid() }),
   z.object({ method: z.literal('save'), id: z.uuid() }),
+  z.object({ method: z.literal('copyImage'), id: z.uuid() }),
 ])
 export type ArtifactCommand = z.infer<typeof artifactCommandSchema> | { method: 'resolvePath'; id: string } | { method: 'copyTo'; id: string; path: string }
 export type ArtifactOutput = OutputArtifact[] | ArtifactPreview | ChartPayload | { path: string; artifact: OutputArtifact } | boolean | null | undefined
