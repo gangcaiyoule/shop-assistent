@@ -8,6 +8,7 @@ export const baselineColor = '#777f90'
 export const currentColor = '#1447e6'
 
 export type PlottedSeries = {
+  key: CellValue
   name: string
   values: (number | null)[]
   color: string
@@ -21,6 +22,7 @@ export type ChartModel = {
   unit: string
   dateAxis: boolean
   categories: string[]
+  categoryValues: CellValue[]
   series: PlottedSeries[]
   hasGaps: boolean
 }
@@ -64,6 +66,7 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
   const series = orderedGroups.map(([key, points], index): PlottedSeries => {
     const period = key === '前期' ? comparison?.baseline : key === '本期' ? comparison?.current : undefined
     return {
+      key,
       name: period ? `${key === '前期' ? '前' : '后'} ${period.daysExpected} 天` : displayKey(key),
       values: orderedCategories.map((category) => points.get(category) ?? null),
       color: comparison && key === '前期' ? baselineColor : comparison && key === '本期' ? currentColor
@@ -78,6 +81,7 @@ export function buildChartModel(payload: ChartPayload): ChartModel | string {
     unit: yColumn.unit || comparison?.unit || '',
     dateAxis,
     categories: orderedCategories.map(displayKey),
+    categoryValues: orderedCategories,
     series,
     hasGaps: orderedCategories.some((_, index) => series.every(({ values }) => values[index] === null)),
   }

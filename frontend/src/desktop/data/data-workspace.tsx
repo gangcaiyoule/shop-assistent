@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, LoaderCircle, MessageCircle, Filter, Table2 } from 'lucide-react'
+import { AlertCircle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, LoaderCircle, Filter, Table2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
-import { dividerTargetSize, usePanelWidth } from '../use-panel-width'
 import type { CellValue, DataContext, SheetFilter, DesktopData, ImportPreview, RangeRef, SheetImportOptions, WorkbookSummary } from '../../../../desktop/data-contract'
-import { boundsOf, dataMessage, excelRangeOf, selectionFromRange, useDataRequest, type CellAddress, type CellSelection } from './data-model'
+import { boundsOf, dataMessage, excelColumnNumber, excelRangeOf, selectionFromRange, useDataRequest, type CellAddress, type CellSelection } from './data-model'
 import { formatCell } from './data-model'
 import type { CellEditorState } from './sheet-cell-editor'
 import { SheetGrid } from './sheet-grid'
@@ -18,14 +16,14 @@ export type DataWorkspaceProps = {
   libraryLoading?: boolean
   locateRange: RangeRef | null
   onImported: (workbook: WorkbookSummary) => void
-  windowWidth: number
+  headerActions?: ReactNode
+  active?: boolean
   onSaved: (workbook: WorkbookSummary) => void
   onDirtyChange: (dirty: boolean) => void
-  renderAssistant: (selection: DataContext, close: () => void) => ReactNode
+  onAskAssistant: (selection: DataContext) => void
 }
 
 const pageSize = 40
-const assistantPanelId = 'data-assistant-panel'
 const countFormat = new Intl.NumberFormat('zh-CN')
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 
@@ -38,14 +36,14 @@ function WorkspaceLoading({ children }: { children: ReactNode }) {
   return <p className="data-inline-state" role="status"><LoaderCircle className="data-spin" aria-hidden="true" />{children}</p>
 }
 
-function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssistant, onSaved, onDirtyChange }: {
+function WorkbookScreen({ data, workbook, locateRange, onAskAssistant, onSaved, onDirtyChange, active = true }: {
   data: DesktopData
   workbook: WorkbookSummary
   locateRange: RangeRef | null
   onSaved: DataWorkspaceProps['onSaved']
   onDirtyChange: DataWorkspaceProps['onDirtyChange']
-  windowWidth: number
-  renderAssistant: DataWorkspaceProps['renderAssistant']
+  active?: boolean
+  onAskAssistant: DataWorkspaceProps['onAskAssistant']
 }) {
   const [view, setView] = useState<{
     sheetId: string | undefined
@@ -53,15 +51,13 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
     selection: CellSelection | null
     reveal: CellAddress | null
   }>({ sheetId: workbook.sheets[0]?.sheetId, offset: 0, selection: null, reveal: null })
-  const [assistant, setAssistant] = useState<DataContext | null>(null)
   const [filters, setFilters] = useState<SheetFilter[]>([])
   const [editor, setEditor] = useState<CellEditorState | null>(null)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const [editError, setEditError] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
-  const assistantOverlay = windowWidth <= 1000
-  const width = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', Math.min(320, Math.max(270, Math.round(windowWidth * 0.23))))
+  const pendingMove = useRef<{ direction: -1 | 1; anchor: CellAddress; column: number; extend: boolean } | null>(null)
   const [locationError, setLocationError] = useState<string | null>(null)
   const handledLocation = useRef<RangeRef | null>(null)
   const sheet = workbook.sheets.find((item) => item.sheetId === view.sheetId) ?? workbook.sheets[0]
@@ -102,6 +98,15 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
   const matchedRows = page?.matchedRows ?? page?.sheet.rowCount ?? 0
   const range = view.selection && excelRangeOf(view.selection)
   const ready = Boolean(page && !request.loading && !request.error && !dirty)
+  useEffect(() => {
+    const move = pendingMove.current
+    if (!move || request.loading || !page) return
+    pendingMove.current = null
+    if (request.error || !page.rows.length) return
+    const row = (move.direction > 0 ? page.rows[0] : page.rows.at(-1)!).excelRow
+    const focus = { row, column: move.column }
+    setView((current) => ({ ...current, selection: { anchor: move.extend ? move.anchor : focus, focus }, reveal: focus }))
+  }, [page, request.loading, request.error])
   useEffect(() => {
     if (!request.loading && page && view.offset > 0 && view.offset >= matchedRows) {
       setView((current) => ({ ...current, offset: Math.max(0, Math.ceil(matchedRows / pageSize) - 1) * pageSize, reveal: null }))
@@ -172,11 +177,38 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
   }
 
   function askAssistant() {
-    if (!ready || !sheetId || !matchedRows) return
-    setAssistant({ fileId: workbook.fileId, sheetId, ...(range ? { range } : {}),
+    if (!ready || !sheetId || !range) return
+    onAskAssistant({ fileId: workbook.fileId, sheetId, range, revision: page?.revision,
       filters: filters.map((filter) => filter.op === 'in' ? { ...filter, value: [...filter.value] } : { ...filter }),
-      ...(!range ? { rowCount: matchedRows } : {}),
     })
+  }
+
+  function movePage(direction: -1 | 1, selection: CellSelection, dragging: boolean, extend: boolean) {
+    if (!ready || pendingMove.current || direction < 0 && view.offset === 0 || direction > 0 && view.offset + pageSize >= matchedRows) return false
+    if (!dragging) pendingMove.current = { direction, anchor: selection.anchor, column: selection.focus.column, extend }
+    setView((current) => ({ ...current, offset: current.offset + direction * pageSize, reveal: null }))
+    return true
+  }
+
+  async function copySelection() {
+    if (!ready || !view.selection || !sheetId || !page) return
+    try {
+      const bounds = boundsOf(view.selection)
+      const selected = await data.readRange({ fileId: workbook.fileId, sheetId,
+        range: filters.length ? `A${bounds.top}:${page.columns.at(-1)!.id}${bounds.bottom}` : excelRangeOf(view.selection) })
+      if (!selected.ok) throw new Error(selected.error.message)
+      const columns = page.columns.filter((column) => { const number = excelColumnNumber(column.id); return number >= bounds.left && number <= bounds.right })
+      const rows = selected.data.rows.filter((row) => filters.every((filter) => {
+        const value = row.values[filter.columnId]
+        if (filter.op === 'in') return filter.value.includes(value)
+        if (filter.op === 'eq') return value === filter.value
+        if (filter.op === 'neq') return value !== filter.value
+        if (filter.op === 'contains') return String(value ?? '').includes(String(filter.value ?? ''))
+        return filter.op === 'gte' ? value !== null && filter.value !== null && value >= filter.value : value !== null && filter.value !== null && value <= filter.value
+      }))
+      await navigator.clipboard.writeText(rows.map((row) => columns.map((column) => String(row.values[column.id] ?? '').replaceAll('\t', ' ').replaceAll('\r', ' ').replaceAll('\n', ' ')).join('\t')).join('\n'))
+      setNotice(`已复制 ${rows.length} 行 × ${columns.length} 列`)
+    } catch (error) { setNotice(dataMessage(error, '复制失败，请重试。')) }
   }
 
   const workbookContent = (
@@ -197,9 +229,6 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
               setView({ sheetId: entry.sheetId, offset: 0, selection: null, reveal: null })
             }}>{entry.name}</button>)}
         </div>
-        <Button type="button" className="data-primary" size="sm" disabled={!ready || !matchedRows} onClick={askAssistant}>
-          <MessageCircle aria-hidden="true" />询问助手
-        </Button>
       </div>
       {locationError && <p className="data-inline-error" role="alert"><AlertCircle aria-hidden="true" />{locationError}</p>}
       {!page && request.loading && <WorkspaceLoading>正在读取工作表…</WorkspaceLoading>}
@@ -210,6 +239,7 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
           editor={editor} saving={saving} busy={request.loading || Boolean(request.error)} editError={editError}
           onEditorText={(text) => { setEditor((current) => current && { ...current, text }); setEditError(null) }}
           onSaveCell={saveCell} onCancelEdit={cancelEdit} onEdit={openEditor}
+          onPageBoundary={movePage} onAsk={active ? askAssistant : undefined} onCopy={() => void copySelection()}
           onSelect={(selection) => setView((current) => ({ ...current, selection, reveal: null }))} />
         <div className="data-table-footer sheet-statusbar">
           <span className="sheet-row-count">显示 {countFormat.format(matchedRows)} / {countFormat.format(page.sheet.rowCount)} 行 · {page.sheet.columnCount} 列</span>
@@ -238,25 +268,10 @@ function WorkbookScreen({ data, workbook, locateRange, windowWidth, renderAssist
     </section>
   )
 
-  return <ResizablePanelGroup className="data-workspace-body" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={width.saveWidth}>
-    <ResizablePanel minSize={assistant && !assistantOverlay ? '400px' : undefined} style={{ overflow: 'hidden' }}>
-      {workbookContent}
-    </ResizablePanel>
-    {assistant && <>
-      <ResizableHandle className="desktop-resize-handle" elementRef={width.handleRef} hidden={assistantOverlay} disabled={assistantOverlay}
-        aria-label="调整助手栏宽度" disableDoubleClick />
-      <ResizablePanel id={assistantPanelId} defaultSize={width.defaultSize}
-        minSize={assistantOverlay ? '0px' : '270px'} maxSize={assistantOverlay ? '0px' : '600px'}
-        groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'visible' }}>
-        <aside className="data-workspace-assistant" id="data-assistant" aria-label="店知助手" data-overlay={assistantOverlay || undefined}>
-          {renderAssistant(assistant, () => setAssistant(null))}
-        </aside>
-      </ResizablePanel>
-    </>}
-  </ResizablePanelGroup>
+  return <div className="data-workspace-body">{workbookContent}</div>
 }
 
-export function DataWorkspace({ data, workbook, libraryLoading, hasUnsavedChanges, locateRange, onImported, onSaved, onDirtyChange, windowWidth, renderAssistant }: DataWorkspaceProps) {
+export function DataWorkspace({ data, workbook, libraryLoading, hasUnsavedChanges, locateRange, onImported, onSaved, onDirtyChange, headerActions, active, onAskAssistant }: DataWorkspaceProps) {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [busy, setBusy] = useState<'pick' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -346,19 +361,17 @@ export function DataWorkspace({ data, workbook, libraryLoading, hasUnsavedChange
             <ChevronRight size={14} aria-hidden="true" />
             <h1>导入 Excel</h1>
           </div>
-        : <>
-          <h1><Table2 size={17} aria-hidden="true" />经营数据</h1>
-          <Button type="button" variant="outline" disabled={Boolean(busy) || hasUnsavedChanges} onClick={pick}>
+        : <h1><Table2 size={17} aria-hidden="true" />经营数据</h1>}
+          <div className="data-header-actions">{!preview && <Button type="button" variant="outline" disabled={Boolean(busy) || hasUnsavedChanges} onClick={pick}>
             {busy === 'pick' ? <LoaderCircle className="data-spin" aria-hidden="true" /> : <Download aria-hidden="true" />}
             导入 Excel
-          </Button>
-        </>}
+          </Button>}{headerActions}</div>
     </header>
     {preview && <WorkbookImport key={preview.previewId} data={data} preview={preview} busy={busy} error={error} onPick={pick} onCancel={cancel} onCommit={commit} />}
     <div className="data-workspace-main" hidden={Boolean(preview)}>
         {error && !preview && <p className="data-inline-error data-workspace-error" role="alert"><AlertCircle aria-hidden="true" />{error}</p>}
         {workbook
-          ? <WorkbookScreen key={workbook.fileId} data={data} workbook={workbook} locateRange={locateRange} windowWidth={windowWidth} renderAssistant={renderAssistant} onSaved={onSaved} onDirtyChange={onDirtyChange} />
+          ? <WorkbookScreen key={workbook.fileId} data={data} workbook={workbook} locateRange={locateRange} onAskAssistant={onAskAssistant} active={active} onSaved={onSaved} onDirtyChange={onDirtyChange} />
           : libraryLoading
             ? <WorkspaceLoading>正在读取已导入文件…</WorkspaceLoading>
             : <section className="data-workspace-empty">

@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Copy, MessageCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { SheetColumnMenu } from './sheet-column-menu'
 import { SheetCellEditor, type CellEditorState } from './sheet-cell-editor'
 import type { CellValue, SheetFilter, SheetPage } from '../../../../desktop/data-contract'
@@ -19,6 +22,9 @@ type GridProps = {
   onEditorText?: (text: string) => void
   onSaveCell?: () => void
   onCancelEdit?: () => void
+  onPageBoundary?: (direction: -1 | 1, selection: CellSelection, dragging: boolean, extend: boolean) => boolean
+  onAsk?: () => void
+  onCopy?: () => void
 }
 
 type Drag = {
@@ -27,6 +33,7 @@ type Drag = {
   focus: CellAddress
   x: number
   y: number
+  waiting?: -1 | 1
 }
 
 function addressOf(target: EventTarget | null, frame: HTMLElement): CellAddress | null {
@@ -40,7 +47,7 @@ function sameCell(first: CellAddress, second: CellAddress) {
   return first.row === second.row && first.column === second.column
 }
 
-export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters = [], onFilter, editor, saving = false, busy = false, editError, onEditorText, onSaveCell, onCancelEdit }: GridProps) {
+export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters = [], onFilter, editor, saving = false, busy = false, editError, onEditorText, onSaveCell, onCancelEdit, onPageBoundary, onAsk, onCopy }: GridProps) {
   const { sheet, columns, rows } = page
   const [widths, setWidths] = useState<Record<string, number>>({})
   const autoWidth = (id: string, label: string) => Math.min(360, Math.max(120, ...[label, ...rows.map((row) => formatCell(row.values[id]))].map((text) => [...text].reduce((size, character) => size + (character.charCodeAt(0) > 255 ? 14 : 8), 55))))
@@ -49,7 +56,11 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
   const heading = useRef<HTMLTableSectionElement>(null)
   const drag = useRef<Drag | null>(null)
   const animation = useRef(0)
+  const [actions, setActions] = useState<{ x: number; y: number } | null>(null)
+  const latest = useRef({ busy, onSelect, onPageBoundary })
+  latest.current = { busy, onSelect, onPageBoundary }
   const selectable = Boolean(onSelect)
+  const actionsEnabled = Boolean(onAsk)
   const rectangle = selection ? boundsOf(selection) : null
   const columnNumbers = columns.map((column) => excelColumnNumber(column.id))
   const focusCell = selection?.focus
@@ -64,11 +75,23 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
   }
 
   useLayoutEffect(() => {
+    const current = drag.current
+    if (current?.waiting && !busy && rows.length && frame.current) {
+      const direction = current.waiting
+      current.waiting = undefined
+      frame.current.scrollTop = direction > 0 ? 0 : frame.current.scrollHeight
+      current.focus = { row: (direction > 0 ? rows[0] : rows.at(-1)!).excelRow, column: current.focus.column }
+      onSelect?.({ anchor: current.anchor, focus: current.focus })
+      animation.current = requestAnimationFrame(updateDrag)
+    }
     if (reveal) {
       findCell(reveal)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       if (!editor) findCell(reveal)?.focus({ preventScroll: true })
     }
-  }, [page, reveal, editor])
+  }, [page, reveal, editor, busy])
+
+  useEffect(() => { setActions(null) }, [page, editor])
+  useEffect(() => { if (!actionsEnabled) setActions(null) }, [actionsEnabled])
 
   useEffect(() => () => cancelAnimationFrame(animation.current), [])
 
@@ -76,7 +99,7 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     animation.current = 0
     const current = drag.current
     const viewport = frame.current
-    if (!current || !viewport) return
+    if (!current || !viewport || current.waiting || latest.current.busy) return
     const box = viewport.getBoundingClientRect()
     const visibleTop = box.top + (heading.current?.getBoundingClientRect().height ?? 0) + 1
     const visibleLeft = box.left + 44
@@ -96,10 +119,13 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     const cell = addressOf(document.elementFromPoint(x, y), viewport)
     if (cell && !sameCell(cell, current.focus)) {
       current.focus = cell
-      onSelect?.({ anchor: current.anchor, focus: cell })
+      latest.current.onSelect?.({ anchor: current.anchor, focus: cell })
     }
     if (viewport.scrollLeft !== left || viewport.scrollTop !== top) {
       animation.current = requestAnimationFrame(updateDrag)
+    } else if (dy && latest.current.onPageBoundary) {
+      const direction = dy > 0 ? 1 : -1
+      if (latest.current.onPageBoundary(direction, { anchor: current.anchor, focus: current.focus }, true, true)) current.waiting = direction
     }
   }
 
@@ -109,6 +135,7 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     const cell = addressOf(event.target, event.currentTarget)
     if (!cell) return
     const anchor = event.shiftKey && selection ? selection.anchor : cell
+    setActions(null)
     drag.current = { pointerId: event.pointerId, anchor, focus: cell, x: event.clientX, y: event.clientY }
     event.currentTarget.setPointerCapture(event.pointerId)
     findCell(cell)?.focus({ preventScroll: true })
@@ -140,12 +167,24 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     findCell(current.focus)?.focus({ preventScroll: true })
+    if (event.type === 'pointerup' && !busy && onAsk) setActions({ x: event.clientX, y: event.clientY })
   }
 
   function handleGridKey(event: KeyboardEvent<HTMLDivElement>) {
     if (!onSelect || editor || busy) return
     const cell = addressOf(event.target, event.currentTarget)
     if (!cell) return
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && onCopy) {
+      event.preventDefault()
+      onCopy()
+      return
+    }
+    if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
+      event.preventDefault()
+      const box = findCell(cell)?.getBoundingClientRect()
+      if (box && onAsk) setActions({ x: box.left, y: box.top })
+      return
+    }
     if ((event.key === 'Enter' || event.key === 'F2') && onEdit) {
       event.preventDefault()
       onEdit(cell.row, columns.find((column) => excelColumnNumber(column.id) === cell.column)!.id)
@@ -172,11 +211,15 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
     }
     event.preventDefault()
     const next = { row: rows[rowIndex].excelRow, column: columnNumbers[columnIndex] }
+    const direction = event.key === 'ArrowUp' && rowIndex === 0 && cell.row === rows[0].excelRow ? -1
+      : event.key === 'ArrowDown' && rowIndex === rows.length - 1 && cell.row === rows.at(-1)?.excelRow ? 1 : null
+    setActions(null)
+    if (direction && onPageBoundary?.(direction, { anchor: event.shiftKey && selection ? selection.anchor : next, focus: next }, false, event.shiftKey)) return
     onSelect({ anchor: event.shiftKey && selection ? selection.anchor : next, focus: next })
     findCell(next)?.focus()
   }
 
-  return <div
+  return <><div
     ref={frame}
     className="data-grid-scroll"
     onDoubleClick={(event) => {
@@ -267,4 +310,14 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
       </tbody>
     </table>
   </div>
+    <Popover open={Boolean(actions && selection && !editor && !busy && onAsk)} onOpenChange={(open) => { if (!open) setActions(null) }}>
+      <PopoverAnchor virtualRef={{ current: { getBoundingClientRect: () => new DOMRect(actions?.x ?? 0, actions?.y ?? 0, 0, 0) } }} />
+      <PopoverContent className="sheet-selection-actions" side="top" align="start" sideOffset={9}
+        onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
+        onInteractOutside={(event) => { if (frame.current?.contains(event.target as Node)) event.preventDefault() }}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { onAsk?.(); setActions(null) }}><MessageCircle data-icon="inline-start" />询问助手</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { onCopy?.(); setActions(null) }}><Copy data-icon="inline-start" />复制</Button>
+      </PopoverContent>
+    </Popover>
+  </>
 }

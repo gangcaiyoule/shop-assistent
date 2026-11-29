@@ -1,15 +1,19 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, SquarePen, Store, X } from 'lucide-react'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from 'lucide-react'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { appendReference, type ContextReference } from '../../../desktop/context-contract'
+import { ContextReferences } from './context-references'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel,
   SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
 } from '@/components/ui/sidebar'
 import { DiagnosisChat } from '@/components/workspace/diagnosis-chat'
+import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
 import { ChartWorkspace } from './charts/chart-workspace'
@@ -18,15 +22,18 @@ import { dividerTargetSize, usePanelWidth } from './use-panel-width'
 import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
+import { TasksWorkspace } from './tasks/tasks-workspace'
 import './desktop-shell.css'
 
 const pages = [
   { id: 'chat', label: '诊断对话', Icon: MessageCircle },
   { id: 'data', label: '经营数据', Icon: Grid2X2 },
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
+  { id: 'tasks', label: '定时任务', Icon: CalendarClock },
 ] as const
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
+const assistantPanelId = 'desktop-assistant-panel'
 
 function subscribeToWindowWidth(onChange: () => void) {
   window.addEventListener('resize', onChange)
@@ -35,10 +42,13 @@ function subscribeToWindowWidth(onChange: () => void) {
 
 export function DesktopApp({ api }: { api: DesktopAPI }) {
   const chat = useConversations(api)
+  const attachments = useChatAttachments(api.attachments)
+  const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
   const navigationDefault = windowWidth <= 960 ? 190 : 248
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
+  const assistant = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', 360)
   const [changedFiles, setChangedFiles] = useState<Set<string>>(() => new Set())
   const [sheetDirty, setSheetDirty] = useState(false)
   const [page, setPage] = useState<Page>('chat')
@@ -51,6 +61,14 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const [openChartId, setOpenChartId] = useState<string | null>(null)
   const [navigationHidden, setNavigationHidden] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState(() => { try { return localStorage.getItem('shop.layout.assistantOpen') === 'true' } catch { return false } })
+  const [references, setReferences] = useState<ContextReference[]>([])
+  const [referenceError, setReferenceError] = useState<string | null>(null)
+  const [focusKey, setFocusKey] = useState(0)
+  const [dataEpoch, setDataEpoch] = useState(0)
+  const assistantOverlay = windowWidth <= (navigationHidden ? 900 : 1100)
+  const dockVisible = assistantOpen && page !== 'chat'
+  useEffect(() => { try { localStorage.setItem('shop.layout.assistantOpen', String(assistantOpen)) } catch { /* Keep the session preference. */ } }, [assistantOpen])
 
   useEffect(() => {
     let current = true
@@ -68,6 +86,16 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     })
     return () => { current = false }
   }, [api, loadAttempt])
+
+  useEffect(() => {
+    const imported = attachments.items.flatMap((item) => item.record?.workbook ? [item.record.workbook] : [])
+    if (!imported.length) return
+    setLibrary((previous) => {
+      const changes = imported.filter((item) => !previous.some((file) => file.fileId === item.fileId && file.revision === item.revision))
+      return changes.length ? [...changes, ...previous.filter((file) => !changes.some((item) => item.fileId === file.fileId))] : previous
+    })
+    setActiveFileId((current) => current ?? imported[0].fileId)
+  }, [attachments.items])
 
   const workbook = library.find((file) => file.fileId === activeFileId) ?? null
   const charts = chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart) => ({
@@ -102,12 +130,14 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
 
   function openChart(chart: ChartPayload) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
     setOpenChartId(chart.chartId)
     setPage('charts')
   }
 
   function showSource(ref: RangeRef) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并定位数据？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
     setActiveFileId(ref.fileId)
     setLocateRange({ ...ref })
     setPage('data')
@@ -116,13 +146,51 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   async function newConversation() {
     if (chat.sending || chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
-    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null) }
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   async function openConversation(id: string) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并打开对话？')) return
-    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null) }
+    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
+
+  function changePage(next: Page) {
+    if (next === page) return
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并离开？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
+    setPage(next)
+  }
+
+  function askAssistant(reference: ContextReference) {
+    const next = appendReference(references, reference)
+    if (next.length > 32) setReferenceError('最多同时引用 32 段数据，请先移除不需要的引用。')
+    else { setReferences(next); setReferenceError(null) }
+    setAssistantOpen(true)
+    setFocusKey((value) => value + 1)
+  }
+
+  function askTable(context: DataContext) {
+    askAssistant({ id: crypto.randomUUID(), kind: 'table', context, revision: context.revision, label: describeContext(context) })
+  }
+
+  async function askTask(message: string, workspaceId?: string) {
+    setAssistantOpen(true)
+    if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务结果。'); return }
+    if (workspaceId && workspaceId !== chat.workspace?.id) {
+      if (!await chat.reset()) return
+      setReferences([]); attachments.clear(); setOpenChartId(null); setPickerOpen(false)
+      if (!await chat.selectWorkspace(workspaceId)) return
+    }
+    setReferenceError(null)
+    chat.setDraft(message)
+    setFocusKey((value) => value + 1)
+  }
+
+  const assistantToggle = <Button type="button" variant="ghost" size="icon-sm" aria-label={assistantOpen ? '关闭助手' : '打开助手'}
+    aria-expanded={dockVisible} aria-controls="desktop-assistant" title={assistantOpen ? '关闭助手' : '打开助手'}
+    onClick={() => { setAssistantOpen((open) => !open); setFocusKey((value) => value + 1) }}>
+    {assistantOpen ? <PanelRightClose /> : <PanelRightOpen />}
+  </Button>
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -149,7 +217,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
     onRestore: chat.retryHistory,
-    onRetry: (question: typeof chat.messages[number]) => chat.send(question.text, question.context),
+    onRetry: (question: typeof chat.messages[number]) => chat.send(question.text, question.context, question.options),
     onOpenChart: openChart,
     describeContext,
     sending: chat.sending,
@@ -157,7 +225,36 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     disabled: chat.restoring || !!chat.historyError || chat.sending || chat.workspace?.available === false,
     historyError: chat.historyError,
     notice,
+    focusKey,
+    onSend: (message: string) => {
+      if (attachments.pending) return
+      const result = chat.send(message.trim() || '请分析我上传的附件，并说明关键发现。', undefined, { references, attachmentIds: attachments.readyIds, webEnabled })
+      attachments.markSent()
+      return result
+    },
+    composerAttachments: <><ContextReferences references={references} describeContext={describeContext} onRemove={(id) => { setReferences((items) => items.filter((item) => item.id !== id)); setReferenceError(null) }} />
+      {referenceError && <p className="composer-error" role="alert">{referenceError}</p>}
+      {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} data={api.data} disabled={chat.sending || chat.restoring} />}</>,
+    composerActions: <><ChatAttachmentButton attachments={attachments} disabled={chat.sending || chat.restoring} /><WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={chat.sending || chat.restoring} /></>,
+    onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
+    onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
+    sendBlocked: attachments.pending,
+    canSendEmpty: attachments.readyIds.length > 0,
+    renderMessageAttachments: (message: typeof chat.messages[number]) => {
+      if (message.role !== 'user') return null
+      const records = message.attachments ?? attachments.items.flatMap((item) => item.record && message.options?.attachmentIds?.includes(item.record.id) ? [item.record] : [])
+      return records.length ? <ChatMessageAttachments records={records} api={api.attachments} /> : null
+    },
   }
+
+  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">
+    <div className="desktop-assistant-heading">
+      <div><h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
+    </div>
+    <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} composerContext={workspacePicker}
+      welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
+  </section>
 
   return <ResizablePanelGroup className="desktop-shell" style={{ height: '100dvh' }}
     resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={navigation.saveWidth}>
@@ -172,9 +269,9 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           <SidebarGroup className="p-0">
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
-                {pages.map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
+                {pages.filter(({ id }) => id !== 'tasks' || api.tasks).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
                   <SidebarMenuButton type="button" isActive={page === id} aria-current={page === id ? 'page' : undefined}
-                    onClick={() => { if (id === page || !sheetDirty || window.confirm('有尚未保存的修改，是否放弃修改并离开？')) setPage(id) }}>
+                    onClick={() => changePage(id)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>)}
@@ -210,6 +307,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick /></>}
     <ResizablePanel className="desktop-pane" style={{ overflow: 'hidden' }}>
       {navigationHidden && page !== 'chat' && <div className="desktop-collapsed-navigation"><Button type="button" variant="ghost" size="sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen data-icon="inline-start" />展开侧栏</Button></div>}
+      <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
+      <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
         <header className="workspace-header">
           <div className="desktop-chat-heading">
@@ -217,7 +316,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
           </div>
         </header>
-        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} onSend={(message) => chat.send(message)} composerContext={workspacePicker}
+        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} composerContext={workspacePicker}
           welcome={<div className="welcome-copy">
             <div className="welcome-icon"><Store aria-hidden="true" /></div>
             <h2>今天，想弄清哪件事？</h2>
@@ -227,33 +326,36 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           </div>}
         />
       </div>}
-      {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
+      <div className="desktop-module" hidden={page !== 'data'}><DataWorkspace key={dataEpoch} data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
         locateRange={locateRange} onImported={afterImport} onDirtyChange={setSheetDirty}
         onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
-        windowWidth={windowWidth}
-        renderAssistant={(selection, close) => <section className="desktop-data-assistant" aria-label="店知助手">
-          <div className="desktop-assistant-heading">
-            <h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭助手" onClick={close}><X size={16} /></Button>
-          </div>
-          <div className="desktop-assistant-context">
-            <p>已引用数据</p>
-            <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{describeContext(selection)}</span>
-          </div>
-          <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps}
-            messages={chat.messages.filter((message) => message.context?.fileId === selection.fileId)}
-            onSend={(message) => chat.send(message, selection)}
-            welcome={<div className="welcome-copy"><h2>想了解这段数据的什么？</h2><p>可以比较周期变化，或按表里已有的列拆分。</p></div>}
-          />
-        </section>}
-      />}
-      {page === 'charts' && <ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
+        active={page === 'data'} headerActions={assistantToggle} onAskAssistant={askTable}
+      /></div>
+      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
         isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
           const current = library.find((file) => file.fileId === ref.fileId)?.revision
           const original = selectedChart.chart.result.revisions?.[ref.fileId]
           return current && (original ? original !== current : changedFiles.has(ref.fileId))
         }))}
-        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => setPage('data')} />}
+        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={askAssistant} /></div>
+      {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
+        workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
+        headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} /></div>}
+      </ResizablePanel>
+      {dockVisible && !assistantOverlay && <>
+        <ResizableHandle className="desktop-resize-handle" elementRef={assistant.handleRef} aria-label="调整助手栏宽度" disableDoubleClick />
+        <ResizablePanel id={assistantPanelId} defaultSize={assistant.defaultSize} minSize="280px" maxSize="600px" groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
+          {assistantContent}
+        </ResizablePanel>
+      </>}
+      </ResizablePanelGroup>
+      <Sheet open={dockVisible && assistantOverlay} onOpenChange={setAssistantOpen}>
+        <SheetContent className="desktop-assistant-sheet" showCloseButton={false} aria-describedby="desktop-assistant-description">
+          <SheetTitle className="sr-only">店知助手</SheetTitle>
+          <SheetDescription id="desktop-assistant-description" className="sr-only">分析已引用的数据，或直接输入经营问题。</SheetDescription>
+          {assistantContent}
+        </SheetContent>
+      </Sheet>
     </ResizablePanel>
   </ResizablePanelGroup>
 }

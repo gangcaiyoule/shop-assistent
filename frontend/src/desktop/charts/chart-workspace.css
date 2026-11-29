@@ -17,7 +17,12 @@
   border-bottom: 1px solid var(--border);
   font-size: 15px;
   font-weight: 650;
+  justify-content: space-between;
 }
+.dianzhi-chart-header > span { display: flex; align-items: center; gap: 9px; }
+.dianzhi-chart-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 10px; border-top: 1px solid var(--border); font-size: 12px; }
+.dianzhi-chart-selection > span { flex: 1; min-width: 100px; color: var(--muted-foreground); }
+.dianzhi-chart-plot:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius); }
 
 .dianzhi-chart-header svg { color: var(--ink-soft); }
 

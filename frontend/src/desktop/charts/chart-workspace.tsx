@@ -1,11 +1,13 @@
-import { useMemo } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Info, MessageCircle, Table2 } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Info, MessageCircle, Table2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
 import {
   buildChartModel, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
 } from './chart-model'
 import { ChartPlot } from './chart-plot'
+import { chartReference, type ChartSelection } from './chart-selection'
+import type { ChartReference } from '../../../../desktop/context-contract'
 import './chart-workspace.css'
 
 export type ChartWorkspaceProps = {
@@ -15,9 +17,15 @@ export type ChartWorkspaceProps = {
   resolveSource: (ref: RangeRef) => { fileName: string; sheetName: string } | undefined
   onLocateSource: (ref: RangeRef) => void
   onGoToData: () => void
+  headerActions?: ReactNode
+  onAskAssistant?: (reference: ChartReference) => void
 }
 
-function PlotCard({ model, comparison }: { model: ChartModel; comparison?: ChartComparison }) {
+function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssistant }: {
+  model: ChartModel; comparison?: ChartComparison; selection: ChartSelection | null
+  onSelect: (selection: ChartSelection | null) => void; reference: ChartReference | null
+  onAskAssistant?: ChartWorkspaceProps['onAskAssistant']
+}) {
   const first = model.categories[0]
   const last = model.categories.at(-1)
   let coordinates = `按${model.xLabel}查看`
@@ -35,10 +43,16 @@ function PlotCard({ model, comparison }: { model: ChartModel; comparison?: Chart
         </li>)}
       </ul>}
     </div>
-    <ChartPlot model={model} comparison={comparison} />
+    <ChartPlot model={model} comparison={comparison} selection={selection} onSelect={onSelect} />
+    {selection && <div className="dianzhi-chart-selection" role="status">
+      <span>{reference?.label ?? '该选区没有可引用的数据，或已超过 2,000 条；请缩小范围。'}</span>
+      <Button type="button" variant="outline" size="sm" disabled={!reference} onClick={() => reference && onAskAssistant?.(reference)}><MessageCircle data-icon="inline-start" />询问助手</Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="清除图表选区" onClick={() => onSelect(null)}><X /></Button>
+    </div>}
     <figcaption className="dianzhi-chart-caption">
       <span><Info size={14} aria-hidden="true" />按{model.xLabel}展示{model.yLabel}</span>
       {model.hasGaps && <span>缺少数值的位置留空</span>}
+      <span>点击数据点或拖选区间；方向键选择，Shift 扩选</span>
     </figcaption>
   </figure>
 }
@@ -123,10 +137,13 @@ function SourceCard({ sources, metricLabel, scope, resolveSource, onLocateSource
   </section>
 }
 
-export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource, onLocateSource, onGoToData }: ChartWorkspaceProps) {
+export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource, onLocateSource, onGoToData, headerActions, onAskAssistant }: ChartWorkspaceProps) {
   const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
+  const [selected, setSelected] = useState<{ chartId: string; value: ChartSelection | null } | null>(null)
+  const selection = selected?.chartId === payload?.chartId ? selected?.value ?? null : null
+  const reference = useMemo(() => payload && model && typeof model !== 'string' && selection ? chartReference(payload, model, selection) : null, [payload, model, selection])
   return <section className="dianzhi-chart-workspace" aria-label="分析图表">
-    <header className="dianzhi-chart-header"><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</header>
+    <header className="dianzhi-chart-header"><span><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</span>{headerActions}</header>
     <div className="dianzhi-chart-scroll">
       {!payload
         ? <div className="dianzhi-chart-empty">
@@ -142,7 +159,8 @@ export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource
           </div>
           {isStale && <p className="sheet-stale-notice" role="status">源数据已更新，当前图表为历史结果。请返回经营数据重新生成图表和分析。</p>}
           <div className="dianzhi-chart-grid">
-            {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} />
+            {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} selection={selection}
+              onSelect={(value) => setSelected({ chartId: payload.chartId, value })} reference={reference} onAskAssistant={onAskAssistant} />
               : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
                 <div className="dianzhi-chart-empty-icon"><CircleAlert size={23} aria-hidden="true" /></div>
                 <h2>无法显示图表</h2>
