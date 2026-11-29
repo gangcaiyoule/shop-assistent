@@ -1,0 +1,40 @@
+import { z } from 'zod'
+import type { ChartPayload } from './data-contract.js'
+
+export type ArtifactScope = { workspaceId: string; runId: string; conversationId?: string; taskId?: string }
+export type OutputArtifact = {
+  id: string
+  kind: 'image' | 'file' | 'chart'
+  title: string
+  name: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+  scope: ArtifactScope
+  width?: number
+  height?: number
+  chartId?: string
+}
+export type ArtifactFilter = { workspaceId?: string; conversationId?: string; taskId?: string }
+export type ArtifactPreview = { mimeType: string; dataUrl: string }
+export type DesktopArtifacts = {
+  list(filter?: ArtifactFilter): Promise<OutputArtifact[]>
+  preview(id: string): Promise<ArtifactPreview | null>
+  chart(id: string): Promise<ChartPayload | null>
+  open(id: string): Promise<void>
+  reveal(id: string): Promise<void>
+  save(id: string): Promise<boolean>
+}
+const id = z.string().min(1).max(128)
+export const artifactScopeSchema = z.object({ workspaceId: id, runId: id, conversationId: id.optional(), taskId: id.optional() })
+export const artifactFilterSchema = z.object({ workspaceId: id.optional(), conversationId: id.optional(), taskId: id.optional() })
+export const artifactCommandSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('list'), filter: artifactFilterSchema.optional() }),
+  z.object({ method: z.literal('preview'), id: z.uuid() }),
+  z.object({ method: z.literal('chart'), id: z.uuid() }),
+  z.object({ method: z.literal('open'), id: z.uuid() }),
+  z.object({ method: z.literal('reveal'), id: z.uuid() }),
+  z.object({ method: z.literal('save'), id: z.uuid() }),
+])
+export type ArtifactCommand = z.infer<typeof artifactCommandSchema> | { method: 'resolvePath'; id: string }
+export type ArtifactOutput = OutputArtifact[] | ArtifactPreview | ChartPayload | { path: string; artifact: OutputArtifact } | boolean | null | undefined

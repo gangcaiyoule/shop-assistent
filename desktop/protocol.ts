@@ -6,6 +6,7 @@ import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
 import type { ChatSendOptions } from './context-contract.js'
 import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
 import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
+import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -29,6 +30,7 @@ export type Turn = {
   parts?: AssistantPart[]
   options?: ChatSendOptions
   attachments?: AttachmentRecord[]
+  artifacts?: OutputArtifact[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -36,6 +38,8 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
   | { type: 'conversation_started'; conversation: ConversationSummary }
+  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions }
+  | { type: 'artifact_ready'; artifact: OutputArtifact }
 
 export type DesktopChat = {
   history(): Promise<ChatSnapshot>
@@ -48,7 +52,7 @@ export type DesktopChat = {
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks }
+export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -61,7 +65,7 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
@@ -73,6 +77,7 @@ export type Request = { id: string } & (
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
+  | { action: 'artifact'; command: ArtifactCommand }
   | { action: 'notificationResult'; error?: string }
 )
 
@@ -82,7 +87,12 @@ export type Reply = { id: string; value?: WorkerValue; error?: string }
   | { notificationId: string; notification: { title: string; body: string; taskId: string; runId: string } }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
-  if (event.type === 'conversation_started') return
+  if (event.type === 'conversation_started' || event.type === 'message_accepted') return
+  if (event.type === 'artifact_ready') {
+    const artifacts = turn.artifacts ??= []
+    if (!artifacts.some((artifact) => artifact.id === event.artifact.id)) artifacts.push(event.artifact)
+    return
+  }
   if (event.type === 'assistant_delta') {
     turn.answer += event.text
     const parts = turn.parts ??= []
@@ -92,7 +102,8 @@ export function applyEvent(turn: Turn, event: ChatEvent) {
     return
   }
   if (event.type === 'chart_ready') {
-    (turn.charts ??= []).push(event.chart)
+    const charts = turn.charts ??= []
+    if (!charts.some((chart) => chart.chartId === event.chart.chartId)) charts.push(event.chart)
     return
   }
   if (event.type === 'tool_progress') {

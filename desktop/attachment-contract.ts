@@ -12,6 +12,7 @@ export type AttachmentRecord = {
   createdAt: string
   preview?: ImportPreview
   workbook?: WorkbookSummary
+  sheetCount?: number
 }
 
 export type DesktopAttachments = {
