@@ -72,6 +72,10 @@
 
 .dianzhi-chart-aside { display: grid; align-content: start; gap: 14px; min-width: 0; }
 .dianzhi-chart-panels { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.dianzhi-chart-library { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin-bottom: 24px; }
+.dianzhi-chart-library > label { font-size: 12px; color: var(--muted-foreground); }
+.dianzhi-chart-files { min-width: 0; margin-top: 28px; }
+.dianzhi-chart-files > h2 { font-size: 16px; font-weight: 650; }
 
 .dianzhi-chart-card {
   min-width: 0;

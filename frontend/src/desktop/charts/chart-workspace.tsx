@@ -1,6 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Info, MessageCircle, Table2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
+import type { DesktopArtifacts, OutputArtifact } from '../../../../desktop/artifact-contract'
 import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
 import {
   buildChartModel, chartPanelModels, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
@@ -19,6 +22,10 @@ export type ChartWorkspaceProps = {
   onGoToData: () => void
   headerActions?: ReactNode
   onAskAssistant?: (reference: ChartReference) => void
+  charts?: { chart: ChartPayload; question?: string }[]
+  onChooseChart?: (chartId: string) => void
+  artifacts?: OutputArtifact[]
+  artifactApi?: DesktopArtifacts
 }
 
 function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssistant }: {
@@ -137,15 +144,24 @@ function SourceCard({ sources, metricLabel, scope, resolveSource, onLocateSource
   </section>
 }
 
-export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource, onLocateSource, onGoToData, headerActions, onAskAssistant }: ChartWorkspaceProps) {
+export function ChartWorkspace({ payload: initialPayload, sourceQuestion: initialQuestion, isStale, resolveSource, onLocateSource, onGoToData, headerActions, onAskAssistant, charts = [], onChooseChart, artifacts = [], artifactApi }: ChartWorkspaceProps) {
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  useEffect(() => { setChosenId(null) }, [initialPayload?.chartId])
+  const library = [...new Map([...charts, ...(initialPayload ? [{ chart: initialPayload, question: initialQuestion }] : [])].map((entry) => [entry.chart.chartId, entry])).values()]
+  const chosen = chosenId ? library.find((entry) => entry.chart.chartId === chosenId) : undefined
+  const payload = chosen?.chart ?? initialPayload ?? library.at(-1)?.chart ?? null
+  const sourceQuestion = chosen?.question ?? initialQuestion ?? library.at(-1)?.question
+  const savedFiles = artifacts.filter((artifact) => artifact.kind !== 'chart')
+  const scroll = useRef<HTMLDivElement>(null)
+  useEffect(() => { scroll.current?.scrollTo({ top: 0 }) }, [payload?.chartId])
   const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
   const [selected, setSelected] = useState<{ chartId: string; value: ChartSelection | null } | null>(null)
   const selection = selected?.chartId === payload?.chartId ? selected?.value ?? null : null
   const reference = useMemo(() => payload && model && typeof model !== 'string' && selection ? chartReference(payload, model, selection) : null, [payload, model, selection])
   return <section className="dianzhi-chart-workspace" aria-label="分析图表">
     <header className="dianzhi-chart-header"><span><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</span>{headerActions}</header>
-    <div className="dianzhi-chart-scroll">
-      {!payload
+    <div className="dianzhi-chart-scroll" ref={scroll}>
+      {!payload && !(artifactApi && savedFiles.length)
         ? <div className="dianzhi-chart-empty">
           <div className="dianzhi-chart-empty-icon"><ChartNoAxesCombined size={24} aria-hidden="true" /></div>
           <h1>还没有分析图表</h1>
@@ -153,6 +169,8 @@ export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource
           <Button type="button" variant="outline" onClick={onGoToData}>前往经营数据<ArrowRight aria-hidden="true" /></Button>
         </div>
         : <div className="dianzhi-chart-content">
+          {library.length > 1 && <div className="dianzhi-chart-library"><label htmlFor="saved-chart-select">会话图表 · {library.length} 张</label><Select value={payload?.chartId} onValueChange={(id) => { setChosenId(id); onChooseChart?.(id) }}><SelectTrigger id="saved-chart-select" className="w-full"><SelectValue placeholder="选择图表" /></SelectTrigger><SelectContent><SelectGroup>{library.map(({ chart }, index) => <SelectItem key={chart.chartId} value={chart.chartId}>{index + 1}. {chart.spec.title}</SelectItem>)}</SelectGroup></SelectContent></Select></div>}
+          {payload && <>
           <div className="dianzhi-chart-intro">
             <h1>{model && typeof model !== 'string' ? model.title : payload.spec.title.trim() || '查询图表'}</h1>
             {sourceQuestion && <p><MessageCircle size={15} aria-hidden="true" /><span>来自提问「{sourceQuestion}」</span></p>}
@@ -174,6 +192,8 @@ export function ChartWorkspace({ payload, sourceQuestion, isStale, resolveSource
                 resolveSource={resolveSource} onLocateSource={onLocateSource} />
             </aside>
           </div>
+          </>}
+          {artifactApi && savedFiles.length > 0 && <section className="dianzhi-chart-files" aria-label="本次会话生成的图片和文件"><h2>生成的图片与文件</h2><GeneratedArtifacts artifacts={savedFiles} api={artifactApi} /></section>}
         </div>}
     </div>
   </section>
