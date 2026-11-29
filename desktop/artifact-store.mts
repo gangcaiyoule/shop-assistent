@@ -227,7 +227,9 @@ export function createArtifactStore(profile: string) {
       try { entries = await readdir(root, { withFileTypes: true }) } catch (error) { if (missing(error)) return []; throw error }
       const result: OutputArtifact[] = []
       for (const entry of entries) if (entry.isDirectory() && z.uuid().safeParse(entry.name).success) {
-        const record = await read(entry.name)
+        let record: StoredRecord
+        try { record = await read(entry.name) }
+        catch { continue } // Preserve damaged records; one artifact cannot hide unrelated usable outputs.
         if (Object.entries(filter).every(([key, value]) => value === undefined || record.scope[key as keyof ArtifactScope] === value)) result.push(publicArtifact(record))
       }
       return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt))

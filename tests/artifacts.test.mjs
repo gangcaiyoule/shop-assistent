@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createArtifactStore } from '../desktop-dist/artifact-store.mjs'
 import { createArtifactTools } from '../desktop-dist/artifact-tools.mjs'
@@ -69,6 +69,26 @@ test('download metadata accepts a real report and blocks executable or active we
   const saved = await store.resolvePath(artifact.id)
   await writeFile(saved.path, '{"sales":999}')
   await assert.rejects(store.resolvePath(artifact.id), /改变或损坏/)
+})
+
+test('listing isolates malformed and missing records across scopes while direct access still reports corruption', async (t) => {
+  const { profile, workspace, store, owner } = await fixture(t)
+  const path = join(workspace, 'report.txt'); await writeFile(path, 'verified report')
+  const first = await store.publishFile(owner, { path }, { allowedRoots: [workspace] })
+  const otherOwner = { ...scope(), workspaceId: 'other-workspace' }
+  const second = await store.publishFile(otherOwner, { path }, { allowedRoots: [workspace] })
+  const malformed = await store.publishFile(otherOwner, { path }, { allowedRoots: [workspace] })
+  const recordPath = join(dirname((await store.resolvePath(malformed.id)).path), 'record.json')
+  await writeFile(recordPath, '{broken metadata')
+  const missing = randomUUID(); await mkdir(join(profile, 'artifacts', missing))
+  const restart = createArtifactStore(profile)
+  assert.deepEqual((await restart.list()).map((artifact) => artifact.id).sort(), [first.id, second.id].sort())
+  assert.deepEqual((await restart.list({ workspaceId: owner.workspaceId, conversationId: owner.conversationId })).map((artifact) => artifact.id), [first.id])
+  assert.deepEqual((await restart.list({ workspaceId: otherOwner.workspaceId })).map((artifact) => artifact.id), [second.id])
+  await assert.rejects(restart.preview(malformed.id))
+  await assert.rejects(restart.resolvePath(malformed.id))
+  await assert.rejects(restart.preview(missing))
+  assert.equal(await readFile(recordPath, 'utf8'), '{broken metadata', 'listing never replaces or deletes damaged user data')
 })
 
 test('datasets persist within a conversation across runs, never cross a workspace or independent task run', async (t) => {
