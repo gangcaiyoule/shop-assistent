@@ -15,7 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AssistantMarkdown } from '@/components/workspace/assistant-markdown'
-import { ToolCallList } from '@/components/workspace/tool-trace'
+import { ToolCallList, ToolTraceProvider } from '@/components/workspace/tool-trace'
 import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { errorMessage } from '@/lib/errors'
 import { TaskEditor } from './task-editor'
@@ -148,14 +148,14 @@ function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, 
   artifactApi?: DesktopArtifacts; onOpenChart?: (chart: ChartPayload, run: TaskRun) => void
 }) {
   const [open, setOpen] = useState(initialOpen)
-  return <Collapsible className="dianzhi-task-run" open={open} onOpenChange={setOpen}>
+  return <ToolTraceProvider><Collapsible className="dianzhi-task-run" open={open} onOpenChange={setOpen}>
     <div className="dianzhi-task-run-header"><div className="dianzhi-task-run-summary"><StatusBadge status={run.status} /><strong>{run.taskTitle}</strong><span>{run.trigger === 'manual' ? '手动执行' : '计划执行'} · {dateLabel(run.startedAt ?? run.scheduledAt, run.snapshot.timezone)}</span></div><CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>{open ? '收起详情' : '查看详情'}<ChevronDown data-icon="inline-end" className={open ? 'rotate-180' : undefined} /></CollapsibleTrigger></div>
     <CollapsibleContent>
       <div className="dianzhi-task-run-content">
         <dl className="dianzhi-task-run-times"><div><dt>计划时间</dt><dd>{dateLabel(run.scheduledAt, run.snapshot.timezone)}</dd></div><div><dt>开始时间</dt><dd>{dateLabel(run.startedAt, run.snapshot.timezone)}</dd></div><div><dt>完成时间</dt><dd>{dateLabel(run.finishedAt, run.snapshot.timezone)}</dd></div><div><dt>工作目录</dt><dd>{workspaceName}</dd></div></dl>
         <p className="dianzhi-task-run-request">{run.snapshot.prompt}</p>
         {run.error && <Alert variant={run.status === 'failed' ? 'destructive' : 'default'}><AlertTitle>{statuses[run.status].label}</AlertTitle><AlertDescription>{run.error}</AlertDescription></Alert>}
-        {run.tools.length > 0 && <ToolCallList calls={run.tools} />}
+        {run.tools.length > 0 && <ToolCallList calls={run.tools} pending={run.status === 'running'} awaitingResponse={run.status === 'running'} />}
         {run.output ? <div className="dianzhi-task-run-output"><AssistantMarkdown text={run.output} /></div>
           : !run.artifacts?.length && <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : run.status === 'running' ? '助手正在执行任务，完成后会显示结果和工具过程。' : '本次执行没有返回文字结果。'}</p>}
         {artifactApi && run.artifacts?.length ? <GeneratedArtifacts artifacts={run.artifacts} api={artifactApi} onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, run) : undefined} /> : null}
@@ -164,5 +164,5 @@ function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, 
         <div className="dianzhi-task-actions">{isPending(run) ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancel}><Square data-icon="inline-start" />取消本次执行</Button> : <Button type="button" variant="outline" size="sm" disabled={busy || !canRetry} onClick={onRetry}><Play data-icon="inline-start" />再次运行</Button>}{run.output && onAskAssistant && <Button type="button" variant="outline" size="sm" onClick={() => onAskAssistant(taskQuestion(run), run.snapshot.workspaceId)}><MessageCircle data-icon="inline-start" />询问助手</Button>}</div>
       </div>
     </CollapsibleContent>
-  </Collapsible>
+  </Collapsible></ToolTraceProvider>
 }
