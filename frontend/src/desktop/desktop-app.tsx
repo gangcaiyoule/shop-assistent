@@ -209,7 +209,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   async function newConversation() {
     if (chat.sending || chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
-    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   async function openConversation(id: string) {
