@@ -39,24 +39,34 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
   const [error, setError] = useState<string | null>(null)
   const current = useRef(items)
   current.current = items
-  const update = useCallback((id: string, patch: Partial<ChatAttachmentItem>) => setItems((previous) => previous.map((entry) => entry.id === id ? { ...entry, ...patch } : entry)), [])
+  const epoch = useRef(0)
+  const change = useCallback((transform: (previous: ChatAttachmentItem[]) => ChatAttachmentItem[]) => {
+    const next = transform(current.current)
+    current.current = next
+    setItems(next)
+  }, [])
+  const update = useCallback((id: string, patch: Partial<ChatAttachmentItem>) => change((previous) => previous.map((entry) => entry.id === id ? { ...entry, ...patch } : entry)), [change])
 
-  const accept = useCallback(async (record: AttachmentRecord, localId?: string, file?: File) => {
+  const accept = useCallback(async (record: AttachmentRecord, localId?: string, file?: File, generation = epoch.current) => {
+    if (generation !== epoch.current) { await api?.remove(record.id).catch(() => {}); return }
     const item: ChatAttachmentItem = { id: record.id, name: record.name, record, state: record.status, file }
-    if (localId) setItems((previous) => previous.map((entry) => entry.id === localId ? item : entry))
-    else setItems((previous) => [...previous, item])
+    if (localId) change((previous) => previous.map((entry) => entry.id === localId ? item : entry))
+    else change((previous) => [...previous, item])
     if (record.kind === 'image') {
       try { update(record.id, { preview: await api!.preview(record.id) ?? undefined }) }
       catch (failure) { update(record.id, { error: '缩略图暂不可用：' + message(failure) }) }
     }
-  }, [api, update])
+  }, [api, update, change])
 
   const upload = useCallback(async (id: string, file: File) => {
     if (!api) return
+    const generation = epoch.current
     update(id, { state: 'uploading', error: undefined })
     try {
-      const record = await api.add({ name: file.name, mimeType: file.type, data: await readBase64(file) })
-      await accept(record, id, file)
+      const data = await readBase64(file)
+      if (generation !== epoch.current) return
+      const record = await api.add({ name: file.name, mimeType: file.type, data })
+      await accept(record, id, file, generation)
     } catch (failure) { update(id, { state: 'error', error: message(failure) }) }
   }, [api, accept, update])
 
@@ -66,22 +76,25 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
     if (current.current.length + selected.length > 12) { setError('每条消息最多添加 12 份附件。'); return }
     setError(null)
     const additions = selected.map((file) => ({ id: crypto.randomUUID(), name: file.name, state: 'uploading' as const, file }))
-    setItems((previous) => [...previous, ...additions])
-    for (const item of additions) await upload(item.id, item.file)
-  }, [api, upload])
+    const generation = epoch.current
+    change((previous) => [...previous, ...additions])
+    for (const item of additions) { if (generation !== epoch.current) break; await upload(item.id, item.file) }
+  }, [api, upload, change])
 
   const pick = useCallback(async () => {
     if (!api || picking) return
+    const generation = epoch.current
     setPicking(true); setError(null)
     try {
       const records = await api.pick()
+      if (generation !== epoch.current) { await Promise.all(records.map((record) => api.remove(record.id).catch(() => {}))); return }
       if (current.current.length + records.length > 12) {
         await Promise.all(records.map((record) => api.remove(record.id)))
         throw new Error('每条消息最多添加 12 份附件。')
       }
-      for (const record of records) await accept(record)
-    } catch (failure) { setError(message(failure)) }
-    finally { setPicking(false) }
+      for (const record of records) await accept(record, undefined, undefined, generation)
+    } catch (failure) { if (generation === epoch.current) setError(message(failure)) }
+    finally { if (generation === epoch.current) setPicking(false) }
   }, [api, picking, accept])
 
   const remove = useCallback(async (id: string) => {
@@ -89,10 +102,10 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
     if (!item || item.state === 'uploading' || item.state === 'confirming') return
     try {
       if (item.record && !item.sent) await api?.remove(item.record.id)
-      setItems((previous) => previous.filter((entry) => entry.id !== id))
+      change((previous) => previous.filter((entry) => entry.id !== id))
       setError(null)
     } catch (failure) { update(id, { error: message(failure) }) }
-  }, [api, update])
+  }, [api, update, change])
 
   const confirm = useCallback(async (id: string, sheets: SheetImportOptions[]) => {
     if (!api) return
@@ -116,8 +129,8 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
     items, canPick: typeof api?.pick === 'function', readyIds: items.filter((entry) => entry.state === 'ready').map((entry) => entry.id),
     pending: picking || items.some((entry) => entry.state !== 'ready'), error,
     pick, addFiles, remove, retry, confirm,
-    clear: () => { setItems([]); setError(null) },
-    markSent: () => setItems((previous) => previous.map((entry) => entry.state === 'ready' ? { ...entry, sent: true } : entry)),
+    clear: () => { epoch.current++; change(() => []); setError(null); setPicking(false) },
+    markSent: () => change((previous) => previous.map((entry) => entry.state === 'ready' ? { ...entry, sent: true } : entry)),
     onPaste: (event: ClipboardEvent) => {
       const files = event.clipboardData.files
       if (files.length) { event.preventDefault(); void addFiles(files) }
@@ -128,6 +141,24 @@ export function useChatAttachments(api: DesktopAttachments | undefined) {
   }
 }
 export type ChatAttachments = ReturnType<typeof useChatAttachments>
+
+export function ChatMessageAttachments({ records, api }: { records: AttachmentRecord[]; api?: DesktopAttachments }) {
+  return <AttachmentGroup aria-label="消息附件">{records.map((record) => <MessageAttachment key={record.id} record={record} api={api} />)}</AttachmentGroup>
+}
+
+function MessageAttachment({ record, api }: { record: AttachmentRecord; api?: DesktopAttachments }) {
+  const [preview, setPreview] = useState<string | null>(null)
+  const [unavailable, setUnavailable] = useState(false)
+  useEffect(() => {
+    let live = true
+    if (record.kind === 'image' && api) void api.preview(record.id).then((value) => { if (live) setPreview(value) }).catch(() => { if (live) setUnavailable(true) })
+    return () => { live = false }
+  }, [api, record.id, record.kind])
+  return <Attachment size="sm" state={unavailable ? 'error' : 'done'}>
+    <AttachmentMedia variant={preview ? 'image' : 'icon'}>{preview ? <img src={preview} alt={record.name} /> : record.kind === 'image' ? <ImageIcon /> : <FileSpreadsheet />}</AttachmentMedia>
+    <AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{unavailable ? '本机附件已不可用' : record.kind === 'workbook' ? `${record.workbook?.sheets.length ?? 0} 张工作表 · ${bytesLabel(record.size)}` : bytesLabel(record.size)}</AttachmentDescription></AttachmentContent>
+  </Attachment>
+}
 
 export function ChatAttachmentButton({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
   const input = useRef<HTMLInputElement>(null)
