@@ -1,5 +1,8 @@
 import type { AssistantPart, ToolCall } from '../../../desktop/protocol'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
+import type { AttachmentRecord } from '../../../desktop/attachment-contract'
+import type { ChatSendOptions } from '../../../desktop/context-contract'
+import type { OutputArtifact } from '../../../desktop/artifact-contract'
 
 export type { ToolCall } from '../../../desktop/protocol'
 
@@ -13,4 +16,7 @@ export type ChatMessage = {
   context?: DataContext
   charts?: ChartPayload[]
   parts?: AssistantPart[]
+  options?: ChatSendOptions
+  attachments?: AttachmentRecord[]
+  artifacts?: OutputArtifact[]
 }

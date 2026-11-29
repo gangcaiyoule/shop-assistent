@@ -1,4 +1,5 @@
 import type { Turn } from './protocol.js'
+import type { ContextReference } from './context-contract.js'
 
 export type Workspace = {
   id: string
@@ -17,7 +18,8 @@ export type ConversationSummary = {
   turnCount: number
 }
 
-export type Conversation = ConversationSummary & { sessionId?: string; turns: Turn[] }
+export type ConversationResources = { workbookIds: string[]; attachmentIds: string[]; references: ContextReference[] }
+export type Conversation = ConversationSummary & { sessionId?: string; sessionPolicy?: string; resources?: ConversationResources; turns: Turn[] }
 
 export type ChatSnapshot = {
   workspaces: Workspace[]

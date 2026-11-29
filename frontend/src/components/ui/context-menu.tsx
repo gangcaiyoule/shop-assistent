@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 
 export const ContextMenu = Primitive.Root
 export const ContextMenuTrigger = Primitive.Trigger
+export const ContextMenuGroup = Primitive.Group
 
 export function ContextMenuContent({ className, ...props }: React.ComponentProps<typeof Primitive.Content>) {
   return <Primitive.Portal><Primitive.Content className={cn('sheet-column-menu', className)} {...props} /></Primitive.Portal>

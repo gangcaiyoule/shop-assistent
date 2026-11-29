@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, link, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ChatSnapshot, Conversation, ConversationSummary, Workspace } from './chat-contract.js'
 import type { Turn } from './protocol.js'
+import { contextReferenceSchema } from './context-contract.js'
 
 const uuid = z.uuid()
 const workspaceSchema = z.object({ id: z.string(), name: z.string(), path: z.string(), isDefault: z.boolean() })
@@ -15,7 +16,10 @@ const turnSchema = z.custom<Turn>((value) => {
   const turn = value as Turn | null
   return !!turn && typeof turn.question === 'string' && typeof turn.answer === 'string' && Array.isArray(turn.tools)
 })
-const conversationSchema = summarySchema.extend({ sessionId: z.string().optional(), turns: z.array(turnSchema) })
+const resourcesSchema = z.object({
+  workbookIds: z.array(z.uuid()).max(128), attachmentIds: z.array(z.uuid()).max(128), references: z.array(contextReferenceSchema).max(64),
+})
+const conversationSchema = summarySchema.extend({ sessionId: z.string().optional(), sessionPolicy: z.string().optional(), resources: resourcesSchema.optional(), turns: z.array(turnSchema) })
 const indexSchema = z.object({
   version: z.literal(1), workspaces: z.array(workspaceSchema).min(1), conversations: z.array(summarySchema),
   draftWorkspaceId: z.string(), currentId: uuid.optional(),
@@ -100,7 +104,7 @@ export class ConversationStore {
   }
 
   private path(id: string) { return join(this.directory, uuid.parse(id) + '.json') }
-  private summary({ turns: _turns, sessionId: _sessionId, ...summary }: Conversation): ConversationSummary { return summary }
+  private summary({ turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary }: Conversation): ConversationSummary { return summary }
   private async read(id: string): Promise<Conversation> {
     const conversation = conversationSchema.parse(JSON.parse(await readFile(this.path(id), 'utf8')))
     if (conversation.id !== id) throw new Error('对话记录不匹配。')
@@ -192,6 +196,37 @@ export class ConversationStore {
       index.conversations.push(this.summary(conversation))
       await writeJSON(this.indexFile, index)
       return { conversation, workspace: { ...workspace, available: true } }
+    })
+  }
+
+  /** Recover published output metadata under the same lock as sends, preserving the original history. */
+  async recoverArtifacts(recover: (conversation: Conversation, workspace: Workspace) => Promise<boolean>) {
+    await this.transaction(async (index) => {
+      if (!index.currentId) return
+      const path = this.path(index.currentId)
+      const original = await readFile(path, 'utf8')
+      const conversation = await this.read(index.currentId)
+      const workspace = index.workspaces.find((item) => item.id === conversation.workspaceId)
+      if (!workspace || !await stat(workspace.path).then((info) => info.isDirectory(), () => false)) return
+      if (!await recover(conversation, { ...workspace, available: true })) return
+      const recovered = conversationSchema.parse(conversation)
+      const backups = join(this.directory, 'backups')
+      await mkdir(backups, { recursive: true })
+      const backup = join(backups, conversation.id + '.before-artifact-recovery.json')
+      const temporary = backup + '.' + randomUUID() + '.tmp'
+      try {
+        await writeFile(temporary, original, { encoding: 'utf8', flag: 'wx' })
+        try { await link(temporary, backup) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          // Older interrupted versions may have left a partial backup. Preserve the live history
+          // until there is a complete, matching first copy rather than trusting its filename.
+          const existing = conversationSchema.parse(JSON.parse(await readFile(backup, 'utf8')))
+          if (existing.id !== conversation.id || existing.workspaceId !== conversation.workspaceId) throw new Error('旧产物恢复备份与当前对话不匹配。')
+        }
+      } finally { await rm(temporary, { force: true }) }
+      // Output metadata does not change turn contents, timestamps or conversation ordering.
+      await writeJSON(path, recovered)
     })
   }
 

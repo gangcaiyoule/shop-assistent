@@ -43,6 +43,11 @@ export async function prepareShell(workspace: string) {
     ...(bash ? { CLAUDE_CODE_GIT_BASH_PATH: bash, PATH: `${dirname(bash)}${delimiter}${process.env.PATH ?? process.env.Path ?? ''}` } : {}),
     // The SDK may launch its CLI with Electron's executable in a packaged app.
     ELECTRON_RUN_AS_NODE: '1',
+    // Redirected Python output on Windows otherwise uses the legacy code page.
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
     // A desktop turn owns its commands: cancellation must not leave detached jobs.
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
   }

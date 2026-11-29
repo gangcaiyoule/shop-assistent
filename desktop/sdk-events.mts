@@ -4,10 +4,17 @@ import type { ChatEvent, ToolCall } from './protocol.js'
 const MAX_RESULT_CHARS = 64_000
 
 function bounded(value: unknown): unknown {
-  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  // SDK Read may return image blocks. Keep the model's pixels out of text history;
+  // user-visible images are published explicitly with show_image instead.
+  const sanitized = typeof value === 'string' ? value : JSON.parse(JSON.stringify(value, function (key, entry) {
+    const image = this?.type === 'image' || [this?.media_type, this?.mimeType].some((mime) => typeof mime === 'string' && mime.startsWith('image/'))
+    if (image && (key === 'data' || key === 'base64') && typeof entry === 'string' && entry.length > 512) return '[图像内容已传给模型，使用 show_image 可向用户展示]'
+    return entry
+  }) ?? 'null')
+  const text = typeof sanitized === 'string' ? sanitized : JSON.stringify(sanitized)
   return text && text.length > MAX_RESULT_CHARS
     ? text.slice(0, MAX_RESULT_CHARS) + '\n…输出过长，显示已截断；完整结果请写入文件。'
-    : value
+    : sanitized
 }
 
 /** Translate SDK built-ins only; our MCP callbacks already emit their own events. */
@@ -63,6 +70,9 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
         const call = calls.get(block.tool_use_id)
         // Ignore resumed history and duplicate MCP/result frames.
         if (!call || call.result !== undefined) continue
+        // Native web tools can yield while still running; their final result arrives later.
+        if (results.length === 1 && event.tool_use_result && typeof event.tool_use_result === 'object'
+          && 'detachedToolCall' in event.tool_use_result && event.tool_use_result.detachedToolCall === true) continue
         call.result = bounded(results.length === 1 && event.tool_use_result !== undefined ? event.tool_use_result : block.content ?? '')
         call.ok = !block.is_error
         emit({ type: 'tool_result', ...call })

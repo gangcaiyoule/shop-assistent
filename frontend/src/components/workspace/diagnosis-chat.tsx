@@ -1,4 +1,4 @@
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
 import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
@@ -11,6 +11,7 @@ import {
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
 import { ToolCallList } from './tool-trace'
+import { ContextReferences } from '@/desktop/context-references'
 
 type DiagnosisChatProps = {
   messages: ChatMessage[]
@@ -29,10 +30,20 @@ type DiagnosisChatProps = {
   welcome: ReactNode
   composerContext?: ReactNode
   notice?: ReactNode
+  focusKey?: number
+  composerAttachments?: ReactNode
+  composerActions?: ReactNode
+  onPaste?: (event: ClipboardEvent) => void
+  onDrop?: (event: DragEvent) => void
+  sendBlocked?: boolean
+  canSendEmpty?: boolean
+  renderMessageAttachments?: (message: ChatMessage) => ReactNode
+  renderMessageArtifacts?: (message: ChatMessage) => ReactNode
 }
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, notice,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -58,6 +69,8 @@ export function DiagnosisChat({
                   : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
                   <ChatTurn message={message} onRetry={retry} disabled={disabled}
+                    attachments={renderMessageAttachments?.(message)}
+                    artifacts={renderMessageArtifacts?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
                     onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
@@ -70,24 +83,26 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} notice={notice} />
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} notice={notice}
+      focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
   </main>
 }
 
-function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
+function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts }: {
   message: ChatMessage
   onRetry?: () => void
   onOpenChart?: (chart: ChartPayload) => void
   disabled: boolean
   contextLabel?: string
+  attachments?: ReactNode
+  artifacts?: ReactNode
 }) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
-      <MessageContent>
-        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>
-          {contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
-          {message.text}
-        </BubbleContent></Bubble>
+      <MessageContent className="user-message-content">
+          {attachments}
+          {message.options?.references?.length ? <ContextReferences references={message.options.references} /> : contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
+        {message.text && <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>{message.text}</BubbleContent></Bubble>}
       </MessageContent>
     </Message>
   }
@@ -99,8 +114,9 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} />
+      {artifacts}
       {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
-      {onOpenChart && message.charts?.map((chart) =>
+      {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
           <span>{chart.spec.title}</span>
@@ -111,7 +127,7 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
       </div>}
-      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
+      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && !message.artifacts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
     </MessageContent>
   </Message>
 }
@@ -138,20 +154,23 @@ function AssistantParts({ message }: { message: ChatMessage }) {
     : <ToolCallList key={index} calls={group.calls} />)
 }
 
-function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice'>) {
+function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty'>) {
   const overLimit = Array.from(draft.trim()).length > 1000
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (focusKey && !disabled) textarea.current?.focus() }, [focusKey, disabled])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!disabled && !overLimit && draft.trim()) onSend(draft)
+    if (!disabled && !sendBlocked && !overLimit && (draft.trim() || canSendEmpty)) onSend(draft)
   }
 
   return <div className="composer-dock">
     {notice && <div className="chat-width composer-notice">{notice}</div>}
     {composerContext && <div className="chat-width">{composerContext}</div>}
-    <form className="chat-width composer" onSubmit={submit}>
+    <form className="chat-width composer" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
       <InputGroup className="composer-group">
         <InputGroupTextarea
+          ref={textarea}
           aria-label="经营问题"
           aria-invalid={overLimit || undefined}
           value={draft}
@@ -166,11 +185,13 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, compose
             }
           }}
         />
+        {composerAttachments && <InputGroupAddon align="block-start" className="composer-attachments">{composerAttachments}</InputGroupAddon>}
         <InputGroupAddon align="block-end" className="composer-actions">
+          {composerActions}
           <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
-          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
+          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || sendBlocked || overLimit || !draft.trim() && !canSendEmpty}>
             {sending ? <LoaderCircle size={19} className="spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
           </InputGroupButton>}
         </InputGroupAddon>

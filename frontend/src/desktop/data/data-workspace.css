@@ -46,6 +46,10 @@
 
 .data-workspace-main[hidden] { display: none; }
 
+.data-header-actions { display: flex; align-items: center; gap: 8px; }
+.sheet-selection-actions { width: auto; flex-direction: row; align-items: center; gap: 2px; padding: 4px; }
+.sheet-selection-actions [data-slot="button"] { white-space: nowrap; }
+
 .data-workspace-body {
   position: relative;
   flex: 1 1 0;
@@ -71,24 +75,24 @@
   height: 100%;
   gap: 10px;
   overflow-y: auto;
-  padding: 25px var(--data-pad) 20px;
+  padding: 16px var(--data-pad) 14px;
 }
 
 .data-workbook-heading {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 2px;
 }
 
 .data-file-mark {
   display: grid;
   flex: none;
-  width: 43px;
-  height: 43px;
+  width: 32px;
+  height: 32px;
   place-items: center;
-  border-radius: 11px;
+  border-radius: 8px;
   color: #24694d;
   background: #eaf4ed;
 }
@@ -98,8 +102,8 @@
 .data-workbook-name h2 {
   overflow: hidden;
   color: var(--foreground);
-  font-size: clamp(17px, 1.8vw, 23px);
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 650;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -615,7 +619,7 @@
 .data-workbook-toolbar { border-bottom: 1px solid #dee3ec; padding-bottom: 0; margin-top: 12px; }
 .data-workbook-toolbar > .data-primary { margin-bottom: 8px; }
 .data-sheet-switcher { min-height: 42px; }
-.data-workbook-heading { margin-bottom: 12px; }
+.data-workbook-heading { margin-bottom: 4px; }
 .data-grid .data-grid-fields th { position: relative; padding-inline-end: 38px; }
 .data-grid .data-grid-fields .data-grid-index { padding: 0 4px; }
 .sheet-column-label { display: block; overflow: hidden; text-overflow: ellipsis; }
@@ -629,7 +633,7 @@
 .data-grid th[data-filtered] .sheet-filter-trigger { color: #2450df; }
 .data-grid .data-grid-fields th[data-menu-open], .data-grid .data-grid-letters th[data-selected] { color: #2348b2; background: #eaf0ff; }
 .sheet-filter-trigger:hover { background: #e7ecf5; }
-.sheet-column-menu { z-index: 30; min-width: 240px; max-width: min(360px, calc(100vw - 24px)); padding: 5px; border: 1px solid #dce1e9; border-radius: 9px; background: #fff; color: #192536; box-shadow: 0 2px 6px #182c4620; font-size: 13px; }
+.sheet-column-menu { z-index: var(--layer-menu); min-width: 240px; max-width: min(360px, calc(100vw - 24px)); padding: 5px; border: 1px solid #dce1e9; border-radius: 9px; background: #fff; color: #192536; box-shadow: 0 2px 6px #182c4620; font-size: 13px; }
 .sheet-menu-label { padding: 9px 10px; color: #546174; font-size: 12px; font-weight: 600; }
 .sheet-menu-option { position: relative; display: flex; align-items: center; min-height: 34px; gap: 8px; border-radius: 4px; padding: 7px 10px 7px 32px; outline: none; cursor: default; user-select: none; overflow-wrap: anywhere; }
 .sheet-menu-option[data-highlighted], .sheet-menu-option[data-state="checked"] { background: #f0f2f5; }

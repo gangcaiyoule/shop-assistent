@@ -7,7 +7,7 @@ export type SheetFilter = { columnId: string } & (
   | { op: 'eq' | 'neq' | 'gte' | 'lte' | 'contains'; value: CellValue }
   | { op: 'in'; value: CellValue[] }
 )
-export type DataContext = SheetRef & { range?: string; filters?: SheetFilter[]; rowCount?: number }
+export type DataContext = SheetRef & { range?: string; filters?: SheetFilter[]; rowCount?: number; revision?: string; rowIds?: number[] }
 export type EditCell = { row: number; columnId: string; value: CellValue }
 export type SaveSheetInput = SheetRef & { revision: string; edits: EditCell[] }
 
@@ -83,13 +83,26 @@ export type QueryResult = {
   rows: Record<string, CellValue>[]
   sources: RangeRef[]
 }
+export type ChartSeriesSpec = {
+  yKey: string
+  label?: string
+  type?: 'line' | 'bar'
+  axis?: 'left' | 'right'
+  unit?: string
+  stack?: string
+  panelId?: string
+}
+export type ChartPanelSpec = { id: string; title?: string }
 export type ChartSpec = {
   resultId: string
-  type: 'line' | 'bar'
+  type: 'line' | 'bar' | 'combo'
   title: string
   xKey: string
   yKey: string
   seriesKey?: string
+  orientation?: 'vertical' | 'horizontal'
+  series?: ChartSeriesSpec[]
+  panels?: ChartPanelSpec[]
 }
 export type Period = {
   from: string

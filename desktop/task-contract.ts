@@ -1,0 +1,85 @@
+import type { ContextReference } from './context-contract.js'
+import type { ChartPayload } from './data-contract.js'
+import type { ToolCall } from './protocol.js'
+import type { OutputArtifact } from './artifact-contract.js'
+
+export type TaskSchedule =
+  | { kind: 'once'; at: string }
+  | { kind: 'daily'; time: string }
+  | { kind: 'weekly'; time: string; days: number[] }
+  | { kind: 'interval'; minutes: number }
+
+export type TaskInput = {
+  title: string
+  prompt: string
+  workspaceId: string
+  schedule: TaskSchedule
+  timezone: string
+  enabled: boolean
+  notifyOnFinish: boolean
+  webEnabled?: boolean
+  references?: ContextReference[]
+}
+
+export type TaskRunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+export type TaskDefinition = TaskInput & {
+  id: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+  nextRunAt?: string
+  lastRunAt?: string
+  lastStatus?: TaskRunStatus
+}
+
+export type TaskRun = {
+  id: string
+  taskId: string
+  taskTitle: string
+  taskRevision: number
+  trigger: 'schedule' | 'manual'
+  status: TaskRunStatus
+  scheduledAt: string
+  startedAt?: string
+  finishedAt?: string
+  snapshot: TaskInput
+  output: string
+  tools: ToolCall[]
+  charts?: ChartPayload[]
+  artifacts?: OutputArtifact[]
+  error?: string
+  notificationSent?: boolean
+  notificationError?: string
+}
+
+export type TaskExecutionResult = {
+  output: string
+  tools?: ToolCall[]
+  charts?: ChartPayload[]
+  artifacts?: OutputArtifact[]
+  error?: string
+}
+
+export type TaskEvent = { type: 'changed' } | { type: 'run'; run: TaskRun }
+
+export type DesktopTasks = {
+  list(): Promise<TaskDefinition[]>
+  save(input: TaskInput & { id?: string }): Promise<TaskDefinition>
+  remove(id: string): Promise<void>
+  setEnabled(id: string, enabled: boolean): Promise<TaskDefinition>
+  runNow(id: string): Promise<TaskRun>
+  cancel(runId: string): Promise<void>
+  runs(taskId?: string): Promise<TaskRun[]>
+  onEvent(listener: (event: TaskEvent) => void): () => void
+}
+
+export type TaskCommand =
+  | { method: 'list' }
+  | { method: 'save'; input: TaskInput & { id?: string } }
+  | { method: 'remove'; id: string }
+  | { method: 'setEnabled'; id: string; enabled: boolean }
+  | { method: 'runNow'; id: string }
+  | { method: 'cancel'; runId: string }
+  | { method: 'runs'; taskId?: string }
+
+export type TaskCommandResult = TaskDefinition[] | TaskDefinition | TaskRun[] | TaskRun | undefined
