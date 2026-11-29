@@ -58,7 +58,7 @@ export function agentTools(webEnabled = true) { return [...builtinTools, ...(web
 export async function* agentUserMessage(text: string, attachments: ResolvedAttachment[], sessionId = ''): AsyncGenerator<SDKUserMessage> {
   yield { type: 'user', session_id: sessionId, parent_tool_use_id: null, message: { role: 'user', content: [
     { type: 'text', text },
-    ...attachments.flatMap((attachment) => attachment.image ? [{ type: 'image' as const, source: {
+    ...attachments.flatMap((attachment) => attachment.image ? [{ type: 'text' as const, text: `下一张图片的资料标识：${JSON.stringify({ attachmentId: attachment.record.id, name: attachment.record.name })}` }, { type: 'image' as const, source: {
       type: 'base64' as const, media_type: attachment.image.mimeType, data: attachment.image.data,
     } }] : []),
   ] } }

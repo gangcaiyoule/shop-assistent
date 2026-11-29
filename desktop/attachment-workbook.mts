@@ -7,12 +7,12 @@ import type { ResolvedAttachment } from './attachment-store.mjs'
 export type AttachmentWorkbook = { summary: WorkbookSummary; store: WorkbookStore }
 
 /** Parse with the same Excel reader as the data workspace, without publishing an import. */
-export async function readAttachmentWorkbook(bytes: Buffer, input: { id: string; name: string; createdAt: string }): Promise<AttachmentWorkbook> {
+export async function readAttachmentWorkbook(bytes: Buffer, input: { id: string; name: string; createdAt: string; headerRows?: Record<string, number> }): Promise<AttachmentWorkbook> {
   const reader = await readWorkbook(bytes)
   const summary: WorkbookSummary = {
     fileId: input.id, fileName: input.name, importedAt: input.createdAt,
     revision: createHash('sha256').update(bytes).digest('hex'),
-    sheets: [...reader.values()].map((sheet) => sheet.summary()),
+    sheets: [...reader.values()].map((sheet) => sheet.summary(input.headerRows?.[sheet.sheetId] ?? sheet.suggestedHeaderRow)),
   }
   return { summary, store: attachmentWorkbookStore(summary, reader) }
 }
@@ -21,21 +21,21 @@ function attachmentWorkbookStore(summary: WorkbookSummary, reader: WorkbookReade
   function selected(input: SheetRef) {
     const sheet = input.fileId === summary.fileId ? reader.get(input.sheetId) : undefined
     if (!sheet) throw new Error('这份 Excel 附件没有该工作表，请使用 list_attachments 查看 sheetId。')
-    return sheet
+    const header = summary.sheets.find((entry) => entry.sheetId === input.sheetId)!.headerRow
+    return { sheet, header }
   }
   const readOnly = async (): Promise<never> => { throw new Error('聊天附件仅供读取；需要编辑或导入经营数据时，请通过经营数据页面操作。') }
   return {
     listWorkbooks: async () => [structuredClone(summary)],
     saveSheet: readOnly, pickWorkbook: readOnly, previewSheet: readOnly, commitImport: readOnly, discardPreview: readOnly,
     readRange: async (input) => {
-      const sheet = selected(input)
-      return { ...sheet.range(sheet.suggestedHeaderRow, input.range), revision: summary.revision }
+      const { sheet, header } = selected(input)
+      return { ...sheet.range(header, input.range), revision: summary.revision }
     },
     readSheetPage: async (input): Promise<SheetPage> => {
-      const sheet = selected(input)
-      const header = sheet.suggestedHeaderRow
+      const { sheet, header } = selected(input)
       if (!input.filters?.length && !input.includeSummary) return { ...sheet.page(header, input.offset, input.limit), revision: summary.revision }
-      const info = sheet.summary()
+      const info = sheet.summary(header)
       if (info.rowCount > 50_000) throw new Error('Excel 附件超过 50,000 行，请使用脚本读取真实文件路径并缩小分析范围。')
       const rows = []
       for (let offset = 0; offset < info.rowCount; offset += 200) rows.push(...sheet.page(header, offset, 200).rows)

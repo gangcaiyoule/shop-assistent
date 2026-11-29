@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { attachmentInputSchema, type AttachmentInput, type AttachmentRecord } from './attachment-contract.js'
@@ -105,17 +105,28 @@ function publicRecord(stored: StoredAttachment): AttachmentRecord {
   return structuredClone(record)
 }
 
+function missingFile(error: unknown): boolean {
+  let current = error
+  for (let depth = 0; current && typeof current === 'object' && depth < 4; depth++) {
+    if ('code' in current && current.code === 'ENOENT') return true
+    current = 'cause' in current ? current.cause : undefined
+  }
+  return false
+}
+
 export function createAttachmentStore(profile: string, _workbooks?: WorkbookStore) {
   const root = resolve(profile, 'attachments')
   let queue = Promise.resolve()
-  const parsed = new Map<string, { bytes: Buffer; workbook: AttachmentWorkbook }>()
+  const parsed = new Map<string, { bytes: Buffer; headers: string; workbook: AttachmentWorkbook }>()
   async function workbookFor(stored: StoredAttachment, bytes?: Buffer) {
     const data = bytes ?? await boundedRead(join(directory(stored.id), stored.storedName), MAX_WORKBOOK_BYTES)
+    const headerRows = stored.workbook ? Object.fromEntries(stored.workbook.sheets.map(({ sheetId, headerRow }) => [sheetId, headerRow])) : undefined
+    const headers = JSON.stringify(headerRows ?? {})
     const cached = parsed.get(stored.id)
-    if (cached?.bytes.equals(data)) return cached.workbook
-    const workbook = await readAttachmentWorkbook(data, stored)
+    if (cached?.headers === headers && cached.bytes.equals(data)) return cached.workbook
+    const workbook = await readAttachmentWorkbook(data, { ...stored, headerRows })
     parsed.delete(stored.id)
-    parsed.set(stored.id, { bytes: data, workbook })
+    parsed.set(stored.id, { bytes: data, headers, workbook })
     while (parsed.size > 2) parsed.delete(parsed.keys().next().value!)
     return workbook
   }
@@ -208,9 +219,17 @@ export function createAttachmentStore(profile: string, _workbooks?: WorkbookStor
       await queue
       const result: ResolvedAttachment[] = []
       for (const id of new Set(ids)) {
-        const stored = await ready(await read(id))
-        result.push({ record: publicRecord(stored), path: join(directory(id), stored.storedName),
-          ...(stored.kind === 'workbook' ? { workbook: await workbookFor(stored) } : {}) })
+        uuid.parse(id)
+        try {
+          const stored = await ready(await read(id))
+          const path = join(directory(id), stored.storedName)
+          // Check historical image existence without loading pixels. Current resolve remains strict.
+          if (stored.kind === 'image' && !(await stat(path)).isFile()) throw new Error('历史图片路径不是文件。')
+          result.push({ record: publicRecord(stored), path,
+            ...(stored.kind === 'workbook' ? { workbook: await workbookFor(stored) } : {}) })
+        } catch (error) {
+          if (!missingFile(error)) throw error
+        }
       }
       return result
     },

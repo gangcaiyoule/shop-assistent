@@ -32,9 +32,11 @@ test('image bytes persist across restart and are sent as vision blocks without e
   assert.equal(await reopened.preview(record.id), 'data:image/png;base64,' + png.toString('base64'))
   const resolved = await reopened.resolve([record.id])
   const [input] = await Array.fromAsync(agentUserMessage('识别这张图片', resolved))
-  assert.equal(input.message.content[1].type, 'image')
-  assert.equal(input.message.content[1].source.media_type, 'image/png')
-  assert.deepEqual(Buffer.from(input.message.content[1].source.data, 'base64'), png)
+  const block = input.message.content.find((block) => block.type === 'image')
+  assert.equal(block.source.media_type, 'image/png')
+  assert.deepEqual(Buffer.from(block.source.data, 'base64'), png)
+  assert.match(input.message.content[1].text, new RegExp(record.id))
+  assert.match(input.message.content[1].text, /图片.png/)
   await reopened.remove(record.id)
   await assert.rejects(reopened.resolve([record.id]), /找不到/)
   await assert.rejects(reopened.remove('../workbooks'), /记录无效/)
@@ -95,6 +97,36 @@ test('legacy pending Excel attachments migrate to ready without confirming or im
   assert.equal(ready.preview, undefined)
   assert.equal((await restarted.available([record.id]))[0].workbook.summary.sheets.length, 2)
   assert.deepEqual(await workbooks.listWorkbooks(), [])
+})
+
+test('legacy Excel header choices are preserved in the private adapter without importing the attachment again', async (t) => {
+  const { profile, workbooks, attachments } = await setup(t)
+  const record = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
+  const original = (await attachments.available([record.id]))[0].workbook.summary
+  const path = join(profile, 'attachments', record.id, 'record.json')
+  const saved = JSON.parse(await readFile(path, 'utf8'))
+  saved.workbook = { ...original, fileId: crypto.randomUUID(), sheets: original.sheets.map((sheet) => sheet.sheetId === '1' ? { ...sheet, headerRow: 4, rowCount: sheet.rowCount - 1 } : sheet) }
+  await writeFile(path, JSON.stringify(saved))
+  const privateWorkbook = (await attachments.available([record.id]))[0].workbook
+  const page = await privateWorkbook.store.readSheetPage({ fileId: record.id, sheetId: '1', offset: 0, limit: 2 })
+  assert.equal(page.sheet.headerRow, 4)
+  assert.equal(page.rows[0].excelRow, 5)
+  const range = await privateWorkbook.store.readRange({ fileId: record.id, sheetId: '1', range: 'A5:F5' })
+  assert.equal(range.sheet.headerRow, 4)
+  assert.deepEqual(await workbooks.listWorkbooks(), [])
+})
+
+test('missing historical attachments do not block discovery while current resolve still rejects them', async (t) => {
+  const { profile, attachments } = await setup(t)
+  const image = await attachments.add({ name: '历史.png', mimeType: 'image/png', data: png.toString('base64') })
+  const workbook = await attachments.addFile('docs/fixtures/shop-sales-test.xlsx')
+  const surviving = await attachments.add({ name: '仍在.png', mimeType: 'image/png', data: png.toString('base64') })
+  await rm(join(profile, 'attachments', image.id, image.name))
+  await rm(join(profile, 'attachments', workbook.id, workbook.name))
+  assert.deepEqual((await attachments.available([image.id, workbook.id, surviving.id, crypto.randomUUID()])).map((entry) => entry.record.id), [surviving.id])
+  await assert.rejects(attachments.resolve([image.id]))
+  await assert.rejects(attachments.resolve([workbook.id]))
+  await assert.rejects(attachments.available(['../workbooks']))
 })
 
 test('native picker reads are bounded and attachment batches enforce distinct IDs and image total size', async (t) => {
