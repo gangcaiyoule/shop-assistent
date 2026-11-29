@@ -18,8 +18,8 @@ export const chartSpecSchema = z.object({
 export const queryResultSchema = z.object({
   resultId: key, scope: z.string().max(2000).optional(), revisions: z.record(key, revisionSchema).optional(),
   columns: z.array(z.object({ key, label: z.string().min(1).max(240), kind: z.enum(['text', 'number', 'date', 'boolean', 'mixed', 'empty']), unit: z.string().max(40).optional() })).min(1).max(50),
-  rows: z.array(z.record(key, cellValueSchema)).min(1).max(10_000),
-  sources: z.array(z.object({ fileId: key, sheetId: key, range: rangeAddressSchema })).max(32),
+  rows: z.array(z.record(key, cellValueSchema)).max(10_000),
+  sources: z.array(z.object({ fileId: key, sheetId: key, range: rangeAddressSchema })).max(500),
 }).superRefine((result, context) => {
   if (new Set(result.columns.map((column) => column.key)).size !== result.columns.length) context.addIssue({ code: 'custom', message: '数据列 key 不能重复。' })
   const columns = new Set(result.columns.map((column) => column.key))

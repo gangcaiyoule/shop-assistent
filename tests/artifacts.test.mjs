@@ -82,6 +82,15 @@ test('datasets persist within a conversation across runs, never cross a workspac
   await assert.rejects(store.saveResult(owner, { ...data, rows: [{ day: '2026-11-29', sales: 999, orders: 12 }] }), /编号已存在/)
 })
 
+test('empty query results and disjoint source ranges persist without pretending they can be charted', async (t) => {
+  const { store, owner } = await fixture(t)
+  const data = { ...result(), rows: [], sources: Array.from({ length: 70 }, (_, index) => ({ fileId: 'book', sheetId: 'Sales', range: `A${index * 2 + 2}:C${index * 2 + 2}` })) }
+  await store.saveResult(owner, data)
+  assert.deepEqual(await store.getResult(owner, data.resultId), data)
+  assert.match(validateChartSpec(data, { resultId: data.resultId, title: '空查询', xKey: 'day', yKey: 'sales', type: 'line' }), /没有可绘制/)
+  assert.equal((await store.list()).length, 0)
+})
+
 test('multi-metric combo chart is persisted and validated; mixed units need independent axes or panels', async (t) => {
   const { store, owner, profile } = await fixture(t), data = result()
   const spec = { resultId: data.resultId, title: '销售额与订单', type: 'combo', xKey: 'day', yKey: 'sales', series: [{ yKey: 'sales', type: 'bar' }, { yKey: 'orders', type: 'line', axis: 'right' }] }
