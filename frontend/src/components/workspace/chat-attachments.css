@@ -14,5 +14,6 @@
 .compact-file-attachment [data-slot="attachment-title"] { font-size: 13px; line-height: 1.5; }
 .compact-file-attachment [data-slot="attachment-description"] { font-size: 12px; line-height: 1.4; }
 .user-message-content[data-slot="message-content"] { align-items: flex-end; width: 100%; gap: 8px; }
-.user-message-content > .context-references { max-width: min(100%, 560px); }
+.user-message-content > .context-references { display: flex; flex-direction: column; align-items: flex-end; max-width: min(100%, 560px); }
+.user-message-content > .context-references > .context-reference-list { justify-content: flex-end; }
 .user-message-content [aria-label="消息附件"] { justify-content: flex-end; max-width: 100%; }
