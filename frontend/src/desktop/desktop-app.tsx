@@ -47,6 +47,7 @@ function subscribeToWindowWidth(onChange: () => void) {
 export function DesktopApp({ api }: { api: DesktopAPI }) {
   const attachments = useChatAttachments(api.attachments)
   const submittedInputs = useRef<{ referenceIds: string[]; attachmentIds: string[] } | null>(null)
+  const routingTaskChart = useRef(false)
   const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
   const navigationDefault = windowWidth <= 960 ? 190 : 248
@@ -184,6 +185,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (selectedChart?.workspaceId && selectedChart.workspaceId !== chat.workspace?.id) {
       setAssistantOpen(true)
       if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务图表。'); return }
+      if (references.length || attachments.items.length) { setReferenceError('原对话还有未发送的引用或附件，请先发送或移除这些资料，再询问其他工作目录的图表。'); return }
       if (!chat.snapshot?.workspaces.some((workspace) => workspace.id === selectedChart.workspaceId && workspace.available)) { setReferenceError('这张任务图表的工作目录不可用，请先恢复原目录。'); return }
       if (!await chat.reset()) return
       attachments.clear(); setChosenWorkbookId(null); setReferences([]); setPickerOpen(false)
@@ -223,6 +225,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   }
 
   function askAssistant(reference: ContextReference) {
+    if (routingTaskChart.current) { setReferenceError('正在切换图表的工作目录，请稍后再添加引用。'); return }
     const next = appendReference(references, reference)
     if (next.length > 32) setReferenceError('最多同时引用 32 段数据，请先移除不需要的引用。')
     else { setReferences(next); setReferenceError(null) }
@@ -288,11 +291,31 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     historyError: chat.historyError,
     notice,
     focusKey,
-    onSend: (message: string) => {
-      if (attachments.pending) return
+    onSend: async (message: string) => {
+      if (attachments.pending || routingTaskChart.current || chat.sending || chat.restoring) return
+      if (page === 'charts' && selectedChart?.workspaceId && selectedChart.workspaceId !== chat.workspace?.id) {
+        if (references.length || attachments.items.length) { setReferenceError('原对话还有未发送的引用或附件，请先发送或移除这些资料，再询问其他工作目录的图表。'); return }
+        const targetWorkspaceId = selectedChart.workspaceId
+        if (!chat.snapshot?.workspaces.some((workspace) => workspace.id === targetWorkspaceId && workspace.available)) { setReferenceError('这张任务图表的工作目录不可用，请先恢复原目录。'); return }
+        const { chart } = selectedChart
+        if (chart.result.rows.length > 2_000) { setReferenceError('这张任务图表的数据较多，请先选中需要分析的数据，再点击“询问助手”。'); return }
+        const reference: ContextReference = { id: crypto.randomUUID(), kind: 'chart', chartId: chart.chartId, title: chart.spec.title,
+          resultId: chart.result.resultId, columns: structuredClone(chart.result.columns), rows: structuredClone(chart.result.rows), sources: structuredClone(chart.result.sources),
+          label: `${chart.spec.title} · ${chart.result.rows.length} 条数据` }
+        routingTaskChart.current = true
+        try {
+          if (!await chat.reset()) return
+          setChosenWorkbookId(null); setPickerOpen(false)
+          chat.setDraft(message)
+          if (!await chat.selectWorkspace(targetWorkspaceId)) return
+          chat.setDraft(message); setReferences([reference]); setReferenceError(null)
+          submittedInputs.current = { referenceIds: [reference.id], attachmentIds: [] }
+          return chat.send(message, undefined, { references: [reference], workbookIds: [...new Set(chart.result.sources.map((source) => source.fileId))], webEnabled }, [])
+        } finally { routingTaskChart.current = false }
+      }
       const records = attachments.items.flatMap((item) => item.state === 'ready' && item.record ? [item.record] : [])
       const workbookIds = page === 'data' && workbook ? [workbook.fileId]
-        : page === 'charts' && selectedChart ? [...new Set(selectedChart.chart.result.sources.map((source) => source.fileId))]
+        : page === 'charts' && selectedChart && (!selectedChart.workspaceId || selectedChart.workspaceId === chat.workspace?.id) ? [...new Set(selectedChart.chart.result.sources.map((source) => source.fileId))]
         : chosenWorkbookId ? [chosenWorkbookId] : []
       submittedInputs.current = { referenceIds: references.map((reference) => reference.id), attachmentIds: records.map((record) => record.id) }
       return chat.send(message, undefined, {

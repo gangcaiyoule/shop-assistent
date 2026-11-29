@@ -25,6 +25,7 @@ await page.addInitScript(() => {
   const clone = (value) => structuredClone(value)
   const makeChart = (chartId, title) => ({ chartId, spec: { resultId: `result-${chartId}`, type: 'line', title, xKey: 'date', yKey: 'revenue' }, result: { resultId: `result-${chartId}`, columns: [{ key: 'date', label: '日期', kind: 'date' }, { key: 'revenue', label: '销售额', kind: 'number', unit: '元' }], rows: [{ date: '2026-11-27', revenue: 900 }, { date: '2026-11-28', revenue: 1200 }], sources: [], scope: '门店汇总' } })
   const a = makeChart('a', '会话销售趋势 A'), b = makeChart('b', '历史登记趋势 B'), taskChart = makeChart('task', '湖滨任务趋势 C')
+  taskChart.result.sources = [{ fileId: 'branch-workbook', sheetId: 'sales', range: 'A2:B3' }]
   const now = '2026-11-29T00:00:00Z'
   const workspace = { id: 'default', name: '默认工作区', path: 'C:\\fixtures', isDefault: true, available: true }
   const branch = { ...workspace, id: 'branch', name: '湖滨店', path: 'C:\\fixtures\\branch', isDefault: false }
@@ -41,12 +42,28 @@ await page.addInitScript(() => {
   const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180
   const drawing = canvas.getContext('2d'); drawing.fillStyle = '#edf3ff'; drawing.fillRect(0, 0, 320, 180); drawing.fillStyle = '#2344a6'; drawing.font = '22px sans-serif'; drawing.fillText('销售摘要：+12%', 25, 90)
   const dataUrl = canvas.toDataURL('image/png')
-  window.__resets = 0; window.__artifactActions = []; window.__artifactFilters = []
+  const listeners = []
+  window.__resets = 0; window.__artifactActions = []; window.__artifactFilters = []; window.__sent = []; window.__removed = []
   window.shopDesktop = {
-    history: async () => clone(snapshot), onEvent: () => () => {},
+    history: async () => clone(snapshot), onEvent: (listener) => { listeners.push(listener); return () => listeners.splice(listeners.indexOf(listener), 1) },
     reset: async () => { window.__resets++; snapshot = { ...snapshot, current: undefined }; return clone(snapshot) },
-    selectWorkspace: async (id) => { snapshot.draftWorkspaceId = id; window.__selectedWorkspace = id; return clone(snapshot) },
-    openConversation: async () => clone(snapshot), pickWorkspace: async () => null, send: async () => {}, cancel: async () => {},
+    selectWorkspace: async (id) => { if (window.__rejectWorkspaceSelection) { window.__workspaceSelectionFailed = true; throw new Error('工作目录暂不可用。') }; snapshot.draftWorkspaceId = id; window.__selectedWorkspace = id; return clone(snapshot) },
+    openConversation: async () => clone(snapshot), pickWorkspace: async () => null, cancel: async () => {},
+    send: async (runId, message, context, options) => {
+      const workspaceId = snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId
+      window.__sent.push(clone({ workspaceId, message, context, options }))
+      if (!snapshot.current) {
+        snapshot.current = { id: crypto.randomUUID(), workspaceId, title: message, turnCount: 0, createdAt: now, updatedAt: now, turns: [] }
+        const { turns: _turns, ...conversation } = snapshot.current
+        listeners.forEach((listener) => listener(runId, { type: 'conversation_started', conversation }))
+      }
+      snapshot.current.turns.push({ question: message, answer: '已按图表工作目录分析。', finished: true, tools: [], options, attachments: [] })
+      listeners.forEach((listener) => listener(runId, { type: 'message_accepted', attachments: [], options }))
+    },
+    attachments: {
+      add: async (input) => ({ id: crypto.randomUUID(), kind: 'image', status: 'ready', name: input.name, mimeType: 'image/png', size: 40, createdAt: now }),
+      preview: async () => dataUrl, remove: async (id) => { window.__removed.push(id) },
+    },
     data: { listWorkbooks: async () => ({ ok: true, data: [] }) },
     tasks: { list: async () => clone([task]), runs: async () => clone([run]), onEvent: () => () => {} },
     artifacts: {
@@ -59,6 +76,13 @@ await page.addInitScript(() => {
     },
   }
 })
+async function openTaskChart() {
+  await page.getByRole('button', { name: '定时任务', exact: true }).click()
+  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.locator('.dianzhi-task-run [data-kind="chart"]').getByRole('button', { name: '查看图表', exact: true }).click()
+  await page.getByRole('button', { name: '在分析图表中查看', exact: true }).click()
+  await page.locator('.dianzhi-chart-intro h1').filter({ hasText: '湖滨任务趋势 C' }).waitFor()
+}
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   const published = page.locator('.desktop-chat-layout [aria-label="助手生成的图片和文件"]')
@@ -100,6 +124,46 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   assert.deepEqual(errors, [])
   console.log('PASS: task outputs render, full task chart payload opens correctly, cross-workspace questioning isolates context, and narrow assistant has no horizontal overflow')
+
+  await page.setViewportSize({ width: 1440, height: 960 }); await page.reload()
+  await page.getByRole('button', { name: '分析图表', exact: true }).click()
+  await page.locator('.dianzhi-chart-plot').focus(); await page.keyboard.press('Home')
+  await page.locator('.dianzhi-chart-selection').getByRole('button', { name: '询问助手', exact: true }).click()
+  await page.locator('input[aria-label="选择聊天附件"]').setInputFiles({ name: '原会话待发.png', mimeType: 'image/png', buffer: Buffer.from('fixture') })
+  await page.locator('[aria-label="本轮附件"]').getByRole('button', { name: '预览图片 原会话待发.png', exact: true }).waitFor()
+  await openTaskChart()
+  const draft = page.getByRole('textbox', { name: '经营问题' })
+  await draft.fill('直接解释这张湖滨任务图。')
+  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await page.getByText('原对话还有未发送的引用或附件，请先发送或移除这些资料，再询问其他工作目录的图表。', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => window.__sent.length), 0)
+  assert.equal(await page.evaluate(() => window.__resets), 0)
+  assert.equal(await draft.inputValue(), '直接解释这张湖滨任务图。')
+  assert.equal(await page.locator('#desktop-assistant [aria-label="待发送的数据引用"] > ul > li').count(), 1)
+  assert.equal(await page.getByRole('button', { name: '移除 原会话待发.png', exact: true }).count(), 1)
+  await page.locator('#desktop-assistant [aria-label="待发送的数据引用"]').getByRole('button', { name: /^移除引用/ }).click()
+  await page.getByRole('button', { name: '移除 原会话待发.png', exact: true }).click()
+  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await page.waitForFunction(() => window.__sent.length === 1)
+  const routed = await page.evaluate(() => window.__sent[0])
+  assert.equal(routed.workspaceId, 'branch')
+  assert.equal(routed.message, '直接解释这张湖滨任务图。')
+  assert.deepEqual(routed.options.workbookIds, ['branch-workbook'])
+  assert.equal(routed.options.references.length, 1)
+  assert.equal(routed.options.references[0].chartId, 'task')
+  assert.equal(routed.options.attachmentIds, undefined)
+  assert.equal(await page.evaluate(() => window.__resets), 1)
+  console.log('PASS: direct task-chart questions preserve existing draft references/files, and after explicit removal route the same message and only task data to its own workspace')
+
+  await page.reload(); await openTaskChart()
+  await page.getByRole('textbox', { name: '经营问题' }).fill('工作目录失败时保留这句话。')
+  await page.evaluate(() => { window.__rejectWorkspaceSelection = true })
+  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await page.waitForFunction(() => window.__workspaceSelectionFailed && !document.querySelector('textarea[aria-label="经营问题"]').disabled)
+  assert.equal(await page.getByRole('textbox', { name: '经营问题' }).inputValue(), '工作目录失败时保留这句话。')
+  assert.equal(await page.evaluate(() => window.__sent.length), 0)
+  assert.deepEqual(errors, [])
+  console.log('PASS: a failed workspace transition retains the exact question and never sends it through the previous workspace')
   console.log('Screenshots:', output)
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png'), fullPage: true })
