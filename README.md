@@ -22,7 +22,11 @@ npm run desktop:start
 CLAUDE_CODE_GIT_BASH_PATH=F:\Git\bin\bash.exe
 ```
 
-命令默认在 `%APPDATA%\shop-assistent\workspace` 执行，生成文件默认放到 `outputs`。这是工作目录，不是文件系统沙箱；命令使用启动应用的 Windows 用户权限。Node.js、Python 和第三方库由本机提供，安装包不会自动附带 Python。助手执行前会检查实际可用环境。
+点击左侧「新对话」，在输入框上方选择本机工作文件夹，也可从最近使用的目录中选择。未指定时使用 `%APPDATA%\shop-assistent\workspace`。第一条消息发出后，该对话与目录固定绑定；聊天页不再显示目录选择、路径或锁定提示，左侧按工作文件夹组织历史对话。停止回复也不会解锁目录，使用其他目录需要新建对话。
+
+Shell 在所选目录中执行，生成文件默认放到其 `outputs`。这是工作目录，不是文件系统沙箱；命令使用启动应用的 Windows 用户权限。Node.js、Python 和第三方库由本机提供，安装包不会自动附带 Python。助手执行前会检查实际可用环境。工作文件夹失效时阻止执行，恢复原路径后可点「重新检查」继续，不会替用户重建目录或切换到其他位置。
+
+工作目录选择和历史索引保存在应用数据目录的 `chat-state.json`，每段对话及其独立模型会话保存在 `chat-sessions/<id>.json`。旧版 `conversation.json` 和 `conversations/*.json` 会在首次启动时导入默认目录，原文件保留。重启会恢复上次打开的对话或尚未发送的新对话目录。
 
 关联工作簿提问时，应用将当前已保存的文件复制到 `workspace/inputs/<fileId>.xlsx`，向助手提供副本路径、选区和筛选条件。现有表格查询、周期对比和图表 MCP 工具继续可用。脚本生成的修改版另存为输出文件；不会自动同步回表格编辑界面。
 
@@ -34,9 +38,11 @@ CLAUDE_CODE_GIT_BASH_PATH=F:\Git\bin\bash.exe
 npm run desktop:build
 npm run test:shell
 npm run test:sheet
+npm run test:conversations
 # 以下测试会真实调用配置的模型，使用临时工作目录。
 node --env-file=.env --test --test-concurrency=1 tests/shell-live.test.mjs
 node --env-file=.env tests/desktop-shell-smoke.mjs
+node --env-file=.env tests/desktop-workspace-smoke.mjs
 ```
 
 ## 导入并分析 Excel

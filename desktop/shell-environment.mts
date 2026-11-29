@@ -31,8 +31,13 @@ export async function findGitBash(env: NodeJS.ProcessEnv = process.env): Promise
 
 export async function prepareShell(workspace: string) {
   const bash = process.platform === 'win32' ? await findGitBash() : undefined
-  await mkdir(workspace, { recursive: true })
-  await Promise.all(['inputs', 'outputs'].map((directory) => mkdir(join(workspace, directory), { recursive: true })))
+  if (!(await stat(workspace)).isDirectory()) throw new Error('工作文件夹不可用。')
+  await Promise.all(['inputs', 'outputs'].map(async (directory) => {
+    const path = join(workspace, directory)
+    try { await mkdir(path) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await stat(path)).isDirectory()) throw error
+    }
+  }))
   return {
     ...process.env,
     ...(bash ? { CLAUDE_CODE_GIT_BASH_PATH: bash, PATH: `${dirname(bash)}${delimiter}${process.env.PATH ?? process.env.Path ?? ''}` } : {}),

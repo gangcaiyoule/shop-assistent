@@ -117,16 +117,16 @@ export class ConversationStore {
   }
 
   async snapshot(): Promise<ChatSnapshot> {
-    await this.queue
-    const index = await this.initialize()
-    const workspaces = await Promise.all(index.workspaces.map(async (item) => ({
-      ...item, available: await stat(item.path).then((info) => info.isDirectory(), () => false),
-    })))
-    return {
-      workspaces, draftWorkspaceId: index.draftWorkspaceId,
-      conversations: [...index.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      current: index.currentId ? await this.read(index.currentId) : undefined,
-    }
+    return this.transaction(async (index) => {
+      const workspaces = await Promise.all(index.workspaces.map(async (item) => ({
+        ...item, available: await stat(item.path).then((info) => info.isDirectory(), () => false),
+      })))
+      return {
+        workspaces, draftWorkspaceId: index.draftWorkspaceId,
+        conversations: [...index.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        current: index.currentId ? await this.read(index.currentId) : undefined,
+      }
+    })
   }
 
   async newConversation() {

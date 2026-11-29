@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ChatEvent, DesktopAPI, DesktopChat } from '../../../desktop/protocol'
+import type { ChatSnapshot } from '../../../desktop/chat-contract'
+import { applyEvent as applyTurnEvent } from '../../../desktop/protocol'
+import type { DataContext } from '../../../desktop/data-contract'
+import { errorMessage } from '@/lib/errors'
+import type { ChatMessage } from '@/lib/conversation'
+
+declare global { interface Window { shopDesktop?: DesktopAPI } }
+
+function messagesOf(snapshot: ChatSnapshot): ChatMessage[] {
+  return (snapshot.current?.turns ?? []).flatMap<ChatMessage>((turn, index) => [
+    { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context },
+    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, parts: turn.parts },
+  ])
+}
+function failure(error: unknown, fallback: string) {
+  return errorMessage(error, fallback).replace(/^Error invoking remote method '[^']+': Error: /, '')
+}
+
+export function useConversations(api: DesktopChat) {
+  const [draft, setDraft] = useState('')
+  const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [sending, setSending] = useState(false)
+  const [restoring, setRestoring] = useState(true)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const active = useRef<string | null>(null)
+  const transition = useRef(false)
+
+  function accept(next: ChatSnapshot) {
+    setSnapshot(next)
+    setMessages(messagesOf(next))
+    setHistoryError(null)
+  }
+
+  useEffect(() => {
+    let mounted = true
+    api.history().then((next) => { if (mounted) accept(next) })
+      .catch((error) => { if (mounted) setHistoryError(failure(error, '对话恢复失败')) })
+      .finally(() => { if (mounted) setRestoring(false) })
+    return () => { mounted = false }
+  }, [api])
+
+  function updateAnswer(id: string, update: (message: ChatMessage) => ChatMessage) {
+    setMessages((previous) => previous.map((message) => message.id === id ? update(message) : message))
+  }
+
+  useEffect(() => api.onEvent((id, event) => {
+    if (active.current !== id) return
+    if (event.type === 'conversation_started') {
+      setSnapshot((previous) => previous ? {
+        ...previous,
+        current: { ...event.conversation, turns: [] },
+        conversations: [event.conversation, ...previous.conversations.filter((item) => item.id !== event.conversation.id)],
+      } : previous)
+    } else updateAnswer(id, (message) => applyEvent(message, event))
+  }), [api])
+
+  async function control(operation: () => Promise<ChatSnapshot | null>, clearDraft = false) {
+    if (active.current || transition.current) return false
+    transition.current = true
+    setRestoring(true)
+    setActionError(null)
+    try {
+      const next = await operation()
+      if (next) { accept(next); if (clearDraft) setDraft('') }
+      return next !== null
+    } catch (error) {
+      setActionError(failure(error, '无法更新对话，请重试。'))
+      return false
+    } finally {
+      transition.current = false
+      setRestoring(false)
+    }
+  }
+
+  async function send(message: string, context?: DataContext) {
+    const text = message.trim()
+    if (!text || active.current || transition.current || restoring || historyError || !snapshot) return
+    const id = crypto.randomUUID()
+    active.current = id
+    setSending(true)
+    setDraft('')
+    setActionError(null)
+    setMessages((previous) => [...previous,
+      { id: `question-${id}`, role: 'user', text, context },
+      { id, role: 'assistant', text: '', tools: [], pending: true, context },
+    ])
+    let errorText: string | undefined
+    try { await api.send(id, text, context) } catch (error) {
+      errorText = failure(error, '执行失败')
+      updateAnswer(id, (message) => ({ ...message, error: errorText }))
+    } finally {
+      try {
+        const next = await api.history()
+        accept(next)
+        if (!next.current && errorText) { setActionError(errorText); setDraft(text) }
+      } catch (error) {
+        setActionError(failure(error, '无法刷新对话记录，请重试。'))
+        updateAnswer(id, (message) => ({ ...message, pending: false, tools: message.tools?.map((call) => call.result === undefined ? { ...call, ok: false, result: { error: '调用已中断。' } } : call) }))
+      }
+      active.current = null
+      setSending(false)
+    }
+  }
+
+  async function cancel() {
+    if (!active.current) return
+    try { await api.cancel(active.current) } catch (error) { setActionError(failure(error, '无法停止回复')) }
+  }
+
+  const workspace = snapshot?.workspaces.find((item) => item.id === (snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId))
+  return {
+    draft, setDraft, snapshot, workspace, messages, sending, restoring, historyError, actionError,
+    isDraft: !snapshot?.current && !messages.length && !sending,
+    send, cancel,
+    reset: () => control(() => api.reset(), true),
+    open: (id: string) => control(() => api.openConversation(id), true),
+    selectWorkspace: (id: string) => control(() => api.selectWorkspace(id)),
+    pickWorkspace: () => control(() => api.pickWorkspace()),
+    retryHistory: () => control(() => api.history()),
+  }
+}
+
+function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
+  const turn = {
+    question: '', answer: message.text, finished: false,
+    tools: (message.tools ?? []).map((call) => ({ ...call })),
+    parts: message.parts?.map((part) => ({ ...part })),
+    charts: [...(message.charts ?? [])],
+  }
+  applyTurnEvent(turn, event)
+  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts }
+}

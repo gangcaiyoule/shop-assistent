@@ -27,10 +27,12 @@ type DiagnosisChatProps = {
   disabled: boolean
   historyError: string | null
   welcome: ReactNode
+  composerContext?: ReactNode
+  notice?: ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome,
+  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, notice,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -68,7 +70,7 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} />
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} notice={notice} />
   </main>
 }
 
@@ -136,7 +138,7 @@ function AssistantParts({ message }: { message: ChatMessage }) {
     : <ToolCallList key={index} calls={group.calls} />)
 }
 
-function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled'>) {
+function Composer({ draft, onDraft, onSend, onCancel, sending, disabled, composerContext, notice }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'notice'>) {
   const overLimit = Array.from(draft.trim()).length > 1000
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -145,6 +147,8 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<
   }
 
   return <div className="composer-dock">
+    {notice && <div className="chat-width composer-notice">{notice}</div>}
+    {composerContext && <div className="chat-width">{composerContext}</div>}
     <form className="chat-width composer" onSubmit={submit}>
       <InputGroup className="composer-group">
         <InputGroupTextarea

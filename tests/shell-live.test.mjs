@@ -13,6 +13,7 @@ async function setup(t) {
   const profile = await mkdtemp(join(tmpdir(), '店知 shell test-'))
   t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }))
   const workspace = join(profile, 'workspace')
+  await mkdir(workspace, { recursive: true })
   const configDir = join(profile, 'agent-profile')
   await mkdir(configDir, { recursive: true })
   const controller = new AbortController()

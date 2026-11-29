@@ -5,6 +5,7 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
+    "test:conversations": "tsc -p desktop/tsconfig.json && node --test tests/conversation.test.mjs",
     "test:shell": "tsc -p desktop/tsconfig.json && node --test tests/shell.test.mjs",
     "test:shell:live": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/shell-live.test.mjs",
     "test:sheet": "tsc -p desktop/tsconfig.json && node --test tests/sheet.test.mjs",
