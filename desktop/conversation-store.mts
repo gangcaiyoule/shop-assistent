@@ -199,6 +199,26 @@ export class ConversationStore {
     })
   }
 
+  /** Recover published output metadata under the same lock as sends, preserving the original history. */
+  async recoverArtifacts(recover: (conversation: Conversation, workspace: Workspace) => Promise<boolean>) {
+    await this.transaction(async (index) => {
+      if (!index.currentId) return
+      const path = this.path(index.currentId)
+      const original = await readFile(path, 'utf8')
+      const conversation = await this.read(index.currentId)
+      const workspace = index.workspaces.find((item) => item.id === conversation.workspaceId)
+      if (!workspace || !await stat(workspace.path).then((info) => info.isDirectory(), () => false)) return
+      if (!await recover(conversation, { ...workspace, available: true })) return
+      const recovered = conversationSchema.parse(conversation)
+      const backups = join(this.directory, 'backups')
+      await mkdir(backups, { recursive: true })
+      try { await writeFile(join(backups, conversation.id + '.before-artifact-recovery.json'), original, { encoding: 'utf8', flag: 'wx' }) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      // Output metadata does not change turn contents, timestamps or conversation ordering.
+      await writeJSON(path, recovered)
+    })
+  }
+
   async save(conversation: Conversation) {
     await this.transaction(async (index) => {
       const previous = index.conversations.find((item) => item.id === conversation.id)

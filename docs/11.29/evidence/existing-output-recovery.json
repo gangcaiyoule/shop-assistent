@@ -1,0 +1,44 @@
+{
+  "passed": true,
+  "usedIsolatedCopy": true,
+  "originalHistoryUnchanged": true,
+  "backupMatchesOriginal": true,
+  "idempotent": true,
+  "previewedImages": 4,
+  "recovered": [
+    {
+      "name": "01_日流水与日杯数趋势.png",
+      "kind": "image",
+      "sizeBytes": 289980,
+      "width": 3335,
+      "height": 1671
+    },
+    {
+      "name": "02_冰拿铁分渠道日杯数.png",
+      "kind": "image",
+      "sizeBytes": 261822,
+      "width": 3337,
+      "height": 1671
+    },
+    {
+      "name": "03_品项结构.png",
+      "kind": "image",
+      "sizeBytes": 220672,
+      "width": 3334,
+      "height": 1380
+    },
+    {
+      "name": "04_渠道结构对比.png",
+      "kind": "image",
+      "sizeBytes": 253412,
+      "width": 3334,
+      "height": 1468
+    },
+    {
+      "name": "图表底表.xlsx",
+      "kind": "file",
+      "sizeBytes": 8366
+    }
+  ],
+  "verifiedAt": "2026-11-29T12:39:36.061Z"
+}

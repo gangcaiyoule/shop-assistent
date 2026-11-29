@@ -10,7 +10,7 @@ import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
 import { createAvailableWorkbookStore } from '../desktop-dist/attachment-workbook.mjs'
 import { createAttachmentTools } from '../desktop-dist/attachment-tools.mjs'
 
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6f8AAAAASUVORK5CYII=', 'base64')
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64')
 async function setup(t) {
   const profile = await mkdtemp(join(tmpdir(), 'shop-attachments-'))
   t.after(() => rm(profile, { recursive: true, force: true }))

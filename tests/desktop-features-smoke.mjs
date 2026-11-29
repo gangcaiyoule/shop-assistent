@@ -36,7 +36,7 @@ async function waitForRun(page, id) {
 
 try {
   let page = await launch()
-  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4aMAAAAASUVORK5CYII='
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
   const image = await page.evaluate((data) => window.shopDesktop.attachments.add({ name: '参考图.png', mimeType: 'image/png', data }), png)
   assert.equal(image.kind, 'image')
   assert.equal(image.status, 'ready')

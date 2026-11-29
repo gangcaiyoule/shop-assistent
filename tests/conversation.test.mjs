@@ -93,6 +93,36 @@ test('queued directory changes cannot race past the first message binding', asyn
   assert.equal((await store.snapshot()).current.workspaceId, 'default')
 })
 
+test('output recovery is serialized, backs up exact original bytes, and preserves history ordering', async (t) => {
+  const { store, profile } = await setup(t)
+  const { conversation } = await store.begin('旧图表')
+  conversation.turns.push(turn('旧图表')); conversation.sessionId = 'original-session'
+  await store.save(conversation)
+  const path = join(profile, 'chat-sessions', conversation.id + '.json')
+  const original = await readFile(path, 'utf8')
+  const index = await readFile(join(profile, 'chat-state.json'), 'utf8')
+  const artifact = { id: randomUUID(), kind: 'image', title: '旧图', name: 'chart.png', mimeType: 'image/png', sizeBytes: 68,
+    createdAt: new Date().toISOString(), scope: { workspaceId: 'default', conversationId: conversation.id, runId: randomUUID() } }
+  await store.recoverArtifacts(async (current, workspace) => {
+    assert.equal(workspace.id, current.workspaceId)
+    current.turns[0].artifacts = [artifact]
+    return true
+  })
+  const backup = join(profile, 'chat-sessions', 'backups', conversation.id + '.before-artifact-recovery.json')
+  assert.equal(await readFile(backup, 'utf8'), original)
+  const saved = await readFile(path, 'utf8')
+  const recovered = JSON.parse(saved)
+  assert.deepEqual(recovered.turns[0].artifacts, [artifact])
+  assert.equal(recovered.updatedAt, conversation.updatedAt)
+  assert.equal(recovered.sessionId, 'original-session')
+  assert.equal(await readFile(join(profile, 'chat-state.json'), 'utf8'), index)
+  await store.recoverArtifacts(async () => false)
+  assert.equal(await readFile(path, 'utf8'), saved)
+  await assert.rejects(store.recoverArtifacts(async (current) => { current.turns = []; throw new Error('interrupted') }), /interrupted/)
+  assert.equal(await readFile(path, 'utf8'), saved)
+  assert.equal(await readFile(backup, 'utf8'), original)
+})
+
 test('invalid conversation IDs and corrupt indexes fail without replacing saved data', async (t) => {
   const { store, profile } = await setup(t)
   await store.snapshot()

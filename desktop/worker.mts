@@ -10,6 +10,7 @@ import { artifactCommandSchema, type ArtifactCommand, type ArtifactOutput } from
 import { conversationPolicy, conversationResources, replayImageIds } from './conversation-resources.mjs'
 import { attachmentCommandSchema, type AttachmentCommand, type AttachmentOutput } from './attachment-contract.js'
 import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
+import { recoverLegacyArtifacts } from './legacy-artifact-recovery.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
@@ -285,7 +286,9 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'attachment': reply({ id: data.id, value: await executeAttachment(data.command) }); return
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
-      case 'history': reply({ id: data.id, value: await conversations.snapshot() }); return
+      case 'history':
+        if (!active) await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts))
+        reply({ id: data.id, value: await conversations.snapshot() }); return
       case 'send': await send(data); break
       case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
       case 'reset':
@@ -299,7 +302,9 @@ parent.on('message', async ({ data }: { data: Request }) => {
         reply({ id: data.id, value: await conversations.addWorkspace(data.path) }); return
       case 'openConversation':
         if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.open(data.conversationId) }); return
+        await conversations.open(data.conversationId)
+        await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts))
+        reply({ id: data.id, value: await conversations.snapshot() }); return
     }
     reply({ id: data.id })
   } catch (error) { reply({ id: data.id, error: error instanceof Error ? error.message : '本地 Agent 请求失败。' }) }

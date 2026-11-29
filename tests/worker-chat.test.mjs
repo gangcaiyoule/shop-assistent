@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,7 +9,7 @@ import ts from 'typescript'
 
 const root = resolve(import.meta.dirname, '..')
 const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4aMAAAAASUVORK5CYII='
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
 
 async function fixture(t) {
   const profile = await mkdtemp(join(tmpdir(), 'shop-worker-chat-'))
@@ -151,4 +151,26 @@ test('missing historical image and Excel files do not block an unrelated follow-
   const count = h.calls.length
   await assert.rejects(h.send('重新发缺失附件', { attachmentIds: [image.id], references: [] }))
   assert.equal(h.calls.length, count)
+})
+
+test('idle history restores named legacy outputs once with a backup and no extra model execution', async (t) => {
+  const h = await fixture(t)
+  h.onExecute(async (options) => {
+    const outputs = join(options.workspace, 'outputs', 'charts')
+    await mkdir(outputs, { recursive: true })
+    await writeFile(join(outputs, '趋势.png'), Buffer.from(png, 'base64'))
+    await writeFile(join(outputs, '说明.txt'), '旧图片的说明。', 'utf8')
+    options.emit({ type: 'assistant_delta', text: '文件在 `outputs/charts/`：`趋势.png`、`说明.txt`。' })
+  })
+  const runId = await h.send('恢复旧输出', { references: [], attachmentIds: [], webEnabled: false })
+  const id = h.replies.find((reply) => reply.runId === runId && reply.event?.type === 'conversation_started').event.conversation.id
+  const path = join(h.profile, 'chat-sessions', id + '.json')
+  const original = await readFile(path, 'utf8')
+  assert.equal(JSON.parse(original).turns[0].artifacts, undefined)
+  const restored = await h.request({ action: 'history' })
+  assert.deepEqual(restored.current.turns[0].artifacts.map((artifact) => artifact.kind), ['image', 'file'])
+  assert.equal(await readFile(join(h.profile, 'chat-sessions', 'backups', id + '.before-artifact-recovery.json'), 'utf8'), original)
+  const again = await h.request({ action: 'history' })
+  assert.deepEqual(again.current.turns[0].artifacts, restored.current.turns[0].artifacts)
+  assert.equal(h.calls.length, 1)
 })
