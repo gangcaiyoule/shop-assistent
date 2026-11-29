@@ -23,7 +23,7 @@ export type TasksWorkspaceProps = {
   workspaces: Workspace[]
   defaultWorkspaceId: string
   headerActions?: ReactNode
-  onAskAssistant?: (message: string) => void
+  onAskAssistant?: (message: string, workspaceId?: string) => void
 }
 type View = { kind: 'list' } | { kind: 'edit'; taskId?: string } | { kind: 'history'; taskId?: string }
 const statuses: Record<TaskRunStatus, { label: string; Icon: typeof Clock3 }> = {
@@ -139,7 +139,7 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
 
 function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, onRetry, onAskAssistant }: {
   run: TaskRun; initialOpen: boolean; workspaceName: string; busy: boolean; canRetry: boolean
-  onCancel: () => void; onRetry: () => void; onAskAssistant?: (message: string) => void
+  onCancel: () => void; onRetry: () => void; onAskAssistant?: (message: string, workspaceId?: string) => void
 }) {
   const [open, setOpen] = useState(initialOpen)
   return <Collapsible className="dianzhi-task-run" open={open} onOpenChange={setOpen}>
@@ -153,7 +153,7 @@ function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, 
         {run.output ? <div className="dianzhi-task-run-output"><AssistantMarkdown text={run.output} /></div>
           : <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : run.status === 'running' ? '助手正在执行任务，完成后会显示结果和工具过程。' : '本次执行没有返回文字结果。'}</p>}
         {run.notificationError && <Alert><AlertTitle>桌面通知未发送</AlertTitle><AlertDescription>{run.notificationError} 执行结果已保存在这里。</AlertDescription></Alert>}
-        <div className="dianzhi-task-actions">{isPending(run) ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancel}><Square data-icon="inline-start" />取消本次执行</Button> : <Button type="button" variant="outline" size="sm" disabled={busy || !canRetry} onClick={onRetry}><Play data-icon="inline-start" />再次运行</Button>}{run.output && onAskAssistant && <Button type="button" variant="outline" size="sm" onClick={() => onAskAssistant(taskQuestion(run))}><MessageCircle data-icon="inline-start" />询问助手</Button>}</div>
+        <div className="dianzhi-task-actions">{isPending(run) ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancel}><Square data-icon="inline-start" />取消本次执行</Button> : <Button type="button" variant="outline" size="sm" disabled={busy || !canRetry} onClick={onRetry}><Play data-icon="inline-start" />再次运行</Button>}{run.output && onAskAssistant && <Button type="button" variant="outline" size="sm" onClick={() => onAskAssistant(taskQuestion(run), run.snapshot.workspaceId)}><MessageCircle data-icon="inline-start" />询问助手</Button>}</div>
       </div>
     </CollapsibleContent>
   </Collapsible>
