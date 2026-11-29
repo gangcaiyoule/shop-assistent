@@ -27,6 +27,11 @@ export type DesktopArtifacts = {
 }
 const id = z.string().min(1).max(128)
 export const artifactScopeSchema = z.object({ workspaceId: id, runId: id, conversationId: id.optional(), taskId: id.optional() })
+export const outputArtifactSchema = z.object({
+  id: z.uuid(), kind: z.enum(['image', 'file', 'chart']), title: z.string().min(1).max(240), name: z.string().min(1).max(240),
+  mimeType: z.string().min(1).max(120), sizeBytes: z.int().positive().max(32 * 1024 * 1024), createdAt: z.iso.datetime(),
+  scope: artifactScopeSchema, width: z.int().positive().optional(), height: z.int().positive().optional(), chartId: z.uuid().optional(),
+})
 export const artifactFilterSchema = z.object({ workspaceId: id.optional(), conversationId: id.optional(), taskId: id.optional() })
 export const artifactCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('list'), filter: artifactFilterSchema.optional() }),
@@ -36,5 +41,5 @@ export const artifactCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('reveal'), id: z.uuid() }),
   z.object({ method: z.literal('save'), id: z.uuid() }),
 ])
-export type ArtifactCommand = z.infer<typeof artifactCommandSchema> | { method: 'resolvePath'; id: string }
+export type ArtifactCommand = z.infer<typeof artifactCommandSchema> | { method: 'resolvePath'; id: string } | { method: 'copyTo'; id: string; path: string }
 export type ArtifactOutput = OutputArtifact[] | ArtifactPreview | ChartPayload | { path: string; artifact: OutputArtifact } | boolean | null | undefined

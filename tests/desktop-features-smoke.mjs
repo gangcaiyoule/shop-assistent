@@ -43,16 +43,15 @@ try {
   assert.match(await page.evaluate((id) => window.shopDesktop.attachments.preview(id), image.id), /^data:image\/png;base64,/)
   const bytes = await readFile(join(root, 'docs', 'fixtures', 'shop-sales-test.xlsx'))
   const workbook = await page.evaluate((data) => window.shopDesktop.attachments.add({ name: '经营数据.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data }), bytes.toString('base64'))
-  assert.equal(workbook.status, 'needs_confirmation')
-  const confirmed = await page.evaluate(({ id, sheets }) => window.shopDesktop.attachments.confirmWorkbook(id, sheets), {
-    id: workbook.id, sheets: workbook.preview.sheets.map((sheet) => ({ sheetId: sheet.sheetId, headerRow: sheet.headerRow })),
-  })
-  assert.equal(confirmed.status, 'ready')
-  assert.equal(confirmed.workbook.sheets[0].headerRow, 3)
+  assert.equal(workbook.status, 'ready')
+  assert.equal(workbook.preview, undefined)
+  assert.equal(workbook.workbook, undefined)
+  assert.equal(workbook.sheetCount, 2)
+  const confirmed = workbook
   const library = await page.evaluate(() => window.shopDesktop.data.listWorkbooks())
   assert.equal(library.ok, true)
-  assert.equal(library.data[0].fileId, confirmed.workbook.fileId)
-  console.log('PASS: native attachment IPC stores pixels, confirms the third header row, and shares the workbook library')
+  assert.deepEqual(library.data, [])
+  console.log('PASS: native attachment IPC stores pixels and sends Excel directly without importing into the data library')
 
   const rejected = await page.evaluate(async () => {
     try { await window.shopDesktop.attachments.add({ name: 'bad.png', mimeType: 'image/png', data: btoa('not a real image') }); return false }

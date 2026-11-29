@@ -49,7 +49,7 @@ export const contextReferenceSchema = z.discriminatedUnion('kind', [
   z.object({
     id: identifier, kind: z.literal('chart'), chartId: identifier, title: z.string().min(1).max(240), resultId: identifier,
     columns: z.array(z.object({ key: z.string().max(128), label: z.string().max(240), kind: z.enum(['text', 'number', 'date', 'boolean', 'mixed', 'empty']), unit: z.string().max(40).optional() })).max(50),
-    rows: z.array(z.record(z.string().max(128), cellValueSchema)).max(2_000), sources: z.array(rangeRefSchema).max(32), label: z.string().max(240).optional(),
+    rows: z.array(z.record(z.string().max(128), cellValueSchema)).max(2_000), sources: z.array(rangeRefSchema).max(500), label: z.string().max(240).optional(),
   }),
 ])
 export const chatSendOptionsSchema = z.object({

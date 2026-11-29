@@ -81,6 +81,23 @@ test('Git Bash override accepts a real executable and rejects missing paths and 
   await assert.rejects(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: join(folder, 'missing.exe') }), /路径/)
 })
 
+test('SDK image results omit pixels from UI history without mutating model content or ordinary data', () => {
+  const turn = { question: '', answer: '', tools: [], finished: false }
+  const receive = createSdkEventHandler((event) => applyEvent(turn, event))
+  const pixels = 'A'.repeat(2048)
+  const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: pixels } }, { type: 'text', data: pixels }]
+  receive(assistant('read', [{ type: 'tool_use', id: 'image-read', name: 'Read', input: { file_path: 'result.png' } }]))
+  receive(user('image-read', content))
+  assert.match(turn.tools[0].result[0].source.data, /show_image/)
+  assert.equal(turn.tools[0].result[1].data, pixels)
+  assert.equal(content[0].source.data, pixels)
+  receive(assistant('read2', [{ type: 'tool_use', id: 'read2', name: 'Read', input: { file_path: 'result2.png' } }]))
+  const file = { type: 'image', base64: pixels, originalSize: 100 }
+  receive({ ...user('read2', ''), tool_use_result: { file } })
+  assert.match(turn.tools[1].result.file.base64, /show_image/)
+  assert.equal(file.base64, pixels)
+})
+
 test('redirected Python and isolated Python with explicit UTF-8 preserve Chinese through Git Bash', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'shop-python-'))
   t.after(() => rm(folder, { recursive: true, force: true }))

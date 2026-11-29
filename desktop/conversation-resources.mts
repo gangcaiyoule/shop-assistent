@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import type { AttachmentRecord } from './attachment-contract.js'
 import type { Conversation, ConversationResources } from './chat-contract.js'
-import { appendReference, type ChatSendOptions, type ContextReference } from './context-contract.js'
+import { appendReference, referenceKey, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import type { DataContext, WorkbookSummary } from './data-contract.js'
 
 const sources = (reference: ContextReference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)
 
 /** A composer describes this message; accepted resources belong to its conversation. */
-export function conversationResources(conversation: Conversation, options?: ChatSendOptions, context?: DataContext, records: AttachmentRecord[] = []): ConversationResources {
+export function conversationResources(conversation: Pick<Conversation, 'resources' | 'turns'>, options?: ChatSendOptions, context?: DataContext, records: AttachmentRecord[] = []): ConversationResources {
   const workbookIds = new Set(conversation.resources?.workbookIds ?? [])
   const attachmentIds = new Set(conversation.resources?.attachmentIds ?? [])
   let references = [...(conversation.resources?.references ?? [])]
@@ -17,6 +17,11 @@ export function conversationResources(conversation: Conversation, options?: Chat
     for (const reference of options?.references ?? []) {
       for (const id of sources(reference)) workbookIds.add(id)
       references = appendReference(references.filter((entry) => entry.id !== reference.id), structuredClone(reference))
+    }
+    if (context) {
+      const legacy: ContextReference = { id: '', kind: 'table', context: structuredClone(context), revision: context.revision }
+      legacy.id = 'legacy-' + createHash('sha256').update(referenceKey(legacy)).digest('hex').slice(0, 32)
+      references = appendReference(references, legacy)
     }
     for (const id of options?.attachmentIds ?? []) attachmentIds.add(id)
     for (const record of records) {
@@ -41,7 +46,7 @@ export function conversationPolicy(resources: ConversationResources, summaries: 
 }
 
 /** Restore recent image evidence only when the SDK transcript cannot be continued. */
-export function replayImageIds(conversation: Conversation, current: AttachmentRecord[], maxBytes = 20 * 1024 * 1024) {
+export function replayImageIds(conversation: Pick<Conversation, 'turns'>, current: AttachmentRecord[], maxBytes = 20 * 1024 * 1024) {
   const ids = new Set(current.map((record) => record.id))
   let remaining = maxBytes - current.reduce((size, record) => size + (record.kind === 'image' ? record.size : 0), 0)
   if (current.length >= 12 || remaining <= 0) return []

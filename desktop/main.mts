@@ -2,7 +2,6 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { DataCommand, Reply, Request, WorkerValue } from './protocol.js'
@@ -201,7 +200,7 @@ async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) 
   }
   const picked = await dialog.showSaveDialog(owner, { title: '保存助手生成的文件', defaultPath: basename(resolved.artifact.name) })
   if (picked.canceled || !picked.filePath) return false
-  await copyFile(resolved.path, picked.filePath)
+  await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'copyTo', id: command.id, path: picked.filePath } })
   return true
 }
 

@@ -1,6 +1,7 @@
 import type { ContextReference } from './context-contract.js'
 import type { ChartPayload } from './data-contract.js'
 import type { ToolCall } from './protocol.js'
+import type { OutputArtifact } from './artifact-contract.js'
 
 export type TaskSchedule =
   | { kind: 'once'; at: string }
@@ -45,6 +46,7 @@ export type TaskRun = {
   output: string
   tools: ToolCall[]
   charts?: ChartPayload[]
+  artifacts?: OutputArtifact[]
   error?: string
   notificationSent?: boolean
   notificationError?: string
@@ -54,6 +56,7 @@ export type TaskExecutionResult = {
   output: string
   tools?: ToolCall[]
   charts?: ChartPayload[]
+  artifacts?: OutputArtifact[]
   error?: string
 }
 

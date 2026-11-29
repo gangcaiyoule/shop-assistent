@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
 import { createAttachmentStore } from './attachment-store.mjs'
+import { createAvailableWorkbookStore } from './attachment-workbook.mjs'
+import { createArtifactStore } from './artifact-store.mjs'
+import { createArtifactTools } from './artifact-tools.mjs'
+import { artifactCommandSchema, type ArtifactCommand, type ArtifactOutput } from './artifact-contract.js'
+import { conversationPolicy, conversationResources, replayImageIds } from './conversation-resources.mjs'
 import { attachmentCommandSchema, type AttachmentCommand, type AttachmentOutput } from './attachment-contract.js'
 import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
-import { completeInterruptedTools, inputSignature, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
+import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -19,6 +24,7 @@ const profile = process.argv[2]
 const configDir = join(profile, 'agent-profile')
 const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
+const artifacts = createArtifactStore(profile)
 const conversations = new ConversationStore(profile)
 let active: { id: string; controller: AbortController; done: Promise<void> } | undefined
 let backgroundRuns = 0
@@ -36,9 +42,10 @@ async function findWorkspace(workspaceId: string) {
   return workspace
 }
 
-function workbookPaths(references: ContextReference[], records: { workbook?: { fileId: string } }[] = []) {
+function workbookPaths(references: ContextReference[], records: { workbook?: { fileId: string } }[] = [], additionalIds: string[] = []) {
   const ids = new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))
   for (const record of records) if (record.workbook) ids.add(record.workbook.fileId)
+  for (const id of additionalIds) ids.add(id)
   return Object.fromEntries([...ids].map((fileId) => [fileId, join(profile, 'workbooks', fileId, 'workbook.xlsx')]))
 }
 
@@ -89,18 +96,22 @@ const tasks = createTaskService(profile, {
       await Promise.all([mkdir(directory, { recursive: true }), mkdir(taskConfig, { recursive: true })])
       // A recurring task reads the latest saved data with its original range and filters.
       const references = await prepareReferences(workbooks, task.references ?? [], undefined, true)
+      const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: task.workspaceId, runId: run.id, taskId: task.id }, cwd: directory, allowedRoots: [directory], signal: controller.signal,
+        emit(event) { applyEvent(turn, event) } })
       await runAgent({
         workspace: directory, configDir: taskConfig, controller, previous: [],
         message: `这是定时任务「${task.title}」。原始工作文件夹是 ${JSON.stringify(workspace.path)}，可从该目录读取业务文件。当前目录是本次任务的独立执行目录，生成结果放在当前目录的 outputs 中。\n\n${task.prompt}`,
         references, webEnabled: task.webEnabled !== false, workbooks, workbookPaths: workbookPaths(references),
+        workbookIds: [...new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))],
+        extraTools: publishing.tools, dataRegistry: publishing.registry,
         emit(event) { applyEvent(turn, event) },
       })
       turn.finished = true
-      return { output: turn.answer, tools: turn.tools, charts: turn.charts, error: taskToolFailure(turn) }
+      return { output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
     } catch (error) {
       completeInterruptedTools(turn)
       return {
-        output: turn.answer, tools: turn.tools, charts: turn.charts,
+        output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts,
         error: controller.signal.aborted ? String(controller.signal.reason?.message ?? '任务已停止。') : error instanceof Error ? error.message : '任务执行失败。',
       }
     } finally {
@@ -169,6 +180,18 @@ async function executeTask(command: TaskCommand) {
   }
 }
 
+async function executeArtifact(command: ArtifactCommand): Promise<ArtifactOutput> {
+  if (command.method === 'resolvePath') return artifacts.resolvePath(command.id)
+  if (command.method === 'copyTo') { await artifacts.copyTo(command.id, command.path); return undefined }
+  const input = artifactCommandSchema.parse(command)
+  switch (input.method) {
+    case 'list': return artifacts.list(input.filter)
+    case 'preview': return artifacts.preview(input.id)
+    case 'chart': return artifacts.chart(input.id)
+    default: throw new Error('这个产物操作必须通过桌面主进程。')
+  }
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
   if (active) throw new Error('当前对话正在回复。')
@@ -181,27 +204,47 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   try {
     const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
     const context = dataContextSchema.optional().parse(request.context)
-    const references = await prepareReferences(workbooks, rawOptions.references ?? [], context)
     const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
-    const options: ChatSendOptions = { ...rawOptions, references }
     const records = resolved.map((attachment) => attachment.record)
-    const { conversation, workspace } = await conversations.begin(request.message)
-    const previous = conversation.turns.slice(-12)
+    // Validate all submitted inputs before creating a current conversation or locking its workspace.
+    const draft = (await conversations.snapshot()).current ?? { turns: [] }
+    const pendingResources = conversationResources(draft, rawOptions, context, records)
+    const available = await attachments.available(pendingResources.attachmentIds)
+    const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
+    const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
+    const options: ChatSendOptions = { ...rawOptions, references }
+    const resources = conversationResources(draft, options, context, records)
+    const summaries = await availableStore.listWorkbooks()
+    for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
+    const previous = draft.turns.slice(-12)
     const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
-    const last = conversation.turns.at(-1)
-    const sessionId = last && inputSignature(last.context, last.options, last.attachments) === inputSignature(context, options, records) ? conversation.sessionId : undefined
+    const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
+    const sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
+    const availableIds = new Set(available.map((attachment) => attachment.record.id))
+    const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
+    const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
+    controller.signal.throwIfAborted()
+    const { conversation, workspace } = await conversations.begin(request.message)
+    conversation.resources = resources
+    conversation.sessionPolicy = policy
     conversation.sessionId = undefined
     conversation.turns = [...conversation.turns.slice(-49), turn]
     await conversations.save(conversation)
-    const { turns: _turns, sessionId: _sessionId, ...summary } = conversation
+    const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
     reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
+    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
     try {
       await mkdir(configDir, { recursive: true })
+      const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
+      const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
+        allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
+      const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
         sessionId, workspace: workspace.path, configDir, controller, previous, message: request.message,
-        references, attachments: resolved, webEnabled: options.webEnabled !== false, workbooks,
-        workbookPaths: workbookPaths(references, records),
-        emit(event) { applyEvent(turn, event); reply({ runId: request.runId, event }) },
+        references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
+        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, dataRegistry: publishing.registry,
+        workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
+        emit,
       })
       turn.finished = true
     } catch (error) {
@@ -241,6 +284,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'data': await handleData(data.id, data.command); return
       case 'attachment': reply({ id: data.id, value: await executeAttachment(data.command) }); return
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
+      case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
       case 'history': reply({ id: data.id, value: await conversations.snapshot() }); return
       case 'send': await send(data); break
       case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break

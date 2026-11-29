@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { DesktopTasks, TaskDefinition, TaskEvent, TaskExecutionResult, TaskInput, TaskRun } from '../task-contract.js'
 import { nextScheduledAt } from './schedule.js'
 import { parseTaskInput, taskInputSchema } from './validation.js'
+import { outputArtifactSchema } from '../artifact-contract.js'
 
 export type TaskServiceOptions = {
   execute: (task: TaskDefinition, run: TaskRun, signal: AbortSignal) => Promise<TaskExecutionResult>
@@ -43,6 +44,7 @@ const runSchema = z.object({
     call_id: z.string(), tool: z.string(), input: z.unknown(), result: z.unknown().optional(),
     ok: z.boolean().optional(), elapsedSeconds: z.number().optional(),
   })), charts: z.array(z.unknown()).optional(), error: z.string().optional(),
+  artifacts: z.array(outputArtifactSchema).max(100).optional(),
   notificationSent: z.boolean().optional(), notificationError: z.string().optional(),
 })
 const stateSchema = z.object({ version: z.literal(1), tasks: z.array(definitionSchema).max(1000), runs: z.array(runSchema).max(10000) })
@@ -220,7 +222,7 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
       await locked(async () => {
         const next = clone(state!)
         const target = next.runs.find((item) => item.id === run.id)!
-        if (result) { target.output = result.output; target.tools = result.tools ?? []; target.charts = result.charts }
+        if (result) { target.output = result.output; target.tools = result.tools ?? []; target.charts = result.charts; target.artifacts = result.artifacts }
         const allToolsFailed = !!target.tools.length && target.tools.every((tool) => tool.ok === false)
         target.status = halted ? 'failed' : reason === 'cancelled' ? 'cancelled' : reason === 'interrupted' ? 'interrupted'
           : failure || result?.error || allToolsFailed ? 'failed' : 'succeeded'

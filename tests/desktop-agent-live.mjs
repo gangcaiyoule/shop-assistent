@@ -84,9 +84,9 @@ try {
   await page.evaluate(() => window.shopDesktop.reset())
   const bytes = await readFile(join(root, 'docs', 'fixtures', 'shop-sales-test.xlsx'))
   const pending = await page.evaluate((data) => window.shopDesktop.attachments.add({ name: '经营数据.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data }), bytes.toString('base64'))
-  const workbook = await page.evaluate(({ id, sheets }) => window.shopDesktop.attachments.confirmWorkbook(id, sheets), {
-    id: pending.id, sheets: pending.preview.sheets.map(({ sheetId, headerRow }) => ({ sheetId, headerRow })),
-  })
+  assert.equal(pending.status, 'ready')
+  assert.equal(pending.preview, undefined)
+  const workbook = pending
   const excel = await send(page, '请先用 describe_workbook 查看工作表，再用 compare_periods 比较销售明细中冰拿铁2026-11-20至11-26相对2026-11-13至11-19的售出杯数，按点单渠道拆分减量。请生成每日销量趋势图，再简短报告杯数与外卖贡献的减量。', { references: [], attachmentIds: [workbook.id], webEnabled: false })
   const comparison = excel.turn.tools.find((tool) => tool.tool === 'compare_periods' && tool.ok)
   assert.ok(comparison, 'Model should use the real period comparison tool')
