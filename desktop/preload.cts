@@ -4,6 +4,9 @@ import type { ChatEvent, DesktopAPI } from './protocol.js'
 const api: DesktopAPI = {
   history: () => ipcRenderer.invoke('chat:history'),
   reset: () => ipcRenderer.invoke('chat:reset'),
+  pickWorkspace: () => ipcRenderer.invoke('chat:pickWorkspace'),
+  selectWorkspace: (workspaceId) => ipcRenderer.invoke('chat:selectWorkspace', workspaceId),
+  openConversation: (conversationId) => ipcRenderer.invoke('chat:openConversation', conversationId),
   send: (runId, message, context) => ipcRenderer.invoke('chat:send', runId, message, context),
   cancel: (runId) => ipcRenderer.invoke('chat:cancel', runId),
   onEvent(listener) {

@@ -2,6 +2,7 @@ import type {
   SaveSheetInput, ChartPayload, CommitImportInput, DataContext, DataReply, DesktopData, ImportPreview,
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
+import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -9,7 +10,10 @@ export type ToolCall = {
   input: unknown
   result?: unknown
   ok?: boolean
+  elapsedSeconds?: number
 }
+
+export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; call_id: string }
 
 export type Turn = {
   question: string
@@ -19,15 +23,21 @@ export type Turn = {
   error?: string
   context?: DataContext
   charts?: ChartPayload[]
+  parts?: AssistantPart[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
+  | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
+  | { type: 'conversation_started'; conversation: ConversationSummary }
 
 export type DesktopChat = {
-  history(): Promise<Turn[]>
-  reset(): Promise<void>
+  history(): Promise<ChatSnapshot>
+  reset(): Promise<ChatSnapshot>
+  pickWorkspace(): Promise<ChatSnapshot | null>
+  selectWorkspace(workspaceId: string): Promise<ChatSnapshot>
+  openConversation(conversationId: string): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext): Promise<void>
   cancel(runId: string): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
@@ -46,10 +56,13 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = Turn[] | DataReply<DataOutput> | undefined
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | undefined
 
 export type Request = { id: string } & (
-  { action: 'history' | 'reset' }
+  { action: 'history' | 'reset' | 'shutdown' }
+  | { action: 'addWorkspace'; path: string }
+  | { action: 'selectWorkspace'; workspaceId: string }
+  | { action: 'openConversation'; conversationId: string }
   | { action: 'send'; runId: string; message: string; context?: DataContext }
   | { action: 'cancel'; runId: string }
   | { action: 'data'; command: DataCommand }
@@ -59,16 +72,29 @@ export type Reply = { id: string; value?: WorkerValue; error?: string }
   | { runId: string; event: ChatEvent }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
+  if (event.type === 'conversation_started') return
   if (event.type === 'assistant_delta') {
     turn.answer += event.text
+    const parts = turn.parts ??= []
+    const last = parts.at(-1)
+    if (last?.type === 'text') last.text += event.text
+    else parts.push({ type: 'text', text: event.text })
     return
   }
   if (event.type === 'chart_ready') {
     (turn.charts ??= []).push(event.chart)
     return
   }
+  if (event.type === 'tool_progress') {
+    const call = turn.tools.find((item) => item.call_id === event.call_id)
+    if (call && call.result === undefined) call.elapsedSeconds = event.elapsedSeconds
+    return
+  }
   const { type: _type, ...call } = event
   const index = turn.tools.findIndex((item) => item.call_id === call.call_id)
-  if (index === -1) turn.tools.push(call)
-  else turn.tools[index] = call
+  if (index === -1) {
+    turn.tools.push(call)
+    const parts = turn.parts ??= []
+    parts.push({ type: 'tool', call_id: call.call_id })
+  } else turn.tools[index] = { ...turn.tools[index], ...call }
 }

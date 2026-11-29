@@ -5,6 +5,8 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
+    "test:shell": "tsc -p desktop/tsconfig.json && node --test tests/shell.test.mjs",
+    "test:shell:live": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/shell-live.test.mjs",
     "test:sheet": "tsc -p desktop/tsconfig.json && node --test tests/sheet.test.mjs",
     "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
     "desktop:start": "npm run desktop:build && electron .",
@@ -24,6 +26,7 @@
     "@types/node": "24.19.2",
     "electron": "42.11.18",
     "electron-builder": "26.18.0",
+    "playwright-core": "1.65.1",
     "typescript": "6.0.3"
   }
 }

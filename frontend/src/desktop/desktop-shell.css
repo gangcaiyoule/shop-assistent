@@ -139,13 +139,6 @@
 .desktop-data-assistant .thread-welcome { min-height: 150px; padding-block-end: 20px; }
 .desktop-data-assistant .composer { padding: 10px; }
 .desktop-data-assistant .keyboard-hint { display: none; }
-.desktop-data-assistant .tool-columns { display: block; }
-.desktop-data-assistant .tool-column + .tool-column {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-inline-start: 0;
-  border-top: 1px solid var(--border);
-}
 
 @media (max-width: 960px) {
   .desktop-chat-layout {

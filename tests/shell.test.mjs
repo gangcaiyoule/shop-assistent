@@ -1,0 +1,81 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
+import { findGitBash } from '../desktop-dist/shell-environment.mjs'
+import { applyEvent } from '../desktop-dist/protocol.js'
+
+const assistant = (id, content, uuid = crypto.randomUUID()) => ({ type: 'assistant', uuid, parent_tool_use_id: null, message: { id, content } })
+const user = (id, result, failed = false) => ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: result, is_error: failed }] } })
+const stream = (event) => ({ type: 'stream_event', parent_tool_use_id: null, event })
+
+test('SDK text, shell, failure, retry and final answer preserve order without duplicate streamed text', () => {
+  const turn = { question: '', answer: '', tools: [], finished: false }
+  const receive = createSdkEventHandler((event) => applyEvent(turn, event))
+  receive(stream({ type: 'message_start', message: { id: 'first' } }))
+  receive(stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '先检查文件。' } }))
+  receive(assistant('first', [{ type: 'text', text: '先检查文件。' }]))
+  const call = assistant('first', [{ type: 'tool_use', id: 'bash-1', name: 'Bash', input: { command: 'exit 7' } }])
+  receive(call)
+  receive(call)
+  receive({ type: 'tool_progress', tool_use_id: 'bash-1', elapsed_time_seconds: 5, parent_tool_use_id: null })
+  receive(user('bash-1', 'Exit code 7', true))
+  receive(user('bash-1', 'duplicate'))
+  receive(assistant('retry', [{ type: 'tool_use', id: 'bash-2', name: 'Bash', input: { command: 'printf fixed' } }]))
+  receive({ ...user('bash-2', 'fixed'), tool_use_result: { stdout: 'fixed', stderr: '', interrupted: false } })
+  receive(assistant('final', [{ type: 'text', text: '已修正并完成。' }]))
+  assert.equal(turn.answer, '先检查文件。\n\n已修正并完成。')
+  assert.deepEqual(turn.parts.map((part) => part.type === 'text' ? part.text : part.call_id), ['先检查文件。', 'bash-1', 'bash-2', '\n\n已修正并完成。'])
+  assert.equal(turn.tools.length, 2)
+  assert.equal(turn.tools[0].ok, false)
+  assert.equal(turn.tools[0].elapsedSeconds, 5)
+  assert.equal(turn.tools[1].result.stdout, 'fixed')
+  assert.equal(turn.tools[1].ok, true)
+})
+
+test('completed text blocks sharing message ID all survive, with and without partial events', () => {
+  const output = []
+  const receive = createSdkEventHandler((event) => output.push(event))
+  receive(stream({ type: 'message_start', message: { id: 'a' } }))
+  receive(stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '一' } }))
+  receive(assistant('a', [{ type: 'text', text: '一' }]))
+  receive(stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '二' } }))
+  receive(assistant('a', [{ type: 'text', text: '二' }]))
+  receive(assistant('b', [{ type: 'text', text: '最终回复' }]))
+  assert.equal(output.map((event) => event.text).join(''), '一二\n\n最终回复')
+})
+
+test('MCP callbacks, resumed history and child messages are not duplicated', () => {
+  const events = []
+  const receive = createSdkEventHandler((event) => events.push(event))
+  receive(assistant('mcp', [{ type: 'tool_use', id: 'mcp-1', name: 'mcp__desktop__query_table', input: {} }]))
+  receive(user('mcp-1', 'done'))
+  receive(user('old-session-call', 'old result'))
+  receive({ ...assistant('child', [{ type: 'text', text: 'hidden' }]), parent_tool_use_id: 'parent' })
+  assert.deepEqual(events, [])
+})
+
+test('multi-tool result batches are matched by tool ID, and oversized output is bounded', () => {
+  const turn = { question: '', answer: '', tools: [], finished: false }
+  const receive = createSdkEventHandler((event) => applyEvent(turn, event))
+  receive(assistant('a', ['a', 'b'].map((id) => ({ type: 'tool_use', id, name: 'Read', input: { file_path: id } }))))
+  receive({ type: 'user', parent_tool_use_id: null, tool_use_result: { wrong: 'batch' }, message: { content: [
+    { type: 'tool_result', tool_use_id: 'b', content: 'b-data' },
+    { type: 'tool_result', tool_use_id: 'a', content: 'x'.repeat(100_000) },
+  ] } })
+  assert.equal(turn.tools[1].result, 'b-data')
+  assert.ok(turn.tools[0].result.length < 65_000)
+  assert.match(turn.tools[0].result, /截断/)
+})
+
+test('Git Bash override accepts a real executable and rejects missing paths and directories', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'shop-shell-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const path = join(folder, 'bash.exe')
+  await writeFile(path, '', { mode: 0o755 })
+  assert.equal(await findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: path }), path)
+  await assert.rejects(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: folder }), /路径/)
+  await assert.rejects(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: join(folder, 'missing.exe') }), /路径/)
+})
