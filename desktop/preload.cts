@@ -32,6 +32,14 @@ const api: DesktopAPI = {
     remove: (id) => ipcRenderer.invoke('attachment:request', { method: 'remove', id }),
     preview: (id) => ipcRenderer.invoke('attachment:request', { method: 'preview', id }),
   },
+  artifacts: {
+    list: (filter) => ipcRenderer.invoke('artifact:request', { method: 'list', filter }),
+    preview: (id) => ipcRenderer.invoke('artifact:request', { method: 'preview', id }),
+    chart: (id) => ipcRenderer.invoke('artifact:request', { method: 'chart', id }),
+    open: (id) => ipcRenderer.invoke('artifact:request', { method: 'open', id }),
+    reveal: (id) => ipcRenderer.invoke('artifact:request', { method: 'reveal', id }),
+    save: (id) => ipcRenderer.invoke('artifact:request', { method: 'save', id }),
+  },
   tasks: {
     list: () => ipcRenderer.invoke('task:request', { method: 'list' }),
     save: (input) => ipcRenderer.invoke('task:request', { method: 'save', input }),

@@ -25,6 +25,7 @@ export type ContextReference = TableReference | ChartReference
 export type ChatSendOptions = {
   references?: ContextReference[]
   attachmentIds?: string[]
+  workbookIds?: string[]
   webEnabled?: boolean
 }
 
@@ -54,6 +55,7 @@ export const contextReferenceSchema = z.discriminatedUnion('kind', [
 export const chatSendOptionsSchema = z.object({
   references: z.array(contextReferenceSchema).max(32).optional(),
   attachmentIds: z.array(z.uuid()).max(12).optional(), webEnabled: z.boolean().optional(),
+  workbookIds: z.array(z.uuid()).max(32).optional(),
 })
 
 /** Labels are presentation only; the frozen source and filters determine identity. */

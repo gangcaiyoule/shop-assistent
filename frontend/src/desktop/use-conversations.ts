@@ -4,6 +4,7 @@ import type { ChatSnapshot } from '../../../desktop/chat-contract'
 import { applyEvent as applyTurnEvent } from '../../../desktop/protocol'
 import type { DataContext } from '../../../desktop/data-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
+import type { AttachmentRecord } from '../../../desktop/attachment-contract'
 import { errorMessage } from '@/lib/errors'
 import type { ChatMessage } from '@/lib/conversation'
 
@@ -12,14 +13,16 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 function messagesOf(snapshot: ChatSnapshot): ChatMessage[] {
   return (snapshot.current?.turns ?? []).flatMap<ChatMessage>((turn, index) => [
     { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
-    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, parts: turn.parts, options: turn.options },
+    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options },
   ])
 }
 function failure(error: unknown, fallback: string) {
   return errorMessage(error, fallback).replace(/^Error invoking remote method '[^']+': Error: /, '')
 }
 
-export function useConversations(api: DesktopChat) {
+export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (runId: string) => void } = {}) {
+  const callbacksRef = useRef(callbacks)
+  callbacksRef.current = callbacks
   const [draft, setDraft] = useState('')
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -29,6 +32,7 @@ export function useConversations(api: DesktopChat) {
   const [actionError, setActionError] = useState<string | null>(null)
   const active = useRef<string | null>(null)
   const transition = useRef(false)
+  const acceptedRun = useRef<string | null>(null)
 
   function accept(next: ChatSnapshot) {
     setSnapshot(next)
@@ -50,7 +54,13 @@ export function useConversations(api: DesktopChat) {
 
   useEffect(() => api.onEvent((id, event) => {
     if (active.current !== id) return
-    if (event.type === 'conversation_started') {
+    if (event.type === 'message_accepted') {
+      if (acceptedRun.current === id) return
+      acceptedRun.current = id
+      setMessages((previous) => previous.map((message) => message.id === `question-${id}` ? { ...message, attachments: event.attachments, options: event.options ?? message.options } : message))
+      setDraft('')
+      callbacksRef.current.onAccepted?.(id)
+    } else if (event.type === 'conversation_started') {
       setSnapshot((previous) => previous ? {
         ...previous,
         current: { ...event.conversation, turns: [] },
@@ -77,17 +87,17 @@ export function useConversations(api: DesktopChat) {
     }
   }
 
-  async function send(message: string, context?: DataContext, options?: ChatSendOptions) {
+  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[]) {
     const hasInputs = !!context || !!options?.references?.length || !!options?.attachmentIds?.length
     const text = message.trim() || (hasInputs ? '请分析附上的图片、文件或数据。' : '')
-    if (!text || active.current || transition.current || restoring || historyError || !snapshot) return
+    if (!text || active.current || transition.current || restoring || historyError || !snapshot) return false
     const id = crypto.randomUUID()
     active.current = id
     setSending(true)
-    setDraft('')
+    acceptedRun.current = null
     setActionError(null)
     setMessages((previous) => [...previous,
-      { id: `question-${id}`, role: 'user', text, context, options },
+      { id: `question-${id}`, role: 'user', text, context: context ? structuredClone(context) : undefined, options: options ? structuredClone(options) : undefined, attachments: attachments ? structuredClone(attachments) : undefined },
       { id, role: 'assistant', text: '', tools: [], pending: true, context, options },
     ])
     let errorText: string | undefined
@@ -95,10 +105,11 @@ export function useConversations(api: DesktopChat) {
       errorText = failure(error, '执行失败')
       updateAnswer(id, (message) => ({ ...message, error: errorText }))
     } finally {
+      const received = acceptedRun.current === id
       try {
         const next = await api.history()
         accept(next)
-        if (!next.current && errorText) { setActionError(errorText); setDraft(text) }
+        if (!received && errorText) { setActionError(errorText); setDraft(text) }
       } catch (error) {
         setActionError(failure(error, '无法刷新对话记录，请重试。'))
         updateAnswer(id, (message) => ({ ...message, pending: false, tools: message.tools?.map((call) => call.result === undefined ? { ...call, ok: false, result: { error: '调用已中断。' } } : call) }))
@@ -106,6 +117,7 @@ export function useConversations(api: DesktopChat) {
       active.current = null
       setSending(false)
     }
+    return acceptedRun.current === id
   }
 
   async function cancel() {
@@ -132,7 +144,8 @@ function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
     tools: (message.tools ?? []).map((call) => ({ ...call })),
     parts: message.parts?.map((part) => ({ ...part })),
     charts: [...(message.charts ?? [])],
+    artifacts: [...(message.artifacts ?? [])],
   }
   applyTurnEvent(turn, event)
-  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts }
+  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts }
 }

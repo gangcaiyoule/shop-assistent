@@ -5,6 +5,7 @@ import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ChatSnapshot, Conversation, ConversationSummary, Workspace } from './chat-contract.js'
 import type { Turn } from './protocol.js'
+import { contextReferenceSchema } from './context-contract.js'
 
 const uuid = z.uuid()
 const workspaceSchema = z.object({ id: z.string(), name: z.string(), path: z.string(), isDefault: z.boolean() })
@@ -15,7 +16,10 @@ const turnSchema = z.custom<Turn>((value) => {
   const turn = value as Turn | null
   return !!turn && typeof turn.question === 'string' && typeof turn.answer === 'string' && Array.isArray(turn.tools)
 })
-const conversationSchema = summarySchema.extend({ sessionId: z.string().optional(), turns: z.array(turnSchema) })
+const resourcesSchema = z.object({
+  workbookIds: z.array(z.uuid()).max(128), attachmentIds: z.array(z.uuid()).max(128), references: z.array(contextReferenceSchema).max(64),
+})
+const conversationSchema = summarySchema.extend({ sessionId: z.string().optional(), sessionPolicy: z.string().optional(), resources: resourcesSchema.optional(), turns: z.array(turnSchema) })
 const indexSchema = z.object({
   version: z.literal(1), workspaces: z.array(workspaceSchema).min(1), conversations: z.array(summarySchema),
   draftWorkspaceId: z.string(), currentId: uuid.optional(),
@@ -100,7 +104,7 @@ export class ConversationStore {
   }
 
   private path(id: string) { return join(this.directory, uuid.parse(id) + '.json') }
-  private summary({ turns: _turns, sessionId: _sessionId, ...summary }: Conversation): ConversationSummary { return summary }
+  private summary({ turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary }: Conversation): ConversationSummary { return summary }
   private async read(id: string): Promise<Conversation> {
     const conversation = conversationSchema.parse(JSON.parse(await readFile(this.path(id), 'utf8')))
     if (conversation.id !== id) throw new Error('对话记录不匹配。')

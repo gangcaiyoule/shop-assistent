@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
+import { copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { DataCommand, Reply, Request, WorkerValue } from './protocol.js'
@@ -11,6 +12,7 @@ import { attachmentCommandSchema } from './attachment-contract.js'
 import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddressSchema, sheetFiltersSchema } from './context-contract.js'
 import { taskCommandSchema } from './task-service.mjs'
 import { systemProxyEnvironment } from './network-environment.mjs'
+import { artifactCommandSchema, type OutputArtifact } from './artifact-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -185,6 +187,24 @@ async function handleAttachmentRequest(event: IpcMainInvokeEvent, input: unknown
   }
 }
 
+async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) {
+  const owner = senderWindow(event)
+  const command = artifactCommandSchema.parse(input)
+  if (!['open', 'reveal', 'save'].includes(command.method)) return callWorker({ id: randomUUID(), action: 'artifact', command })
+  if (!('id' in command)) throw new Error('产物编号无效。')
+  const resolved = await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'resolvePath', id: command.id } }) as { path: string; artifact: OutputArtifact }
+  if (command.method === 'reveal') { shell.showItemInFolder(resolved.path); return }
+  if (command.method === 'open') {
+    const error = await shell.openPath(resolved.path)
+    if (error) throw new Error('无法打开文件：' + error)
+    return
+  }
+  const picked = await dialog.showSaveDialog(owner, { title: '保存助手生成的文件', defaultPath: basename(resolved.artifact.name) })
+  if (picked.canceled || !picked.filePath) return false
+  await copyFile(resolved.path, picked.filePath)
+  return true
+}
+
 function createWindow() {
   window = new BrowserWindow({
     title: '店知',
@@ -226,6 +246,7 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId('com.shop-assistent.desktop')
     ipcMain.handle('data:request', handleDataRequest)
     ipcMain.handle('attachment:request', handleAttachmentRequest)
+    ipcMain.handle('artifact:request', handleArtifactRequest)
     ipcMain.handle('task:request', (event, input: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'task', command: taskCommandSchema.parse(input) })
