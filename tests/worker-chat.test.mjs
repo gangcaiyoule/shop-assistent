@@ -174,3 +174,25 @@ test('idle history restores named legacy outputs once with a backup and no extra
   assert.deepEqual(again.current.turns[0].artifacts, restored.current.turns[0].artifacts)
   assert.equal(h.calls.length, 1)
 })
+
+test('a failed optional output recovery keeps the original conversation readable and openable', async (t) => {
+  const h = await fixture(t)
+  h.onExecute(async (options) => {
+    await mkdir(join(options.workspace, 'outputs'), { recursive: true })
+    await writeFile(join(options.workspace, 'outputs', '趋势.png'), Buffer.from(png, 'base64'))
+    options.emit({ type: 'assistant_delta', text: '旧图 `outputs/趋势.png`。' })
+  })
+  const runId = await h.send('保留旧对话', { references: [], attachmentIds: [], webEnabled: false })
+  const id = h.replies.find((reply) => reply.runId === runId && reply.event?.type === 'conversation_started').event.conversation.id
+  const path = join(h.profile, 'chat-sessions', id + '.json')
+  const original = await readFile(path, 'utf8')
+  const backups = join(h.profile, 'chat-sessions', 'backups')
+  await mkdir(backups)
+  await writeFile(join(backups, id + '.before-artifact-recovery.json'), '{"interrupted":')
+  const current = (await h.request({ action: 'history' })).current
+  assert.equal(current.id, id)
+  assert.equal(current.turns[0].artifacts, undefined)
+  assert.match(current.turns[0].answer, /旧图/)
+  assert.equal((await h.request({ action: 'openConversation', conversationId: id })).current.id, id)
+  assert.equal(await readFile(path, 'utf8'), original)
+})

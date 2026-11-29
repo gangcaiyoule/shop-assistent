@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, link, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
@@ -212,8 +212,19 @@ export class ConversationStore {
       const recovered = conversationSchema.parse(conversation)
       const backups = join(this.directory, 'backups')
       await mkdir(backups, { recursive: true })
-      try { await writeFile(join(backups, conversation.id + '.before-artifact-recovery.json'), original, { encoding: 'utf8', flag: 'wx' }) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      const backup = join(backups, conversation.id + '.before-artifact-recovery.json')
+      const temporary = backup + '.' + randomUUID() + '.tmp'
+      try {
+        await writeFile(temporary, original, { encoding: 'utf8', flag: 'wx' })
+        try { await link(temporary, backup) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          // Older interrupted versions may have left a partial backup. Preserve the live history
+          // until there is a complete, matching first copy rather than trusting its filename.
+          const existing = conversationSchema.parse(JSON.parse(await readFile(backup, 'utf8')))
+          if (existing.id !== conversation.id || existing.workspaceId !== conversation.workspaceId) throw new Error('旧产物恢复备份与当前对话不匹配。')
+        }
+      } finally { await rm(temporary, { force: true }) }
       // Output metadata does not change turn contents, timestamps or conversation ordering.
       await writeJSON(path, recovered)
     })

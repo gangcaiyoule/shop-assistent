@@ -123,6 +123,27 @@ test('output recovery is serialized, backs up exact original bytes, and preserve
   assert.equal(await readFile(backup, 'utf8'), original)
 })
 
+test('an incomplete or mismatched recovery backup never permits overwriting the original history', async (t) => {
+  const { store, profile } = await setup(t)
+  const { conversation } = await store.begin('备份中断')
+  conversation.turns.push(turn('备份中断')); await store.save(conversation)
+  const path = join(profile, 'chat-sessions', conversation.id + '.json')
+  const original = await readFile(path, 'utf8')
+  const backups = join(profile, 'chat-sessions', 'backups')
+  await mkdir(backups)
+  const backup = join(backups, conversation.id + '.before-artifact-recovery.json')
+  const restore = async (current) => { current.turns[0].answer = 'recovered'; return true }
+  await writeFile(backup, '{"id":')
+  await assert.rejects(store.recoverArtifacts(restore))
+  assert.equal(await readFile(path, 'utf8'), original)
+  await writeFile(backup, JSON.stringify({ ...conversation, id: randomUUID() }))
+  await assert.rejects(store.recoverArtifacts(restore), /不匹配/)
+  assert.equal(await readFile(path, 'utf8'), original)
+  await rm(backup)
+  await store.recoverArtifacts(restore)
+  assert.equal(await readFile(backup, 'utf8'), original)
+})
+
 test('invalid conversation IDs and corrupt indexes fail without replacing saved data', async (t) => {
   const { store, profile } = await setup(t)
   await store.snapshot()

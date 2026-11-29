@@ -193,6 +193,11 @@ async function executeArtifact(command: ArtifactCommand): Promise<ArtifactOutput
   }
 }
 
+async function recoverCurrentArtifacts() {
+  try { await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts)) }
+  catch (error) { console.warn('历史生成文件暂未恢复，保留原有对话继续读取。', error instanceof Error ? error.message : String(error)) }
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
   if (active) throw new Error('当前对话正在回复。')
@@ -287,7 +292,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
       case 'history':
-        if (!active) await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts))
+        if (!active) await recoverCurrentArtifacts()
         reply({ id: data.id, value: await conversations.snapshot() }); return
       case 'send': await send(data); break
       case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
@@ -303,7 +308,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'openConversation':
         if (active) throw new Error('请先停止当前回复。')
         await conversations.open(data.conversationId)
-        await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts))
+        await recoverCurrentArtifacts()
         reply({ id: data.id, value: await conversations.snapshot() }); return
     }
     reply({ id: data.id })

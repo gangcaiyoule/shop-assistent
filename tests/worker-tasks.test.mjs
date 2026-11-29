@@ -48,6 +48,7 @@ async function fixture(t, { blockTaskValidation = false, notificationError } = {
       return { conversation: structuredClone(current), workspace: { id: 'default', path: workspace, available: true } }
     }
     async save(value) { current = structuredClone(value); conversationWrites.push(structuredClone(value)) }
+    async recoverArtifacts() { /* This task-I/O fixture has no legacy generated files. */ }
   }
   class WorkbookError extends Error { constructor(code, message) { super(message); this.code = code } }
   const realTaskModule = await import(pathToFileURL(join(root, 'desktop-dist', 'task-service.mjs')).href)
