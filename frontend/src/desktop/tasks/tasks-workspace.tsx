@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Bell, CalendarClock, CheckCircle2, ChevronDown, Clock3, FileClock, Folder, Globe, History, LoaderCircle, MessageCircle, PauseCircle, Pencil, Play, Plus, RefreshCw, Square, Trash2, XCircle } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarClock, ChartNoAxesCombined, CheckCircle2, ChevronDown, Clock3, FileClock, Folder, Globe, History, LoaderCircle, MessageCircle, PauseCircle, Pencil, Play, Plus, RefreshCw, Square, Trash2, XCircle } from 'lucide-react'
 import type { Workspace } from '../../../../desktop/chat-contract'
 import type { DesktopTasks, TaskDefinition, TaskRun, TaskRunStatus } from '../../../../desktop/task-contract'
+import type { DesktopArtifacts } from '../../../../desktop/artifact-contract'
+import type { ChartPayload } from '../../../../desktop/data-contract'
 import { scheduleLabel } from '../../../../desktop/scheduler/schedule'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -14,6 +16,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AssistantMarkdown } from '@/components/workspace/assistant-markdown'
 import { ToolCallList } from '@/components/workspace/tool-trace'
+import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { errorMessage } from '@/lib/errors'
 import { TaskEditor } from './task-editor'
 import './tasks-workspace.css'
@@ -24,6 +27,8 @@ export type TasksWorkspaceProps = {
   defaultWorkspaceId: string
   headerActions?: ReactNode
   onAskAssistant?: (message: string, workspaceId?: string) => void
+  artifactApi?: DesktopArtifacts
+  onOpenChart?: (chart: ChartPayload, run: TaskRun) => void
 }
 type View = { kind: 'list' } | { kind: 'edit'; taskId?: string } | { kind: 'history'; taskId?: string }
 const statuses: Record<TaskRunStatus, { label: string; Icon: typeof Clock3 }> = {
@@ -48,7 +53,7 @@ function taskQuestion(run: TaskRun) {
   return `请分析这次定时任务的结果，并给出下一步建议。\n\n任务：${run.taskTitle}\n执行时间：${run.startedAt ?? run.scheduledAt}\n执行状态：${statuses[run.status].label}\n\n${excerpt}`.slice(0, 1000)
 }
 
-export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActions, onAskAssistant }: TasksWorkspaceProps) {
+export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActions, onAskAssistant, artifactApi, onOpenChart }: TasksWorkspaceProps) {
   const [tasks, setTasks] = useState<TaskDefinition[]>([])
   const [runs, setRuns] = useState<TaskRun[]>([])
   const [loading, setLoading] = useState(true)
@@ -113,7 +118,7 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
                 canRetry={tasks.some((task) => task.id === run.taskId) && !runs.some((item) => item.taskId === run.taskId && isPending(item))}
                 onCancel={() => void perform(`cancel:${run.id}`, () => api.cancel(run.id))}
                 onRetry={() => void perform(`run:${run.taskId}`, () => api.runNow(run.taskId))}
-                onAskAssistant={onAskAssistant} />)}</div>
+                onAskAssistant={onAskAssistant} artifactApi={artifactApi} onOpenChart={onOpenChart} />)}</div>
                 : <Empty><EmptyHeader><EmptyMedia variant="icon"><FileClock /></EmptyMedia><EmptyTitle>还没有执行记录</EmptyTitle><EmptyDescription>任务按计划执行或点击“立即运行”后，结果会保存在这里。</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" variant="outline" onClick={() => setView({ kind: 'list' })}>返回任务</Button></EmptyContent></Empty>}
             </> : <>
               <div className="dianzhi-task-section-heading"><div><h1>安排助手的下一次工作</h1><p>按计划执行任务，完成后查看结果或接收通知。</p></div><div className="dianzhi-task-actions"><Button type="button" variant="outline" onClick={() => setView({ kind: 'history' })}><History data-icon="inline-start" />执行记录</Button><Button type="button" onClick={() => setView({ kind: 'edit' })}><Plus data-icon="inline-start" />新建任务</Button></div></div>
@@ -137,9 +142,10 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
   </section>
 }
 
-function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, onRetry, onAskAssistant }: {
+function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, onRetry, onAskAssistant, artifactApi, onOpenChart }: {
   run: TaskRun; initialOpen: boolean; workspaceName: string; busy: boolean; canRetry: boolean
   onCancel: () => void; onRetry: () => void; onAskAssistant?: (message: string, workspaceId?: string) => void
+  artifactApi?: DesktopArtifacts; onOpenChart?: (chart: ChartPayload, run: TaskRun) => void
 }) {
   const [open, setOpen] = useState(initialOpen)
   return <Collapsible className="dianzhi-task-run" open={open} onOpenChange={setOpen}>
@@ -151,7 +157,9 @@ function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, 
         {run.error && <Alert variant={run.status === 'failed' ? 'destructive' : 'default'}><AlertTitle>{statuses[run.status].label}</AlertTitle><AlertDescription>{run.error}</AlertDescription></Alert>}
         {run.tools.length > 0 && <ToolCallList calls={run.tools} />}
         {run.output ? <div className="dianzhi-task-run-output"><AssistantMarkdown text={run.output} /></div>
-          : <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : run.status === 'running' ? '助手正在执行任务，完成后会显示结果和工具过程。' : '本次执行没有返回文字结果。'}</p>}
+          : !run.artifacts?.length && <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : run.status === 'running' ? '助手正在执行任务，完成后会显示结果和工具过程。' : '本次执行没有返回文字结果。'}</p>}
+        {artifactApi && run.artifacts?.length ? <GeneratedArtifacts artifacts={run.artifacts} api={artifactApi} onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, run) : undefined} /> : null}
+        {onOpenChart && run.charts?.filter((chart) => !artifactApi || !run.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) => <Button key={chart.chartId} type="button" variant="outline" onClick={() => onOpenChart(chart, run)}><ChartNoAxesCombined data-icon="inline-start" />{chart.spec.title}</Button>)}
         {run.notificationError && <Alert><AlertTitle>桌面通知未发送</AlertTitle><AlertDescription>{run.notificationError} 执行结果已保存在这里。</AlertDescription></Alert>}
         <div className="dianzhi-task-actions">{isPending(run) ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancel}><Square data-icon="inline-start" />取消本次执行</Button> : <Button type="button" variant="outline" size="sm" disabled={busy || !canRetry} onClick={onRetry}><Play data-icon="inline-start" />再次运行</Button>}{run.output && onAskAssistant && <Button type="button" variant="outline" size="sm" onClick={() => onAskAssistant(taskQuestion(run), run.snapshot.workspaceId)}><MessageCircle data-icon="inline-start" />询问助手</Button>}</div>
       </div>

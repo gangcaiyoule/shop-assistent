@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from 'lucide-react'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
+import type { OutputArtifact } from '../../../desktop/artifact-contract'
+import type { TaskRun } from '../../../desktop/task-contract'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -13,6 +15,7 @@ import {
   SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
 } from '@/components/ui/sidebar'
 import { DiagnosisChat } from '@/components/workspace/diagnosis-chat'
+import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
@@ -34,6 +37,7 @@ const pages = [
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
 const assistantPanelId = 'desktop-assistant-panel'
+type ChartEntry = { chart: ChartPayload; question?: string; workspaceId?: string; artifacts?: OutputArtifact[] }
 
 function subscribeToWindowWidth(onChange: () => void) {
   window.addEventListener('resize', onChange)
@@ -59,7 +63,10 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const [activeFileId, setActiveFileId] = useState<string | null>(null)
   const [chosenWorkbookId, setChosenWorkbookId] = useState<string | null>(null)
   const [locateRange, setLocateRange] = useState<RangeRef | null>(null)
-  const [openChartId, setOpenChartId] = useState<string | null>(null)
+  const [openedChart, setOpenedChart] = useState<ChartEntry | null>(null)
+  const [taskCharts, setTaskCharts] = useState<ChartEntry[]>([])
+  const [artifactLibrary, setArtifactLibrary] = useState<{ conversationId: string; artifacts: OutputArtifact[]; charts: ChartEntry[] } | null>(null)
+  const [artifactLibraryError, setArtifactLibraryError] = useState<string | null>(null)
   const [navigationHidden, setNavigationHidden] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [assistantOpen, setAssistantOpen] = useState(() => { try { return localStorage.getItem('shop.layout.assistantOpen') === 'true' } catch { return false } })
@@ -97,10 +104,38 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   }, [api, loadAttempt])
 
   const workbook = library.find((file) => file.fileId === activeFileId) ?? null
-  const charts = chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart) => ({
-    chart, question: chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined,
-  })))
-  const selectedChart = charts.find(({ chart }) => chart.chartId === openChartId) ?? charts.at(-1)
+  const conversationId = chat.snapshot?.current?.id
+  const messageArtifacts = chat.messages.flatMap((message) => message.artifacts ?? [])
+  const artifactRevision = messageArtifacts.map((artifact) => artifact.id).sort().join(',')
+  const currentArtifactLibrary = artifactLibrary?.conversationId === conversationId ? artifactLibrary : null
+  const conversationArtifacts = [...new Map([...(currentArtifactLibrary?.artifacts ?? []), ...messageArtifacts].map((artifact) => [artifact.id, artifact])).values()]
+  const charts = [...new Map<string, ChartEntry>([
+    ...chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart): ChartEntry => ({ chart, workspaceId: chat.workspace?.id,
+      question: chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined }))),
+    ...(currentArtifactLibrary?.charts ?? []), ...taskCharts, ...(openedChart ? [openedChart] : []),
+  ].map((entry) => [entry.chart.chartId, entry])).values()]
+  const selectedChart = openedChart ?? charts.at(-1)
+
+  useEffect(() => {
+    let current = true
+    setArtifactLibraryError(null)
+    if (!api.artifacts || !conversationId) return
+    const artifactsApi = api.artifacts
+    void artifactsApi.list({ conversationId, workspaceId: chat.workspace?.id }).then(async (artifacts) => {
+      if (current) setArtifactLibrary({ conversationId, artifacts, charts: [] })
+      const loaded = await Promise.allSettled(artifacts.filter((artifact) => artifact.kind === 'chart').map(async (artifact): Promise<ChartEntry | null> => {
+        const chart = await artifactsApi.chart(artifact.id)
+        if (!chart) return null
+        const index = chat.messages.findIndex((message) => message.artifacts?.some((item) => item.id === artifact.id))
+        return { chart, workspaceId: artifact.scope.workspaceId, question: index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined }
+      }))
+      if (current) {
+        setArtifactLibrary({ conversationId, artifacts, charts: loaded.flatMap((entry) => entry.status === 'fulfilled' && entry.value ? [entry.value] : []) })
+        if (loaded.some((entry) => entry.status === 'rejected')) setArtifactLibraryError('部分历史图表暂不可用，其余生成文件仍可查看。')
+      }
+    }).catch((error) => { if (current) setArtifactLibraryError(errorMessage(error, '无法读取会话生成的文件。')) })
+    return () => { current = false }
+  }, [api.artifacts, conversationId, chat.workspace?.id, artifactRevision])
 
   function openWorkbook(id: string) {
     if (id !== activeFileId && sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并切换工作簿？')) return
@@ -128,11 +163,36 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     return context.filters?.length ? `${label} · 已应用 ${context.filters.length} 个筛选条件` : label
   }
 
-  function openChart(chart: ChartPayload) {
+  function openChart(chart: ChartPayload, question?: string) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
     if (sheetDirty) setDataEpoch((value) => value + 1)
-    setOpenChartId(chart.chartId)
+    setTaskCharts([])
+    setOpenedChart({ chart, question, workspaceId: chat.workspace?.id })
     setPage('charts')
+  }
+
+  function openTaskChart(chart: ChartPayload, run: TaskRun) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
+    const entry = (payload: ChartPayload): ChartEntry => ({ chart: payload, question: `定时任务：${run.taskTitle}`, workspaceId: run.snapshot.workspaceId, artifacts: run.artifacts })
+    setTaskCharts((run.charts ?? []).map(entry))
+    setOpenedChart(entry(chart))
+    setPage('charts')
+  }
+
+  async function askChart(reference: ContextReference) {
+    if (selectedChart?.workspaceId && selectedChart.workspaceId !== chat.workspace?.id) {
+      setAssistantOpen(true)
+      if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务图表。'); return }
+      if (!chat.snapshot?.workspaces.some((workspace) => workspace.id === selectedChart.workspaceId && workspace.available)) { setReferenceError('这张任务图表的工作目录不可用，请先恢复原目录。'); return }
+      if (!await chat.reset()) return
+      attachments.clear(); setChosenWorkbookId(null); setReferences([]); setPickerOpen(false)
+      if (!await chat.selectWorkspace(selectedChart.workspaceId)) return
+      setReferences([reference]); setReferenceError(null)
+      setFocusKey((value) => value + 1)
+      return
+    }
+    askAssistant(reference)
   }
 
   function showSource(ref: RangeRef) {
@@ -147,12 +207,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   async function newConversation() {
     if (chat.sending || chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
-    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenChartId(null); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(true); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   async function openConversation(id: string) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并打开对话？')) return
-    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenChartId(null); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
   function changePage(next: Page) {
@@ -179,7 +239,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务结果。'); return }
     if (workspaceId && workspaceId !== chat.workspace?.id) {
       if (!await chat.reset()) return
-      setReferences([]); attachments.clear(); setOpenChartId(null); setChosenWorkbookId(null); setPickerOpen(false)
+      setReferences([]); attachments.clear(); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setPickerOpen(false)
       if (!await chat.selectWorkspace(workspaceId)) return
     }
     setReferenceError(null)
@@ -201,11 +261,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     return () => window.removeEventListener('keydown', shortcut)
   }, [chat.reset, chat.sending, chat.restoring, sheetDirty])
 
-  const notice = chat.actionError || chat.workspace?.available === false ? <Alert variant="destructive">
+  const actionError = chat.actionError ?? (page === 'charts' ? artifactLibraryError : null)
+  const notice = actionError || chat.workspace?.available === false ? <Alert variant="destructive">
     <CircleAlert aria-hidden="true" />
     <AlertTitle>{chat.workspace?.available === false ? '工作文件夹不可用' : '操作未完成'}</AlertTitle>
     <AlertDescription>
-      <p>{chat.actionError ?? '请恢复原路径后重试。使用其他文件夹，请新建对话。'}</p>
+      <p>{actionError ?? '请恢复原路径后重试。使用其他文件夹，请新建对话。'}</p>
       <Button type="button" variant="link" size="sm" disabled={chat.restoring || chat.sending} onClick={() => void chat.retryHistory()}>重新检查</Button>
     </AlertDescription>
   </Alert> : undefined
@@ -250,6 +311,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       if (message.role !== 'user') return null
       const records = message.attachments ?? attachments.items.flatMap((item) => item.record && message.options?.attachmentIds?.includes(item.record.id) ? [item.record] : [])
       return records.length ? <ChatMessageAttachments records={records} api={api.attachments} /> : null
+    },
+    renderMessageArtifacts: (message: typeof chat.messages[number]) => {
+      if (message.role !== 'assistant' || !message.artifacts?.length || !api.artifacts) return null
+      const index = chat.messages.findIndex((entry) => entry.id === message.id)
+      const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
+      return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
     },
   }
 
@@ -343,10 +410,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           const original = selectedChart.chart.result.revisions?.[ref.fileId]
           return current && (original ? original !== current : changedFiles.has(ref.fileId))
         }))}
-        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={askAssistant} /></div>
+        charts={charts} onChooseChart={(id) => { const entry = charts.find(({ chart }) => chart.chartId === id); if (entry) setOpenedChart(entry) }}
+        artifacts={selectedChart?.artifacts ?? conversationArtifacts} artifactApi={api.artifacts}
+        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={(reference) => void askChart(reference)} /></div>
       {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
         workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
-        headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} /></div>}
+        headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} artifactApi={api.artifacts} onOpenChart={openTaskChart} /></div>}
       </ResizablePanel>
       {dockVisible && !assistantOverlay && <>
         <ResizableHandle className="desktop-resize-handle" elementRef={assistant.handleRef} aria-label="调整助手栏宽度" disableDoubleClick />

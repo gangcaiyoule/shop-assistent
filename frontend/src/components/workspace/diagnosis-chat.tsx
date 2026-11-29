@@ -38,11 +38,12 @@ type DiagnosisChatProps = {
   sendBlocked?: boolean
   canSendEmpty?: boolean
   renderMessageAttachments?: (message: ChatMessage) => ReactNode
+  renderMessageArtifacts?: (message: ChatMessage) => ReactNode
 }
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, notice,
-  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -69,6 +70,7 @@ export function DiagnosisChat({
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
                   <ChatTurn message={message} onRetry={retry} disabled={disabled}
                     attachments={renderMessageAttachments?.(message)}
+                    artifacts={renderMessageArtifacts?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
                     onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
@@ -86,13 +88,14 @@ export function DiagnosisChat({
   </main>
 }
 
-function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments }: {
+function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts }: {
   message: ChatMessage
   onRetry?: () => void
   onOpenChart?: (chart: ChartPayload) => void
   disabled: boolean
   contextLabel?: string
   attachments?: ReactNode
+  artifacts?: ReactNode
 }) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
@@ -113,8 +116,9 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} />
+      {artifacts}
       {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
-      {onOpenChart && message.charts?.map((chart) =>
+      {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
           <span>{chart.spec.title}</span>
@@ -125,7 +129,7 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
       </div>}
-      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
+      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && !message.artifacts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
     </MessageContent>
   </Message>
 }
