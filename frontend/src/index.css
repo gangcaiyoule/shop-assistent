@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/ui/popover.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @layer base {
@@ -51,6 +52,7 @@
   --primary: #171717;
   --primary-foreground: #fff;
   --destructive: #a3211b;
+  --caution-foreground: #95501f;
   --send-blue: #1447e6;
   --radius: 0.625rem;
   --layer-menu: 60;

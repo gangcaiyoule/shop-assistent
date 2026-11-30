@@ -12,6 +12,7 @@ import {
   ArrowRight02Icon as ArrowRight02IconSvg,
   ArrowUp01Icon as ArrowUp01IconSvg,
   ArrowUp02Icon as ArrowUp02IconSvg,
+  ArrowUpRight02Icon as ArrowUpRight02IconSvg,
   Attachment01Icon as Attachment01IconSvg,
   BubbleChatIcon as BubbleChatIconSvg,
   Calendar03Icon as Calendar03IconSvg,
@@ -57,6 +58,9 @@ import {
   PencilEdit02Icon as PencilEdit02IconSvg,
   PlayIcon as PlayIconSvg,
   PlusSignIcon as PlusSignIconSvg,
+  PlugSocketIcon as PlugSocketIconSvg,
+  Plug01Icon as Plug01IconSvg,
+  RotateClockwiseIcon as RotateClockwiseIconSvg,
   Settings04Icon as Settings04IconSvg,
   SidebarLeft01Icon as SidebarLeft01IconSvg,
   StopIcon as StopIconSvg,
@@ -84,6 +88,7 @@ export const ArrowDown = /* @__PURE__ */ createIcon('ArrowDown', ArrowDown02Icon
 export const ArrowLeft = /* @__PURE__ */ createIcon('ArrowLeft', ArrowLeft02IconSvg)
 export const ArrowRight = /* @__PURE__ */ createIcon('ArrowRight', ArrowRight02IconSvg)
 export const ArrowUp = /* @__PURE__ */ createIcon('ArrowUp', ArrowUp02IconSvg)
+export const ArrowUpRight = /* @__PURE__ */ createIcon('ArrowUpRight', ArrowUpRight02IconSvg)
 export const Bell = /* @__PURE__ */ createIcon('Bell', Notification02IconSvg)
 export const CalendarClock = /* @__PURE__ */ createIcon('CalendarClock', CalendarClockIconSvg)
 export const CalendarDays = /* @__PURE__ */ createIcon('CalendarDays', Calendar03IconSvg)
@@ -133,6 +138,9 @@ export const PauseCircle = /* @__PURE__ */ createIcon('PauseCircle', PauseCircle
 export const Pencil = /* @__PURE__ */ createIcon('Pencil', PencilEdit02IconSvg)
 export const Play = /* @__PURE__ */ createIcon('Play', PlayIconSvg)
 export const Plus = /* @__PURE__ */ createIcon('Plus', PlusSignIconSvg)
+export const Plug = /* @__PURE__ */ createIcon('Plug', PlugSocketIconSvg)
+export const Unplug = /* @__PURE__ */ createIcon('Unplug', Plug01IconSvg)
+export const RotateCw = /* @__PURE__ */ createIcon('RotateCw', RotateClockwiseIconSvg)
 export const RefreshCw = /* @__PURE__ */ createIcon('RefreshCw', ArrowReloadHorizontalIconSvg)
 export const Save = /* @__PURE__ */ createIcon('Save', FloppyDiskIconSvg)
 export const SlidersHorizontal = /* @__PURE__ */ createIcon('SlidersHorizontal', Settings04IconSvg)

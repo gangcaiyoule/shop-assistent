@@ -4,7 +4,7 @@ import type { DesktopResearch } from '../../../desktop/research-contract'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { InputGroupButton } from '@/components/ui/input-group'
 import { ChatAttachmentPicker, type ChatAttachments } from '@/components/workspace/chat-attachments'
-import { ResearchConnectionDialog } from './research-connection'
+import { ResearchConnectionPopover } from './research-connection'
 
 export function ChatComposerMenu({ attachments, research, webEnabled, onWebChange, disabled }: {
   attachments: ChatAttachments
@@ -26,7 +26,7 @@ export function ChatComposerMenu({ attachments, research, webEnabled, onWebChang
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" sideOffset={8} collisionPadding={12} onCloseAutoFocus={(event) => {
           if (openingResearch.current) {
-            // The research dialog takes focus when opened from the menu.
+            // The research popover takes focus when opened from the menu.
             event.preventDefault()
             openingResearch.current = false
           }
@@ -44,6 +44,6 @@ export function ChatComposerMenu({ attachments, research, webEnabled, onWebChang
         </DropdownMenuContent>
       </DropdownMenu>}
     </ChatAttachmentPicker>
-    {research && <ResearchConnectionDialog api={research} open={researchOpen} onOpenChange={setResearchOpen} returnFocusTo={trigger} />}
+    {research && <ResearchConnectionPopover api={research} open={researchOpen} onOpenChange={setResearchOpen} anchorRef={trigger} />}
   </>
 }

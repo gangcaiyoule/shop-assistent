@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, Table2, X } from '@/components/icons'
+import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Popover, PopoverAnchor, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAction, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { errorMessage } from '@/lib/errors'
 import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
@@ -81,17 +80,16 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
           const bounds = frame.current?.getBoundingClientRect()
           return new DOMRect((bounds?.left ?? 0) + (anchor?.x ?? 0), (bounds?.top ?? 0) + (anchor?.y ?? 0), 0, 0)
         } } }} />
-        <PopoverContent className="chart-selection-actions" role="toolbar" aria-label="图表选区操作" side="top" align="end" sideOffset={12}
+        <PopoverContent layout="list" className="chart-selection-actions" role="toolbar" aria-orientation="vertical" aria-label="图表选区操作" side="top" align="end" sideOffset={12}
           collisionBoundary={frame.current} collisionPadding={8}
           onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
           onEscapeKeyDown={() => select(null)}
           onInteractOutside={(event) => { if (frame.current?.contains(event.target as Node)) event.preventDefault() }}>
-          {onAskAssistant && <Button type="button" variant="ghost" size="sm" disabled={!reference} onClick={() => {
+          {onAskAssistant && <PopoverAction icon={<MessageCircle />} label="询问助手" disabled={!reference} onClick={() => {
             if (reference) { onAskAssistant(reference); setActionsOpen(false) }
-          }}><MessageCircle data-icon="inline-start" />询问助手</Button>}
-          {onAskAssistant && <Separator orientation="vertical" className="h-4" />}
-          <Button type="button" variant="ghost" size="sm" disabled={!reference || copying} onClick={() => void copySelection()}><Copy data-icon="inline-start" />{copying ? '复制中…' : '复制'}</Button>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label="清除图表选区" onClick={() => select(null)}><X /></Button>
+          }} />}
+          <PopoverAction icon={<Copy />} label={copying ? '复制中…' : '复制'} disabled={!reference || copying} onClick={() => void copySelection()} />
+          <PopoverAction icon={<X />} label="清除选区" aria-label="清除图表选区" onClick={() => select(null)} />
         </PopoverContent>
       </Popover>
     </div>
@@ -170,23 +168,18 @@ function SourcePopover({ sources, metricLabel, scope, resolveSource, onLocateSou
   useEffect(() => { if (!active) setOpen(false) }, [active])
   return <Popover open={active && open} onOpenChange={setOpen}>
     <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm"><FileSpreadsheet data-icon="inline-start" />数据来源<ChevronDown data-icon="inline-end" /></Button></PopoverTrigger>
-    <PopoverContent className="dianzhi-chart-source-popover" align="end" sideOffset={8} aria-label="数据来源详情">
-    <PopoverHeader><PopoverTitle>数据来源</PopoverTitle></PopoverHeader>
-    <p className="dianzhi-chart-source-detail">统计口径：{scope || '历史图表未记录筛选条件，请重新生成以确认范围。'}</p>
+    <PopoverContent layout="list" className="dianzhi-chart-source-popover" align="end" aria-label="数据来源详情">
+    <PopoverHeader><PopoverTitle>数据来源</PopoverTitle>
+      <PopoverDescription>统计口径：{scope || '历史图表未记录筛选条件，请重新生成以确认范围。'}</PopoverDescription>
+    </PopoverHeader>
     {sources.length === 0 ? <p className="dianzhi-chart-source-empty">暂无可回查的数据范围。</p>
       : <ul className="dianzhi-chart-sources">
         {sources.map((ref, index) => {
           const source = resolveSource(ref)
           return <li key={index}>
-            <span className="dianzhi-chart-source-name"><FileSpreadsheet size={16} aria-hidden="true" /><strong>{source?.fileName || '原工作簿'}</strong></span>
-            <span className="dianzhi-chart-source-detail">{source?.sheetName ? `${source.sheetName} · ` : ''}{ref.range || '整张工作表'}</span>
-            <Button type="button" variant="ghost" size="sm" className="dianzhi-chart-locate"
-              aria-label={sources.length > 1 ? `在原表中定位 ${source?.sheetName || ''} ${ref.range}` : undefined}
-              onClick={() => { setOpen(false); onLocateSource(ref) }}>
-              <Table2 data-icon="inline-start" />
-              <span>在原表中定位</span>
-              <ArrowRight data-icon="inline-end" />
-            </Button>
+            <PopoverAction icon={<FileSpreadsheet />} label={source?.fileName || '原工作簿'} trailing={<ArrowRight />}
+              description={`${source?.sheetName ? source.sheetName + ' · ' : ''}${ref.range || '整张工作表'} · 在原表中定位`}
+              onClick={() => { setOpen(false); onLocateSource(ref) }} />
           </li>
         })}
       </ul>}

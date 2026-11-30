@@ -23,7 +23,7 @@ export function TaskDatePicker({ id, value, onChange, timezone, disabled, invali
       aria-invalid={invalid} aria-describedby="task-once-at-error" aria-label={`执行日期：${label}`}>
       <CalendarDays data-icon="inline-start" /><span className="truncate">{label}</span>
     </Button></PopoverTrigger>
-    <PopoverContent align="start" className="w-auto max-w-[calc(100vw-24px)] p-0">
+    <PopoverContent align="start" aria-label="选择执行日期" className="w-auto gap-0 p-0">
       <PopoverHeader className="px-3 pt-3"><PopoverTitle>选择执行日期</PopoverTitle><PopoverDescription>{timezone}</PopoverDescription></PopoverHeader>
       <Calendar mode="single" required selected={date} defaultMonth={date ?? today} today={today} timeZone={zone} locale={zhCN}
         captionLayout="dropdown" startMonth={new TZDate(2000, 0, 1, zone)} endMonth={new TZDate(today.getFullYear() + 10, 11, 31, zone)}

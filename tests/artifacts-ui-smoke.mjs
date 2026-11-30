@@ -61,7 +61,7 @@ try {
   await sources.waitFor({ state: 'hidden' })
   await page.evaluate(() => window.chartFixture.setActive(true))
   await workspace.getByRole('button', { name: '数据来源', exact: true }).click()
-  await sources.getByRole('button', { name: '在原表中定位', exact: true }).click()
+  await sources.getByRole('button', { name: '门店销售.xlsx', exact: true }).click()
   assert.deepEqual(await page.evaluate(() => window.chartFixture.located), { fileId: 'book', sheetId: 'sales', range: 'A4:E6' })
   const hoverPoint = async (index) => {
     const area = await workspace.locator('.dianzhi-chart-plot').first().boundingBox()
