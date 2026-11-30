@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAction, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'

@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { Check } from 'lucide-react'
+import { Check } from '@/components/icons'
 import { DropdownMenu as Primitive } from 'radix-ui'
 import { cn } from '@/lib/utils'
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Bell, CalendarClock, ChartNoAxesCombined, CheckCircle2, ChevronDown, Clock3, FileClock, Folder, Globe, History, LoaderCircle, MessageCircle, PauseCircle, Pencil, Play, Plus, RefreshCw, Square, Trash2, XCircle } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarClock, ChartNoAxesCombined, CheckCircle2, ChevronDown, Clock3, FileClock, Folder, Globe, History, LoaderCircle, MessageCircle, PauseCircle, Pencil, Play, Plus, RefreshCw, Square, Trash2, XCircle } from '@/components/icons'
 import type { Workspace } from '../../../../desktop/chat-contract'
 import type { DesktopTasks, TaskDefinition, TaskRun, TaskRunStatus } from '../../../../desktop/task-contract'
 import type { DesktopArtifacts } from '../../../../desktop/artifact-contract'

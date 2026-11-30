@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Globe, Paperclip, Plus, Telescope } from 'lucide-react'
+import { Globe, Paperclip, Plus, Telescope } from '@/components/icons'
 import type { DesktopResearch } from '../../../desktop/research-contract'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { InputGroupButton } from '@/components/ui/input-group'

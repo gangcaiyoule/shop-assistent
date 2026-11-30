@@ -126,7 +126,6 @@
 .desktop-chat-layout .composer-group > textarea { min-height: 56px; padding: 10px 12px 4px; }
 .desktop-chat-layout .composer-dock { padding-block-end: 28px; }
 .desktop-chat-layout .composer-actions { padding: 0 11px 9px; }
-.desktop-chat-layout .keyboard-hint { display: none; }
 .desktop-chat-layout .composer-menu-trigger { border-radius: 50%; color: var(--muted-foreground); }
 .desktop-chat-layout .composer-menu-trigger[data-state="open"] { background: var(--muted); }
 .desktop-chat-layout .composer-actions .send-button { width: 32px; height: 32px; background: var(--send-blue); }
@@ -278,7 +277,6 @@
 .question-bubble .context-references { margin-bottom: 6px; }
 .question-bubble .context-reference-list { max-height: none; }
 .composer-actions { gap: 5px; }
-.composer-actions .keyboard-hint { margin-left: auto; }
 .composer-actions .send-button { margin-left: auto; flex: none; }
 .desktop-assistant-context { padding: 14px 16px 4px; }
 .desktop-assistant-context p { margin-bottom: 5px; color: var(--muted-foreground); font-size: 12px; }
@@ -286,7 +284,6 @@
 .desktop-data-assistant .welcome-copy p, .desktop-data-assistant .assistant-text { font-size: 13px; }
 .desktop-data-assistant .thread-welcome { min-height: 150px; padding-block-end: 20px; }
 .desktop-data-assistant .composer { padding: 0; }
-.desktop-data-assistant .keyboard-hint { display: none; }
 
 @media (max-width: 960px) {
   .desktop-chat-layout {

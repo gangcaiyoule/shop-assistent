@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import { Check, Clock3 } from 'lucide-react'
+import { Check, Clock3 } from '@/components/icons'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Popover, PopoverAction, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'

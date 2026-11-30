@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { AlertCircle, FileSpreadsheet, FolderOpen, HardDrive, LoaderCircle } from 'lucide-react'
+import { AlertCircle, FileSpreadsheet, FolderOpen, HardDrive, LoaderCircle } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { DesktopData, ImportPreview, SheetImportOptions } from '../../../../desktop/data-contract'
 import { useDataRequest } from './data-model'

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactElement } from 'react'
-import { Copy, Download, X } from 'lucide-react'
+import { Copy, Download, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'

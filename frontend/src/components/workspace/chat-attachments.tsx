@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
-import { AlertCircle, FileSpreadsheet, Globe, ImageIcon, Paperclip, RefreshCw, X } from 'lucide-react'
+import { AlertCircle, FileSpreadsheet, Globe, ImageIcon, Paperclip, RefreshCw, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FolderOpen, FolderPlus, Monitor } from 'lucide-react'
+import { Check, ChevronDown, FolderOpen, FolderPlus, Monitor } from '@/components/icons'
 import type { Workspace } from '../../../desktop/chat-contract'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAction, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'

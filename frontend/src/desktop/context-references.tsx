@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChartNoAxesCombined, ChevronDown, Grid2X2, X } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronDown, Grid2X2, X } from '@/components/icons'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'

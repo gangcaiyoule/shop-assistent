@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays } from '@/components/icons'
 import { TZDate } from 'react-day-picker'
 import { zhCN } from 'react-day-picker/locale'
 import { Button } from '@/components/ui/button'

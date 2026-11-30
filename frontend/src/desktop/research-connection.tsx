@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowUpRight, Check, ChevronDown, ExternalLink, LoaderCircle, Monitor, Plug, RotateCw, Telescope, Unplug } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, ExternalLink, LoaderCircle, Monitor, Plug, RotateCw, Telescope, Unplug } from '@/components/icons'
 import type { DesktopResearch, ResearchState, ResearchStatus } from '../../../desktop/research-contract'
 import { connectedResearchSources, sourceLabels, type ConnectedResearchSource } from '../../../desktop/research-sources'
 import { Button } from '@/components/ui/button'
