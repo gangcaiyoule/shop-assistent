@@ -27,7 +27,7 @@ const api: DesktopAPI = {
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
-    prepare: () => ipcRenderer.invoke('research:request', { method: 'prepare' }),
+    prepare: (source) => ipcRenderer.invoke('research:request', { method: 'prepare', source }),
     updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),
     bind: (profileId, source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'bind', profileId, source }),
     disconnect: (source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'disconnect', source }),

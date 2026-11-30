@@ -78,19 +78,21 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
   }, [api, open, perform])
 
   const sourceLabel = sourceLabels[source]
+  const directBrowser = source === 'suning'
+  const stale = !directBrowser && status?.daemonStale
   const channel = status?.channels.find((entry) => entry.source === source)
   const profiles = status?.profiles.filter((entry) => entry.connected) ?? []
   const bound = channel?.profileId
-  const boundOnline = profiles.some((entry) => entry.id === bound)
+  const boundOnline = directBrowser ? !!bound : profiles.some((entry) => entry.id === bound)
   const detecting = pending === 'detect'
-  const firstSetup = channel?.state === 'not_configured' && !bound && !profiles.length
+  const firstSetup = channel?.state === 'not_configured' && !bound && (directBrowser || !profiles.length)
   const label = error ? (error.detectionTimeout ? '浏览器检测超时' : '操作未完成')
-    : detecting ? '正在检测' : status?.daemonStale ? '连接服务待更新' : channel ? stateLabels[channel.state] : '待检测'
-  const warning = Boolean(error || status?.daemonStale || ['needs_login', 'verification_required', 'rate_limited', 'unavailable'].includes(channel?.state ?? ''))
+    : detecting ? '正在检测' : stale ? '连接服务待更新' : directBrowser && channel?.state === 'unknown' ? '会话已保存，登录待确认' : channel ? stateLabels[channel.state] : '待检测'
+  const warning = Boolean(error || stale || ['needs_login', 'verification_required', 'rate_limited', 'unavailable'].includes(channel?.state ?? ''))
   const profile = profiles.find((entry) => entry.id === chosenProfiles[source])
     ?? profiles.find((entry) => entry.id === bound)
     ?? (profiles.length === 1 ? profiles[0] : undefined)
-  const picker = profiles.length > 0 && <div className="research-profiles">
+  const picker = !directBrowser && profiles.length > 0 && <div className="research-profiles">
     {profiles.length > 1 && <Field>
       <FieldLabel htmlFor={profileSelectId}>选择浏览器</FieldLabel>
       <Select value={profile?.id ?? ''} onValueChange={(id) => setChosenProfiles((previous) => ({ ...previous, [source]: id }))} disabled={!!pending}>
@@ -103,7 +105,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
       onClick={() => { if (profile) void perform(() => api.bind(profile.id, source)) }} />
   </div>
   const openBrowser = <PopoverAction icon={<Monitor />} label="打开专用浏览器" description={`前往${sourceLabel}登录或完成验证`}
-    trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.openBrowser('login', source))} />
+    trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => directBrowser ? api.login(source) : api.openBrowser('login', source))} />
 
   return <Popover open={open} onOpenChange={onOpenChange}>
     <PopoverAnchor virtualRef={anchor} />
@@ -137,19 +139,20 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
           <CollapsibleTrigger className="research-guide-trigger">首次连接指南</CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          <p className="research-note">在专用 Chrome 安装 OpenCLI 扩展，由本人登录{sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。</p>
-          <p className="research-note">{source === 'jd' ? '开启联网后，可以查询京东商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。' : '开启联网后，可以查询小红书上的探店笔记和评论。'}</p>
-          <PopoverAction icon={<ExternalLink />} label="安装浏览器扩展" disabled={!!pending} onClick={() => void perform(() => api.openBrowser('extension', source))} />
+          <p className="research-note">{directBrowser ? '打开苏宁专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。' : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
+          <p className="research-note">{source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
+          {!directBrowser && <PopoverAction icon={<ExternalLink />} label="安装浏览器扩展" disabled={!!pending} onClick={() => void perform(() => api.openBrowser('extension', source))} />}
         </CollapsibleContent>
       </Collapsible>
       {error && !error.detectionTimeout && <p className="research-note" role="alert">{error.message}</p>}
-      {status?.daemonStale && <PopoverAction icon={<RotateCw />} label="更新连接服务" disabled={!!pending}
+      {stale && <PopoverAction icon={<RotateCw />} label="更新连接服务" disabled={!!pending}
         description="更新会短暂断开其他应用的浏览器连接，请等其他 OpenCLI 任务结束后操作" onClick={() => void perform(() => api.updateService())} />}
-      {!error && channel && !status?.daemonStale && (bound || channel.state !== 'not_configured') && <p className="research-note">{channel.message}</p>}
+      {!error && channel && !stale && (bound || channel.state !== 'not_configured') && <p className="research-note">{channel.message}</p>}
+      {!directBrowser && status?.connectionMessage && <p className="research-note">{status.connectionMessage}</p>}
       {channel?.retryAfter && <p className="research-note">请在 {new Date(channel.retryAfter).toLocaleString('zh-CN')} 后重试。</p>}
       <PopoverAction icon={detecting ? <LoaderCircle className="animate-spin" /> : <RotateCw />} label="重新检测" disabled={!!pending}
         description={detecting ? '正在检查专用浏览器连接' : '确认专用浏览器已打开，再试一次'}
-        onClick={() => void perform(() => api.prepare(), 'detect')} />
+        onClick={() => void perform(() => api.prepare(source), 'detect')} />
       {boundOnline ? <PopoverAction icon={<Monitor />} label="登录或处理验证" description={`在已连接的浏览器中打开${sourceLabel}`}
         trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.login(source))} /> : openBrowser}
       {!bound && picker}
@@ -157,7 +160,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
         <CollapsibleTrigger className="research-manage">管理连接<ChevronDown size={14} /></CollapsibleTrigger>
         <CollapsibleContent>
           {picker}
-          {boundOnline && openBrowser}
+          {boundOnline && !directBrowser && openBrowser}
           <PopoverAction icon={<Unplug />} label="断开渠道" description={`仅断开${sourceLabel}，保留浏览器登录资料`} disabled={!!pending} onClick={() => void perform(() => api.disconnect(source))} />
         </CollapsibleContent>
       </Collapsible>}
