@@ -1,4 +1,4 @@
-import { Store } from 'lucide-react'
+import { Store } from '@/components/icons'
 
 export function Brand() {
   return <div className="shop-brand">

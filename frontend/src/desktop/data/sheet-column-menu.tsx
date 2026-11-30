@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
-import { Check, Filter, FilterX } from 'lucide-react'
+import { Check, Filter, FilterX } from '@/components/icons'
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuCheckboxItem,
   ContextMenuLabel, ContextMenuSeparator, ContextMenuItem,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from '@/components/icons'
 import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'

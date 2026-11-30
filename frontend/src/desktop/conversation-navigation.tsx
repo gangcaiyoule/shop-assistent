@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight, Folder } from 'lucide-react'
+import { ChevronRight, Folder } from '@/components/icons'
 import type { ChatSnapshot } from '../../../desktop/chat-contract'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'

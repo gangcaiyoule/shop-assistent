@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import { Clock3 } from 'lucide-react'
+import { Clock3 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'

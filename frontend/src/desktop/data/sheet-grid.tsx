@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Copy, MessageCircle } from 'lucide-react'
+import { Copy, MessageCircle } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { SheetColumnMenu } from './sheet-column-menu'

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { CircleAlert, FilePenLine, FileSearch, FileText, LoaderCircle, SlidersHorizontal, Terminal } from 'lucide-react'
+import { CircleAlert, FilePenLine, FileSearch, FileText, LoaderCircle, SlidersHorizontal, Terminal } from '@/components/icons'
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle,

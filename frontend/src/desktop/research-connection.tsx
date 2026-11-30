@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
-import { CircleAlert, ExternalLink, LoaderCircle, RefreshCw, Telescope } from 'lucide-react'
+import { CircleAlert, ExternalLink, LoaderCircle, RefreshCw, Telescope } from '@/components/icons'
 import { connectedResearchSources, sourceLabels, type ConnectedResearchSource } from '../../../desktop/research-sources'
 import type { DesktopResearch, ResearchStatus } from '../../../desktop/research-contract'
 import { Button } from '@/components/ui/button'
