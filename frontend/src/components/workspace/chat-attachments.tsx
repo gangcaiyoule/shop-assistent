@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import { AlertCircle, FileSpreadsheet, Globe, ImageIcon, Paperclip, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -189,9 +189,27 @@ function MessageAttachment({ record, api }: { record: AttachmentRecord; api?: De
   return <Attachment size="sm" className="compact-file-attachment"><AttachmentMedia><FileSpreadsheet /></AttachmentMedia><AttachmentContent><AttachmentTitle title={record.name}>{record.name}</AttachmentTitle><AttachmentDescription>{workbookDescription(record)}</AttachmentDescription></AttachmentContent></Attachment>
 }
 
-export function ChatAttachmentButton({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
+export function ChatAttachmentPicker({ attachments, disabled, children }: {
+  attachments: ChatAttachments
+  disabled?: boolean
+  children: (pick: () => void) => ReactNode
+}) {
   const input = useRef<HTMLInputElement>(null)
-  return <><input ref={input} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.xlsx" className="sr-only" tabIndex={-1} aria-label="选择聊天附件" disabled={disabled} onChange={(event) => { if (event.target.files) void attachments.addFiles(event.target.files); event.target.value = '' }} /><Button type="button" variant="ghost" size="icon-sm" aria-label="添加图片或 Excel 附件" title="添加图片或 Excel（也可拖入或粘贴图片）" disabled={disabled} onClick={() => { if (attachments.canPick) void attachments.pick(); else input.current?.click() }}><Paperclip /></Button></>
+  function pick() {
+    if (attachments.canPick) void attachments.pick()
+    else input.current?.click()
+  }
+  return <>
+    <input ref={input} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.xlsx" className="sr-only" tabIndex={-1}
+      aria-label="选择聊天附件" disabled={disabled} onChange={(event) => { if (event.target.files) void attachments.addFiles(event.target.files); event.target.value = '' }} />
+    {children(pick)}
+  </>
+}
+
+export function ChatAttachmentButton({ attachments, disabled }: { attachments: ChatAttachments; disabled?: boolean }) {
+  return <ChatAttachmentPicker attachments={attachments} disabled={disabled}>
+    {(pick) => <Button type="button" variant="ghost" size="icon-sm" aria-label="添加图片或 Excel 附件" title="添加图片或 Excel（也可拖入或粘贴图片）" disabled={disabled} onClick={pick}><Paperclip /></Button>}
+  </ChatAttachmentPicker>
 }
 
 export function WebSearchToggle({ enabled, onChange, disabled }: { enabled: boolean; onChange: (enabled: boolean) => void; disabled?: boolean }) {

@@ -43,6 +43,7 @@ await page.addInitScript(() => {
   window.__reads = []
   window.__uploads = []
   window.__removed = []
+  window.__attachmentPicks = 0
   window.__imageActions = []
   const attached = new Map()
   const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 270
@@ -87,7 +88,7 @@ await page.addInitScript(() => {
         attached.set(record.id, record)
         return clone(record)
       },
-      pick: async () => [],
+      pick: async () => { window.__attachmentPicks++; return [] },
       preview: async () => imageData,
       copyImage: async (id) => { window.__imageActions.push(['copy', id]) },
       save: async (id) => { window.__imageActions.push(['download', id]); return true },
@@ -132,8 +133,10 @@ async function holdReply() { await page.evaluate(() => { window.__holdReply = tr
 async function releaseReply() { await page.evaluate(() => { window.__holdReply = false; window.__releaseReply?.() }); await page.getByRole('button', { name: '发送问题', exact: true }).waitFor() }
 async function calendarDay(year, month, day) {
   await page.getByRole('button', { name: /^执行日期：/ }).click()
-  await page.getByRole('combobox', { name: '选择年份', exact: true }).selectOption(String(year))
-  await page.getByRole('combobox', { name: '选择月份', exact: true }).selectOption(String(month - 1))
+  await page.getByRole('combobox', { name: '选择年份', exact: true }).click()
+  await page.getByRole('option', { name: new RegExp(`^${year}(?:年)?$`) }).click()
+  await page.getByRole('combobox', { name: '选择月份', exact: true }).click()
+  await page.getByRole('option').nth(month - 1).click()
   await page.locator('[data-slot="calendar"]').getByRole('button', { name: new RegExp(`${year}年${month}月${day}日`) }).click()
 }
 try {
@@ -185,6 +188,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 960 })
   await page.getByRole('button', { name: '移除 门店参考图.png', exact: true }).click()
   await page.getByRole('button', { name: '移除 经营明细与渠道对比及补充说明的长文件名.xlsx', exact: true }).click()
+  await page.getByLabel('本轮附件').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => window.__sent.length), 0, 'removing attachments must not submit the composer')
   await holdReply()
   await page.evaluate(() => { window.__holdAcceptance = true })
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
@@ -247,13 +252,22 @@ try {
   await page.getByRole('button', { name: '分析图表', exact: true }).click()
   await page.locator('.dianzhi-chart-plot canvas').waitFor()
   await page.locator('.dianzhi-chart-plot').focus(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+ArrowRight')
-  await page.locator('.dianzhi-chart-selection').getByRole('button', { name: '询问助手', exact: true }).click()
+  await page.screenshot({ path: join(output, 'chart-selection-floating.png'), fullPage: true })
+  await page.getByRole('toolbar', { name: '图表选区操作' }).getByRole('button', { name: '询问助手', exact: true }).click()
   await expandBasket()
   assert.equal(await basket().count(), 2)
+  await page.screenshot({ path: join(output, 'chart-and-assistant.png'), fullPage: true })
   await basket().last().getByRole('button', { name: /^查看引用详情/ }).click()
   await page.getByRole('region', { name: '图表引用数据预览' }).waitFor()
   assert.equal(await page.getByRole('region', { name: '图表引用数据预览' }).locator('tbody tr').count(), 4)
   await page.keyboard.press('Escape')
+  const chartSelection = await page.locator('.dianzhi-chart-status').innerText()
+  await page.getByRole('button', { name: '收起助手', exact: true }).click()
+  assert.equal(await page.locator('.dianzhi-chart-status').innerText(), chartSelection)
+  await page.getByRole('button', { name: '打开助手', exact: true }).click()
+  assert.equal(await page.locator('.dianzhi-chart-status').innerText(), chartSelection)
+  await expandBasket()
+  assert.equal(await basket().count(), 2)
   await page.getByRole('textbox', { name: '经营问题' }).fill('分析这些数据。')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await page.waitForFunction(() => window.__sent.length === 2)
@@ -296,7 +310,13 @@ try {
   await page.locator('input[aria-label="选择聊天附件"]').setInputFiles({ name: '本周销售.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('workbook fixture') })
   await page.locator('[aria-label="本轮附件"]').getByText(/Excel · 2 张工作表/).waitFor()
   assert.equal(await page.getByRole('button', { name: /确认导入/ }).count(), 0)
-  await page.getByRole('button', { name: '联网已开启', exact: true }).click()
+  const composerTools = page.getByRole('button', { name: '对话工具', exact: true })
+  await composerTools.click()
+  const webSearch = page.getByRole('menuitemcheckbox', { name: '联网搜索', exact: true })
+  assert.equal(await webSearch.getAttribute('aria-checked'), 'true')
+  await webSearch.click()
+  assert.equal(await webSearch.getAttribute('aria-checked'), 'false')
+  await page.keyboard.press('Escape')
   await holdReply(); await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await page.waitForFunction(() => window.__sent.length === 3)
   await page.getByRole('button', { name: '停止回复', exact: true }).waitFor()
@@ -362,7 +382,18 @@ try {
   await page.getByRole('button', { name: '新对话', exact: true }).click()
   await page.getByRole('button', { name: '选择工作文件夹', exact: true }).waitFor()
   assert.equal(await page.locator('.workspace-picker-popover').count(), 0, 'new conversations should show the home page without opening the workspace picker')
-  assert.ok(await page.getByRole('heading', { name: '今天，想弄清哪件事？' }).isVisible())
+  assert.ok(await page.getByRole('heading', { name: '今天想了解店里的什么情况？' }).isVisible())
+  assert.equal(await page.locator('.workspace-picker-path').count(), 0)
+  const question = page.getByRole('textbox', { name: '经营问题' })
+  const send = page.getByRole('button', { name: '发送问题', exact: true })
+  assert.equal(await question.getAttribute('placeholder'), '问问店里的经营情况…')
+  assert.equal(await send.isDisabled(), true)
+  await noOverflow()
+  await page.screenshot({ path: join(output, 'home-chat-narrow.png'), fullPage: true, animations: 'disabled' })
+  await composerTools.press('Enter')
+  await page.getByRole('menuitem', { name: '添加图片或 Excel 附件', exact: true }).press('Enter')
+  await page.waitForFunction(() => window.__attachmentPicks === 1)
+  assert.equal(await send.isDisabled(), true)
   const selectedWorkspace = (await page.evaluate(() => window.shopDesktop.history())).draftWorkspaceId
   await page.getByRole('button', { name: '选择工作文件夹', exact: true }).click()
   await page.getByRole('button', { name: '选择其他文件夹…', exact: true }).waitFor()
@@ -372,12 +403,26 @@ try {
   await page.getByRole('button', { name: '选择工作文件夹', exact: true }).click()
   await page.getByRole('button', { name: '选择其他文件夹…', exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await page.getByRole('textbox', { name: '经营问题' }).fill('讨论新店的经营想法。')
-  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.locator('.desktop-chat-heading').click()
+  await page.screenshot({ path: join(output, 'home-chat.png'), fullPage: true, animations: 'disabled' })
+  const example = '这周哪些商品卖少了？'
+  await page.getByRole('button', { name: example, exact: true }).click()
+  assert.equal(await question.inputValue(), example)
+  assert.equal(await question.evaluate((node) => document.activeElement === node), true)
+  assert.equal(await send.isEnabled(), true)
+  await page.screenshot({ path: join(output, 'home-chat-ready.png'), fullPage: true, animations: 'disabled' })
+  await question.press('End')
+  await question.press('Shift+Enter')
+  assert.equal(await question.inputValue(), example + '\n')
+  assert.equal(await page.evaluate(() => window.__sent.length), 4)
+  await question.press('Enter')
   await page.waitForFunction(() => window.__sent.length === 5)
+  assert.equal(await page.evaluate(() => window.__sent[4].question), example)
   assert.equal(await page.evaluate(() => window.__sent[4].options.workbookIds), undefined, 'a new conversation must not automatically authorize the only old workbook in the global library')
   assert.deepEqual(errors, [])
   console.log('PASS: Chinese Calendar keyboard access, 440px layout, task timezone independent of browser timezone, and DST-invalid time validation')
+  console.log('PASS: chat home at narrow and wide widths, keyboard attachment picker, draft suggestions and keyboard sending')
   console.log('Screenshots:', output)
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png'), fullPage: true })

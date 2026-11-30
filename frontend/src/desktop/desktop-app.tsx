@@ -6,6 +6,7 @@ import type { OutputArtifact } from '../../../desktop/artifact-contract'
 import type { TaskRun } from '../../../desktop/task-contract'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { appendReference, type ContextReference } from '../../../desktop/context-contract'
@@ -27,6 +28,7 @@ import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
 import { ResearchConnection } from './research-connection'
+import { ChatComposerMenu } from './chat-composer-menu'
 import './desktop-shell.css'
 
 const pages = [
@@ -35,6 +37,7 @@ const pages = [
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
   { id: 'tasks', label: '定时任务', Icon: CalendarClock },
 ] as const
+const starterQuestions = ['这周哪些商品卖少了？', '帮我整理本周经营周报']
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
 const assistantPanelId = 'desktop-assistant-panel'
@@ -171,6 +174,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     setTaskCharts([])
     setOpenedChart({ chart, question, workspaceId: chat.workspace?.id })
     setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
   }
 
   function openTaskChart(chart: ChartPayload, run: TaskRun) {
@@ -180,6 +184,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     setTaskCharts((run.charts ?? []).map(entry))
     setOpenedChart(entry(chart))
     setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
   }
 
   async function askChart(reference: ContextReference) {
@@ -223,6 +228,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并离开？')) return
     if (sheetDirty) setDataEpoch((value) => value + 1)
     setPage(next)
+    if (next === 'charts' && !assistantOverlay) setAssistantOpen(true)
   }
 
   function askAssistant(reference: ContextReference) {
@@ -275,8 +281,16 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     </AlertDescription>
   </Alert> : undefined
 
-  const workspacePicker = chat.isDraft && !chat.historyError ? <WorkspacePicker workspace={chat.workspace} workspaces={chat.snapshot?.workspaces ?? []}
-    disabled={chat.restoring || chat.sending} open={pickerOpen} onOpenChange={setPickerOpen} onSelect={chat.selectWorkspace} onPick={chat.pickWorkspace} /> : undefined
+  const composerToolsDisabled = chat.sending || chat.restoring
+  const workspacePickerProps = chat.isDraft && !chat.historyError ? {
+    workspace: chat.workspace,
+    workspaces: chat.snapshot?.workspaces ?? [],
+    disabled: composerToolsDisabled,
+    open: pickerOpen,
+    onOpenChange: setPickerOpen,
+    onSelect: chat.selectWorkspace,
+    onPick: chat.pickWorkspace,
+  } : null
 
   const chatProps = {
     draft: chat.draft,
@@ -327,7 +341,6 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     composerAttachments: <><ContextReferences references={references} describeContext={describeContext} onRemove={(id) => { setReferences((items) => items.filter((item) => item.id !== id)); setReferenceError(null) }} />
       {referenceError && <p className="composer-error" role="alert">{referenceError}</p>}
       {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} disabled={chat.sending || chat.restoring} />}</>,
-    composerActions: <><ChatAttachmentButton attachments={attachments} disabled={chat.sending || chat.restoring} /><WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={chat.sending || chat.restoring} /><ResearchConnection api={api.research} disabled={chat.sending || chat.restoring} /></>,
     onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
     onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
     sendBlocked: attachments.pending,
@@ -350,7 +363,13 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <div><h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
       <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
     </div>
-    <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} composerContext={workspacePicker}
+    <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
+      composerContext={workspacePickerProps && <WorkspacePicker {...workspacePickerProps} />}
+      composerActions={<>
+        <ChatAttachmentButton attachments={attachments} disabled={composerToolsDisabled} />
+        <WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={composerToolsDisabled} />
+        <ResearchConnection api={api.research} disabled={composerToolsDisabled} />
+      </>}
       welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
   </section>
 
@@ -368,7 +387,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
                 {pages.filter(({ id }) => id !== 'tasks' || api.tasks).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
-                  <SidebarMenuButton type="button" isActive={page === id} aria-current={page === id ? 'page' : undefined}
+                  <SidebarMenuButton type="button" data-page={id} isActive={page === id} aria-current={page === id ? 'page' : undefined}
                     onClick={() => changePage(id)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
                   </SidebarMenuButton>
@@ -414,14 +433,26 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
           </div>
         </header>
-        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages} composerContext={workspacePicker}
-          welcome={<div className="welcome-copy">
-            <div className="welcome-icon"><Store aria-hidden="true" /></div>
-            <h2>今天，想弄清哪件事？</h2>
-            <p>从店里的文件出发，把经营问题一步步看清楚。</p>
-            <div className="desktop-suggestions"><Button variant="outline" size="sm" onClick={() => chat.setDraft('分析这周的销售变化，找出下降最多的商品。')}><ChartNoAxesCombined data-icon="inline-start" />分析销售变化</Button>
-              <Button variant="outline" size="sm" onClick={() => chat.setDraft('把本月的经营数据整理成一份周报。')}><FileSpreadsheet data-icon="inline-start" />整理经营周报</Button></div>
+        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
+          composerContext={workspacePickerProps && <div className="desktop-composer-context">
+            <WorkspacePicker {...workspacePickerProps} compact />
+            {!chatProps.disabled && chat.messages.length === 0 && <div className="desktop-suggestions" role="group" aria-label="示例问题">
+              {starterQuestions.map((question) => <Button key={question} type="button" variant="ghost" size="sm" onClick={() => {
+                chat.setDraft(question)
+                setFocusKey((value) => value + 1)
+              }}>{question}</Button>)}
+            </div>}
           </div>}
+          composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
+          composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
+            onWebChange={setWebEnabled} disabled={composerToolsDisabled} />}
+          welcome={<Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Store aria-hidden="true" /></EmptyMedia>
+              <EmptyTitle role="heading" aria-level={2}>今天想了解店里的什么情况？</EmptyTitle>
+              <EmptyDescription>我可以帮你看销量、找原因、整理经营周报。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>}
         />
       </div>}
       <div className="desktop-module" hidden={page !== 'data'}><DataWorkspace key={dataEpoch} data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
@@ -429,7 +460,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
         active={page === 'data'} headerActions={assistantToggle} onAskAssistant={askTable}
       /></div>
-      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
+      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace active={page === 'charts'} payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
         isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
           const current = library.find((file) => file.fileId === ref.fileId)?.revision
           const original = selectedChart.chart.result.revisions?.[ref.fileId]

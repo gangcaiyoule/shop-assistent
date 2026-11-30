@@ -57,10 +57,17 @@ try {
   await finished(page)
   assert.equal(await page.locator('.message-error').count(), 0)
   assert.match(await page.locator('.assistant-text').last().innerText(), /桌面验证完成[：:]\s*42/)
-  assert.ok(await page.locator('[data-slot="trace-line"]').count() >= 2)
-  assert.ok(await page.locator('[data-slot="trace-line"][data-status="error"]').count() >= 1)
+  const groups = page.locator('[data-tool-group] > [data-slot="trace-collapsible-trigger"]')
+  assert.ok(await groups.count() > 0)
+  for (const toggle of await groups.all()) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'tool groups start closed, including failed calls')
+    await toggle.click()
+  }
+  assert.ok(await page.locator('[data-tool-call]').count() >= 2)
+  const failed = page.locator('[data-tool-state="failed"] > [data-slot="trace-collapsible-trigger"]').first()
+  assert.equal(await failed.getAttribute('aria-expanded'), 'false', 'failure does not open the command or traceback')
   assert.equal(await page.locator('[data-slot="trace-line"][data-status="running"]').count(), 0)
-  const successful = page.locator('[data-slot="trace-collapsible-trigger"]').filter({ hasText: '已执行命令' }).last()
+  const successful = page.locator('[data-tool-state="done"] > [data-slot="trace-collapsible-trigger"]').last()
   await successful.click()
   assert.match(await successful.getAttribute('aria-expanded'), /true/)
   assert.ok(await page.locator('[data-slot="code-block-content"]').filter({ hasText: '42' }).count() > 0)
@@ -78,7 +85,10 @@ try {
   app = undefined
   page = await launch()
   await page.locator('.assistant-text').filter({ hasText: /桌面验证完成[：:]\s*42/ }).waitFor()
-  assert.ok(await page.locator('[data-slot="trace-line"]').count() >= 2)
+  assert.ok(await page.locator('[data-tool-group]').count() > 0)
+  for (const toggle of await page.locator('[data-tool-group] > [data-slot="trace-collapsible-trigger"]').all()) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  }
   console.log('PASS: restart restores command history and final answer')
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))

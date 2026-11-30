@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { CircleAlert, ExternalLink, LoaderCircle, RefreshCw, Telescope } from 'lucide-react'
 import { connectedResearchSources, sourceLabels, type ConnectedResearchSource } from '../../../desktop/research-sources'
 import type { DesktopResearch, ResearchStatus } from '../../../desktop/research-contract'
@@ -12,6 +12,20 @@ import { Badge } from '@/components/ui/badge'
 
 export function ResearchConnection({ api, disabled }: { api?: DesktopResearch; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
+  if (!api) return null
+  return <ResearchConnectionDialog api={api} open={open} onOpenChange={setOpen}
+    trigger={<DialogTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="调研渠道" disabled={disabled}>
+      <Telescope data-icon="inline-start" />调研渠道
+    </Button></DialogTrigger>} />
+}
+
+export function ResearchConnectionDialog({ api, open, onOpenChange, trigger, returnFocusTo }: {
+  api: DesktopResearch
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  trigger?: ReactNode
+  returnFocusTo?: RefObject<HTMLButtonElement | null>
+}) {
   const [status, setStatus] = useState<ResearchStatus | null>(null)
   const [source, setSource] = useState<ConnectedResearchSource>('xiaohongshu')
   const [selections, setSelections] = useState<Record<ConnectedResearchSource, string>>({ xiaohongshu: '', jd: '' })
@@ -36,20 +50,21 @@ export function ResearchConnection({ api, disabled }: { api?: DesktopResearch; d
     finally { setPending(false) }
   }
   useEffect(() => {
-    if (!open || !api) return
+    if (!open) return
     void perform(() => api.status())
   }, [open, api])
-  if (!api) return null
   const channel = status?.channels.find((entry) => entry.source === source)
   const selected = selections[source]
   const label = sourceLabels[source]
   const connected = status?.profiles.filter((entry) => entry.connected) ?? []
   const stateLabels = { not_configured: '待连接', unknown: '待查询确认', ready: '可用', needs_login: '需要登录', verification_required: '需要验证', rate_limited: '暂时限流', unavailable: '暂不可用' } as const
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="调研渠道" disabled={disabled}>
-      <Telescope data-icon="inline-start" />调研渠道
-    </Button></DialogTrigger>
-    <DialogContent className="max-h-[85dvh] overflow-y-auto">
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    {trigger}
+    <DialogContent className="max-h-[85dvh] overflow-y-auto" onCloseAutoFocus={(event) => {
+      if (!returnFocusTo?.current) return
+      event.preventDefault()
+      returnFocusTo.current.focus()
+    }}>
       <DialogHeader>
         <DialogTitle>调研渠道</DialogTitle>
         <DialogDescription>连接小红书查探店反馈，连接京东查商品、规格和评价。各渠道分别登录，登录资料保留在本机浏览器。</DialogDescription>

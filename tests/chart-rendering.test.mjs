@@ -12,7 +12,7 @@ async function frontendModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 }
 const { buildChartModel, chartPanelModels } = await frontendModule('frontend/src/desktop/charts/chart-model.ts')
-const { chartReference } = await frontendModule('frontend/src/desktop/charts/chart-selection.ts')
+const { chartReference, chartReferenceTsv } = await frontendModule('frontend/src/desktop/charts/chart-selection.ts')
 const payload = (spec = {}, rows) => ({ chartId: 'chart', spec: { resultId: 'result', type: 'line', title: '经营变化', xKey: 'day', yKey: 'sales', ...spec }, result: {
   resultId: 'result', columns: [{ key: 'day', label: '日期', kind: 'date' }, { key: 'sales', label: '销售额', kind: 'number', unit: '元' }, { key: 'orders', label: '订单数', kind: 'number', unit: '单' }, { key: 'channel', label: '渠道', kind: 'text' }],
   rows: rows ?? [{ day: '2026-11-29', sales: 240, orders: 12 }, { day: '2026-11-30', sales: 160, orders: 8 }], sources: [],
@@ -79,6 +79,27 @@ test('filtering grouped multi-metric series excludes hidden values independently
   assert.deepEqual(ref.rows, [{ day: '2026-11-29', orders: 12, channel: '堂食' }, { day: '2026-11-29', sales: 80, channel: '外卖' }])
   assert.match(ref.label, /销售额 · 外卖/)
   assert.match(ref.label, /订单数 · 堂食/)
+})
+
+test('copying a selected range includes only visible metrics with units and preserves zero and blank cells', () => {
+  const chart = payload({ type: 'combo', series: [{ yKey: 'sales', type: 'bar' }, { yKey: 'orders', type: 'line', axis: 'right' }] }, [
+    { day: '2026-11-29', sales: 0, orders: 12 }, { day: '2026-11-30', sales: null, orders: 8 },
+  ])
+  const reference = chartReference(chart, buildChartModel(chart), { from: 0, to: 1 }, { 1: false })
+  assert.equal(chartReferenceTsv(reference), '日期\t销售额（元）\n2026-11-29\t0\n2026-11-30\t')
+})
+
+test('copying does not append a second unit to a source column that already includes it', () => {
+  const chart = payload()
+  chart.result.columns.find((column) => column.key === 'sales').label = '销售额（元）'
+  const reference = chartReference(chart, buildChartModel(chart), { from: 0, to: 0 })
+  assert.equal(chartReferenceTsv(reference), '日期\t销售额（元）\n2026-11-29\t240')
+})
+
+test('copying grouped labels keeps pasted cells rectangular when source text contains tabs or newlines', () => {
+  const chart = payload({ seriesKey: 'channel' }, [{ day: '2026-11-29', sales: 10, channel: '堂食\t会员\n折扣' }])
+  const reference = chartReference(chart, buildChartModel(chart), { from: 0, to: 0 })
+  assert.equal(chartReferenceTsv(reference), '日期\t销售额（元）\t渠道\n2026-11-29\t10\t堂食 会员 折扣')
 })
 
 test('panel-local models resolve global series IDs rather than treating them as array offsets', () => {

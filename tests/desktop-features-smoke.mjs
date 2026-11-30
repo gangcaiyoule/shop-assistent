@@ -130,7 +130,7 @@ try {
   await page.screenshot({ path: join(output, 'data-and-assistant.png'), fullPage: true })
   await page.getByRole('button', { name: '关闭助手', exact: true }).first().click()
   await page.getByRole('button', { name: '分析图表', exact: true }).click()
-  await page.getByRole('button', { name: '打开助手', exact: true }).click()
+  await page.getByRole('button', { name: '关闭助手', exact: true }).waitFor()
   await page.getByRole('textbox', { name: '经营问题', exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'charts-and-assistant.png'), fullPage: true })
   assert.deepEqual(errors, [])
