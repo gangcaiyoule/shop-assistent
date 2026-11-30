@@ -13,7 +13,7 @@ import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddress
 import { taskCommandSchema } from './task-service.mjs'
 import { systemProxyEnvironment } from './network-environment.mjs'
 import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from './artifact-contract.js'
-import { researchCommandSchema } from './research-contract.js'
+import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
 import { openResearchBrowser } from './research-browser.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -279,9 +279,10 @@ if (!app.requestSingleInstanceLock()) {
     })
     ipcMain.handle('research:browser', async (event, target: unknown) => {
       senderWindow(event)
-      const page = z.enum(['login', 'extension']).parse(target)
+      const input = typeof target === 'string' ? { page: target } : target
+      const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
       // Setup pages must remain accessible even when the bridge needs an update.
-      await openResearchBrowser(app.getPath('userData'), page)
+      await openResearchBrowser(app.getPath('userData'), page, source)
     })
     ipcMain.handle('task:request', (event, input: unknown) => {
       senderWindow(event)

@@ -49,7 +49,7 @@ function ToolRow({ call, onOpenResearch }: { call: ToolCall; onOpenResearch?: (r
   const input = record(call.input)
   const command = typeof input.command === 'string' ? input.command : undefined
   const target = command ?? [input.query, input.file_path, input.path, input.pattern, input.range].find((value) => typeof value === 'string')
-  const researchActions: Record<string, string> = { sources: '查看渠道状态', search: '搜索调研资料', read: '读取调研正文', comments: '读取评论样本' }
+  const researchActions: Record<string, string> = { sources: '查看渠道状态', search: '搜索调研资料', read: '读取调研资料', comments: '读取评论样本' }
   const action = call.tool === 'research' ? researchActions[String(input.action)] ?? '调研渠道' : toolNames[call.tool] ?? call.tool
   const label = `${running ? '正在' : failed ? '未能' : '已'}${action}${typeof target === 'string' ? `：${target.split('\n')[0]}` : ''}`
   const Icon = failed ? CircleAlert : running ? LoaderCircle : call.tool === 'Bash' ? Terminal
@@ -88,14 +88,22 @@ function ResearchSummary({ value, onOpenResearch }: { value: unknown; onOpenRese
     {sources.map((source) => <section key={source.source} className="flex min-w-0 flex-col gap-2" aria-label={source.source + '调研结果'}>
       <p>{({ xiaohongshu: '小红书', taobao: '淘宝', jd: '京东', dianping: '大众点评', suning: '苏宁易购' })[source.source]}：{source.status === 'success' ? '取得 ' + source.returnedCount + ' 条' : source.error?.message}</p>
       {source.error?.userAction && <p>{source.error.userAction}</p>}
-      {source.items.slice(0, 5).map((item) => onOpenResearch
-        ? <Button key={item.refId} type="button" variant="link" size="sm" className="min-w-0 justify-start truncate" disabled={opening}
+      {source.scope === 'loaded_comments' && source.reportedTotal && <p className="text-muted-foreground">页面标注评价量：{source.reportedTotal}；本次读取 {source.loadedCount ?? source.returnedCount} 条样本。</p>}
+      {source.items.slice(0, 5).map((item) => <div key={item.refId} className="flex min-w-0 flex-col gap-1">
+        {onOpenResearch
+        ? <Button type="button" variant="link" size="sm" className="min-w-0 justify-start truncate" disabled={opening}
             onClick={async () => {
               setOpening(true); setError(null)
               try { await onOpenResearch(item.refId) } catch (failure) { setError(failure instanceof Error ? failure.message : '来源暂时无法打开，请重新搜索。') }
               finally { setOpening(false) }
             }}>{item.title || item.text || '查看来源'}</Button>
-        : <a key={item.refId} href={item.url} target="_blank" rel="noreferrer" className="min-w-0 truncate underline underline-offset-4">{item.title || item.text || '查看来源'}</a>)}
+        : <a href={item.url} target="_blank" rel="noreferrer" className="min-w-0 truncate underline underline-offset-4">{item.title || item.text || '查看来源'}</a>}
+        {item.kind === 'product' && <div className="flex min-w-0 flex-col gap-1 text-muted-foreground">
+          <p className="break-words">展示价：{item.price?.text || '未取得'} · 店铺：{item.shop || '未取得'}</p>
+          {item.price?.conditions && <p className="break-words">价格条件：{item.price.conditions}</p>}
+          {!!Object.keys(item.specs ?? {}).length && <p className="break-words">规格：{Object.entries(item.specs ?? {}).slice(0, 5).map(([key, value]) => key + '：' + value).join('；')}</p>}
+        </div>}
+      </div>)}
       {source.warnings.map((warning) => <p key={warning} className="text-muted-foreground">{warning}</p>)}
     </section>)}
   </div>

@@ -114,7 +114,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
       prompt: attachments.some((attachment) => attachment.image) ? agentUserMessage(prompt, attachments, sessionId) : prompt,
       options: {
         systemPrompt: [chatPrompt, dataGuidance, ...(research ? [
-          '查询小红书时使用 research 工具（sources=["xiaohongshu"]，kind="note"），先搜索取得 refId 再读取正文或评论。sources 动作只返回本地已知状态。未连接或需要登录时引导用户点输入框旁的“调研渠道”，不要通过 Shell 读取 Cookie、切换浏览器账号或反复重试。工具尚未实现的渠道不得声称已查询；评论只是已加载样本，文字读取不代表看过图片视频。'
+          '查询小红书时使用 research（sources=["xiaohongshu"]，kind="note"）；调研商品、原料、耗材或设备时可用京东（sources=["jd"]，kind="product"）。先搜索取得 refId，再读取对应渠道的正文、商品详情或评价。京东不支持小红书的排序、日期和回复筛选；展示价格不能直接等同采购成本，比较前核对规格与价格条件，未读到的店铺不能推断为自营。sources 动作只返回本地已知状态。未连接或需要登录时引导用户点输入框旁的“调研渠道”并选择对应平台，不要通过 Shell 读取 Cookie、切换浏览器账号或反复重试。工具尚未实现的渠道不得声称已查询；评论只是已加载样本，文字读取不代表看过图片视频。'
         ] : [])].join('\n'),
         cwd: workspace,
         env: { ...env, CLAUDE_CONFIG_DIR: configDir },
