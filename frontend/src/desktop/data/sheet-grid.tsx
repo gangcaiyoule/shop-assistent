@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Copy, MessageCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Popover, PopoverAction, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { SheetColumnMenu } from './sheet-column-menu'
 import { SheetCellEditor, type CellEditorState } from './sheet-cell-editor'
 import type { CellValue, SheetFilter, SheetPage } from '../../../../desktop/data-contract'
@@ -299,11 +298,11 @@ export function SheetGrid({ page, selection, reveal, onSelect, onEdit, filters =
   </div>
     <Popover open={Boolean(actions && selection && !editor && !busy && onAsk)} onOpenChange={(open) => { if (!open) setActions(null) }}>
       <PopoverAnchor virtualRef={{ current: { getBoundingClientRect: () => new DOMRect(actions?.x ?? 0, actions?.y ?? 0, 0, 0) } }} />
-      <PopoverContent className="sheet-selection-actions" side="top" align="start" sideOffset={9}
+      <PopoverContent layout="list" aria-label="表格选区操作" className="sheet-selection-actions" side="top" align="start" sideOffset={9}
         onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
         onInteractOutside={(event) => { if (frame.current?.contains(event.target as Node)) event.preventDefault() }}>
-        <Button type="button" variant="ghost" size="sm" onClick={() => { onAsk?.(); setActions(null) }}><MessageCircle data-icon="inline-start" />询问助手</Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => { onCopy?.(); setActions(null) }}><Copy data-icon="inline-start" />复制</Button>
+        <PopoverAction icon={<MessageCircle />} label="询问助手" onClick={() => { onAsk?.(); setActions(null) }} />
+        <PopoverAction icon={<Copy />} label="复制" onClick={() => { onCopy?.(); setActions(null) }} />
       </PopoverContent>
     </Popover>
   </>
