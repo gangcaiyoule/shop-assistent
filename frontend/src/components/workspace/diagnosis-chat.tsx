@@ -197,7 +197,6 @@ function Composer({
           if (event.target === event.currentTarget) textarea.current?.focus()
         }}>
           {composerActions}
-          <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
           </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" title="Enter 发送，Shift + Enter 换行" disabled={!canSubmit}>
