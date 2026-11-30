@@ -43,12 +43,11 @@ try {
   assert.equal(await page.getByRole('button', { name: '查看图表', exact: true }).count(), 4)
   await page.getByRole('navigation', { name: '工作区' }).getByRole('button', { name: '分析图表', exact: true }).click()
   const charts = page.getByRole('region', { name: '分析图表', exact: true })
-  const selector = charts.getByRole('combobox', { name: '会话图表 · 4 张', exact: true })
+  const selector = charts.getByRole('radiogroup', { name: '切换会话图表', exact: true })
   await selector.waitFor()
   for (let index = 0; index < chartPayloads.length; index++) {
     const chart = chartPayloads[index]
-    await selector.click()
-    await page.getByRole('option', { name: `${index + 1}. ${chart.spec.title}`, exact: true }).click()
+    await selector.getByRole('radio', { name: `查看图表：${chart.spec.title}`, exact: true }).click()
     await charts.getByRole('heading', { name: chart.spec.title, exact: true }).waitFor()
     const panels = chart.spec.panels?.length ?? 1
     await page.waitForFunction((count) => [...document.querySelectorAll('section[aria-label="分析图表"] .dianzhi-chart-panels .dianzhi-chart-plot canvas')].length === count, panels)
@@ -58,7 +57,7 @@ try {
   }
   await charts.locator('.dianzhi-chart-panels .dianzhi-chart-plot').first().focus()
   await page.keyboard.press('Home')
-  await charts.getByRole('button', { name: '询问助手', exact: true }).click()
+  await page.getByRole('toolbar', { name: '图表选区操作' }).getByRole('button', { name: '询问助手', exact: true }).click()
   const assistant = page.getByRole('region', { name: '店知助手', exact: true })
   await assistant.waitFor()
   const pending = assistant.locator('[aria-label="待发送的数据引用"]')

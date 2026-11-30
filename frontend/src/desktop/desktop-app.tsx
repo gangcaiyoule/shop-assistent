@@ -171,6 +171,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     setTaskCharts([])
     setOpenedChart({ chart, question, workspaceId: chat.workspace?.id })
     setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
   }
 
   function openTaskChart(chart: ChartPayload, run: TaskRun) {
@@ -180,6 +181,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     setTaskCharts((run.charts ?? []).map(entry))
     setOpenedChart(entry(chart))
     setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
   }
 
   async function askChart(reference: ContextReference) {
@@ -223,6 +225,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并离开？')) return
     if (sheetDirty) setDataEpoch((value) => value + 1)
     setPage(next)
+    if (next === 'charts' && !assistantOverlay) setAssistantOpen(true)
   }
 
   function askAssistant(reference: ContextReference) {
@@ -429,7 +432,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
         active={page === 'data'} headerActions={assistantToggle} onAskAssistant={askTable}
       /></div>
-      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
+      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace active={page === 'charts'} payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
         isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
           const current = library.find((file) => file.fileId === ref.fileId)?.revision
           const original = selectedChart.chart.result.revisions?.[ref.fileId]
