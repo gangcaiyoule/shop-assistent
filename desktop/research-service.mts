@@ -5,6 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { researchInputSchema, researchSources, sourceLabels, connectedResearchSources, researchLoginUrls, researchCommandSchema, type ConnectedResearchSource, type ResearchInput, type ResearchSource, type ResearchResult, type ResearchSourceResult, type ResearchItem, type ResearchStatus, type ResearchChannel, type ResearchProfile, type ResearchCommandInput } from './research-contract.js'
 import { createOpenCliRuntime, updateOpenCliService, ResearchError, type CliRun } from './research-runtime.mjs'
 import { jdProductUrl, researchJd } from './research-jd.mjs'
+import { researchBackends } from './research-sources.js'
+import { createResearchPlaywright, SUNING_PROFILE_ID, type ResearchBrowserRuntime } from './research-playwright.mjs'
+import { suningProductUrl, researchSuning, type SuningDecide } from './research-suning.mjs'
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const valueText = (value: unknown, limit = 1000) => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, limit) : ''
@@ -36,8 +39,9 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; searchInterval?: number; now?: () => number } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime } = {}) {
   const runtime = createOpenCliRuntime(profile)
+  const browser = options.browser ?? createResearchPlaywright(profile)
   const run = options.run ?? runtime.run
   const now = options.now ?? Date.now
   const statePath = join(profile, 'research', 'connection.json')
@@ -49,9 +53,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   let pending = 0
   let nextXhsSearch = 0
   let nextJdRequest = 0
+  let nextSuningRequest = 0
   const channelStates = Object.fromEntries(connectedResearchSources.map((source) => [source, {
     source, label: sourceLabels[source], implemented: true, actions: ['search', 'read', 'comments'],
-    kinds: [source === 'jd' ? 'product' : 'note'], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
+    kinds: [source === 'xiaohongshu' ? 'note' : 'product'], backend: researchBackends[source], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
   }])) as Record<ConnectedResearchSource, ResearchChannel>
 
   async function load() {
@@ -89,10 +94,16 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   }
   async function status(): Promise<ResearchStatus> {
     await load()
-    const connection = await profiles()
+    // A missing/stale OpenCLI must never make the Playwright channel disappear.
+    let connection: Awaited<ReturnType<typeof profiles>> & { connectionMessage?: string }
+    try { connection = await profiles() }
+    catch { connection = { daemonRunning: false, daemonStale: false, profiles: [], connectionMessage: 'OpenCLI 浏览器连接暂不可用，苏宁使用独立连接。' } }
     for (const source of connectedResearchSources) {
       const channel = channelStates[source]
-      if (connection.daemonStale) {
+      if (source === 'suning') {
+        if (!channel.profileId) Object.assign(channel, { state: 'not_configured', message: '打开苏宁专用浏览器，由本人登录；会话保存在本机。' })
+        else if (!browser.connected() && !['needs_login', 'verification_required', 'rate_limited'].includes(channel.state)) Object.assign(channel, { state: 'unknown', message: '已保存苏宁连接；查询时会重开专用浏览器并确认会话。' })
+      } else if (connection.daemonStale) {
         Object.assign(channel, { state: 'not_configured', message: '浏览器连接服务需要更新。安装扩展和打开浏览器仍可继续，连接前请点击“更新连接服务”。' })
       } else if (!channel.profileId) {
         Object.assign(channel, { state: 'not_configured', message: '请先选择并连接浏览器，再由本人登录' + sourceLabels[source] + '。' })
@@ -115,6 +126,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   async function requireConnection(source: ConnectedResearchSource) {
     const binding = channelStates[source].profileId
     if (!binding) throw new ResearchError('NEED_SETUP', '请先选择并连接浏览器。')
+    if (source === 'suning') return
     const current = await profiles()
     if (current.daemonStale) throw new ResearchError('NEED_SETUP', '浏览器连接服务需要更新，请先结束其他 OpenCLI 任务，再在调研渠道中点击“更新连接服务”。')
     if (!current.profiles.some((entry) => entry.id === binding && entry.connected)) throw new ResearchError('NEED_SETUP', '所选浏览器已断开，请打开专用浏览器并刷新连接。')
@@ -127,11 +139,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     managing = true
     try {
       if (command.method === 'prepare') {
+        if (command.source === 'suning') return await status()
         // Refresh reports a stale service as a recoverable status, not an IPC error.
         if (!(await profiles()).daemonStale) await (options.prepare ?? runtime.prepare)()
       } else if (command.method === 'updateService') {
         await updateOpenCliService(run, options.prepare ?? runtime.prepare)
       } else if (command.method === 'bind') {
+        if (command.source === 'suning') throw new ResearchError('BAD_INPUT', '苏宁不需要选择 OpenCLI 浏览器，请直接打开苏宁专用浏览器登录。')
         const channel = channelStates[command.source]
         const current = await profiles()
         if (!current.profiles.some((entry) => entry.id === command.profileId && entry.connected)) throw new ResearchError('NEED_SETUP', '这个浏览器连接已不可用，请刷新列表。')
@@ -142,18 +156,26 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         const channel = channelStates[command.source]
         clearRefs(command.source)
         Object.assign(channel, { profileId: undefined, state: 'not_configured', message: '已断开' + channel.label + '渠道，浏览器登录资料仍保留。', lastSuccessAt: undefined })
+        if (command.source === 'suning') await browser.disconnect()
         await saveBinding()
       } else if (command.method === 'login') {
         const channel = channelStates[command.source]
-        await requireConnection(command.source)
-        // Opens a page only on an explicit UI action; it does not type credentials or wait for login.
-        await run(['browser', '--session', 'shop-research-login-' + command.source, '--window', 'foreground', 'open', researchLoginUrls[command.source]], { profileId: channel.profileId, source: command.source, timeout: 20_000 })
+        if (command.source === 'suning') {
+          await browser.openLogin()
+          channel.profileId = SUNING_PROFILE_ID
+          await saveBinding()
+        } else {
+          await requireConnection(command.source)
+          // Opens a page only on an explicit UI action; it does not type credentials or wait for login.
+          await run(['browser', '--session', 'shop-research-login-' + command.source, '--window', 'foreground', 'open', researchLoginUrls[command.source]], { profileId: channel.profileId, source: command.source, timeout: 20_000 })
+        }
         Object.assign(channel, { state: channel.retryAfter && Date.parse(channel.retryAfter) > now() ? 'rate_limited' : 'unknown', message: '请在浏览器中本人完成登录或验证，然后回到店知查询。' })
       } else if (command.method === 'openReference') {
         const saved = refs.get(command.refId)
         if (!saved || saved.profileId !== channelStates[saved.source].profileId) throw new ResearchError('NOT_FOUND', '此来源引用已过期，请重新搜索后打开。')
         await requireConnection(saved.source)
-        await run(['browser', '--session', 'shop-research-evidence-' + saved.source, '--window', 'foreground', 'open', saved.url], { profileId: saved.profileId, source: saved.source, timeout: 20_000 })
+        if (saved.source === 'suning') await browser.openLogin(suningProductUrl(saved.url))
+        else await run(['browser', '--session', 'shop-research-evidence-' + saved.source, '--window', 'foreground', 'open', saved.url], { profileId: saved.profileId, source: saved.source, timeout: 20_000 })
       }
       return await status()
     } finally { managing = false }
@@ -184,7 +206,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       return saved.url
     }
     if (!target.startsWith('https://')) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
-    return source === 'jd' ? jdProductUrl(target) : noteUrl(target)
+    return source === 'jd' ? jdProductUrl(target) : source === 'suning' ? suningProductUrl(target) : noteUrl(target)
   }
   async function xiaohongshu(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     const channel = channelStates.xiaohongshu
@@ -264,7 +286,21 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     nextJdRequest = now() + (options.searchInterval ?? 10_000)
     return researchJd(input, { run: (args, opts) => run(args, { ...opts, source: 'jd' }), profileId: binding, signal, target, ref: (url) => ref('jd', url, 'product') })
   }
-  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true): Promise<ResearchResult> {
+  async function suning(input: ResearchInput, signal: AbortSignal, decide?: SuningDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+    if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '苏宁渠道支持商品搜索、详情和网页评价样本。')
+    if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '苏宁当前不支持排序、发布日期或回复筛选。')
+    if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
+    const target = input.action === 'search' ? undefined : resolveTarget('suning', 'product', input.target)
+    const channel = channelStates.suning
+    await requireConnection('suning')
+    if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', '苏宁仍在限流冷却期，请稍后再试。')
+    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请先在调研渠道打开苏宁，由本人处理验证。')
+    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先在调研渠道打开苏宁，由本人登录后重试。')
+    await delay(Math.max(0, nextSuningRequest - now()), undefined, { signal })
+    nextSuningRequest = now() + (options.searchInterval ?? 10_000)
+    return researchSuning(input, { browser, signal, target, decide, ref: (url) => ref('suning', url, 'product') })
+  }
+  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide): Promise<ResearchResult> {
     const input = researchInputSchema.parse(value)
     await load()
     if (input.action === 'sources') return { action: input.action, status: 'success', sourceResults: [], channels: channels() }
@@ -294,17 +330,17 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         signal.throwIfAborted()
         try {
           if (!webEnabled) throw new ResearchError('NETWORK_DISABLED', '本轮联网已关闭，请开启联网后再调研。')
-          if (source !== 'xiaohongshu' && source !== 'jd') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
-          const result = await (source === 'jd' ? jd(input, signal) : xiaohongshu(input, signal))
+          if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
+          const result = await (source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })
         } catch (error) {
           if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
           const failure = sourceError(error, source)
-          if ((source === 'xiaohongshu' || source === 'jd') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
+          if ((source === 'xiaohongshu' || source === 'jd' || source === 'suning') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
           if (failure.code === 'RATE_LIMITED') await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'failed', fetchedAt: new Date(now()).toISOString(), items: [], returnedCount: 0, completeness: 'unknown', warnings: [],
-            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
+            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu' || source === 'suning') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
         }
       }
       const successes = sourceResults.filter((entry) => entry.status === 'success').length
@@ -315,6 +351,6 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       release()
     }
   }
-  return { status, command, execute }
+  return { status, command, execute, dispose: () => browser.dispose() }
 }
 export type ResearchService = ReturnType<typeof createResearchService>

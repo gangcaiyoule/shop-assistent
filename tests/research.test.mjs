@@ -41,7 +41,7 @@ test('sources returns local capability state without opening a browser or requir
   const result = await service.execute({ action: 'sources' }, signal(), false)
   assert.equal(result.channels.length, 5)
   assert.equal(result.channels.find((entry) => entry.source === 'xiaohongshu').implemented, true)
-  assert.equal(result.channels.filter((entry) => entry.implemented).length, 2)
+  assert.equal(result.channels.filter((entry) => entry.implemented).length, 3)
   assert.deepEqual(calls, [])
 })
 

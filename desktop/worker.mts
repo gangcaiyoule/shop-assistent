@@ -284,6 +284,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       running?.controller.abort(new Error('应用已关闭。'))
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
       await Promise.all([running?.done, pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await research.dispose()
       reply({ id: data.id })
       return
     }

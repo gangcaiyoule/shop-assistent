@@ -57,9 +57,15 @@ node --env-file=.env tests/desktop-workspace-smoke.mjs
 
 可用 [测试工作簿](docs/fixtures/shop-sales-test.xlsx) 验证。将「销售明细」的表头设为第 3 行，框选 `A18:G31`，询问「这周冰拿铁比上一周少卖多少杯，主要少在哪个渠道？请画每日销量趋势。」预期为 362 → 266 杯（下降约 26.5%）。外卖贡献 76 杯减量。其他验收数据见 [并行开发方案](docs/desktop-data-parallel-plan.md#测试工作簿和预期)。
 
-## 小红书与京东调研渠道
+## 小红书、京东与苏宁调研渠道
 
-输入框旁的「调研渠道」可分别连接小红书和京东。助手沿用已有 desktop MCP，通过一个 research 工具的 action 选择 sources（本地能力状态）、search、read、comments。小红书使用 kind=note，京东使用 kind=product；淘宝、大众点评、苏宁当前返回 UNSUPPORTED，不影响已实现渠道。
+输入框旁的「调研渠道」可分别连接小红书、京东和苏宁易购。助手沿用已有 desktop MCP，通过一个 research 工具的 action 选择 sources（本地能力状态）、search、read、comments。小红书使用 kind=note，京东和苏宁使用 kind=product；淘宝、大众点评当前返回 UNSUPPORTED，不影响已实现渠道。
+
+苏宁使用独立的 Playwright 持久会话，无需 OpenCLI 服务或浏览器扩展。选择「苏宁易购」→「打开专用浏览器」，由本人登录后回到店知查询，例如「在苏宁找 5 款商用制冰机，读取一款的规格和评价，附上来源」。浏览器资料位于应用资料目录的 `research/playwright/suning`，会话有效期内复用，过期后需要本人重新登录。断开只关闭苏宁浏览器并解除渠道绑定，保留本地登录资料。遇到登录或安全验证时保留当前页面，点击「登录或处理验证」继续处理；状态检测不会自动查询平台，也不会启动 Chrome。
+
+苏宁搜索和详情由固定的本地 DOM 读取器提取、校验。评价操作会把页面中已识别的只读评价入口交给独立 AI 决策器选择，再由程序检查入口是否仍有效并执行，最多 4 步、单次决策最多 20 秒，整个页面查询最多 60 秒。决策器没有 Shell、文件或浏览器脚本执行工具，不接收 Cookie、原始 HTML 或当前对话；网页标签仅作为资料。搜索最多 30 条、评价最多 20 条已加载样本，不支持 sort、publishTime、withReplies。商品身份同时保留商家段 vendorId 和商品段 productId（前导零不删除）。搜索、详情和评价共用至少 10 秒的请求间隔；与其他渠道一样，限流后保留 1 小时本地冷却。
+
+2026-11-30 苏宁在线验收：本人在专用 Chrome 登录后，统一 research 搜索「商用制冰机」实际返回 5 个商品；读取 `11949597130` 取得店铺、型号、电压、功率等字段及展示价 `¥8299.00`。真实模型选择并点击「评价（1000+）」后，取得 10 条买家评价正文、页面作者和日期，页面报告总数 1015。本次仅验收一个商品及当前网页样本，样本含 2021 年的历史评价，不能视为近期反馈或全部评价。关闭并重开专用 Chrome 后会话复用成功；Chrome 自身恢复会话 Cookie，程序不导出账号凭据。未登录的延迟跳转也已验证为 NEED_LOGIN。
 
 京东实现使用 OpenCLI 2.0.3 的 Browser Bridge 和固定的本地页面提取脚本，每次查询绑定独立页面。搜索最多返回 30 条，商品评价最多返回 20 条已加载样本。商品结果保留 SKU、名称、店铺、规格、展示价格原文与可取得的价格条件（例如首单到手价、新人价、满减条件），缺失字段留空。优先使用页面中与 SKU 一致的商品链接；搜索候选不保证详情当前可访问，需要读取详情再次核验。详情不依赖图片加载，不把缺失店铺默认成“京东自营”，也不把页面展示价当成实际采购成本。京东当前不支持 sort、publishTime、withReplies 筛选。
 
@@ -98,9 +104,16 @@ npm run test:research:browser
 node tests/research-desktop-smoke.mjs
 # 可选：使用已配置模型验证 MCP 注册与调用，不请求平台。
 node --env-file=.env tests/research-sdk-live.mjs
+# 苏宁：只验证真实 AI 选择评价入口，不访问平台。
+node --env-file=.env tests/research-suning-agent-live.mjs
+# 苏宁：使用独立验收资料目录，打开 Chrome 由本人登录，回终端按回车后验收搜索、详情和评价。
+node --env-file=.env tests/research-suning-live.mjs --login --ai
+# 可选：生成 Windows 打包目录后，验证包内 Playwright 能启动离线测试 Chrome。
+node node_modules/electron-builder/cli.js --win --x64 --dir
+node tests/research-suning-package.mjs
 ~~~
 
-测试覆盖旧配置迁移、渠道独立、部分成功、联网开关、引用隔离、错误分类、冷却持久化、取消排队和 Electron 连接界面。test:research:browser 使用全量本地拦截的构造 HTML，在独立无头 Chrome 中验证商品、规格、评价和登录/验证页识别，不访问京东，也不使用个人浏览器资料。
+测试覆盖旧配置迁移、渠道独立、部分成功、联网开关、引用隔离、错误分类、冷却持久化、取消排队和 Electron 连接界面。test:research:browser 使用全量本地拦截的构造 HTML，在独立无头 Chrome 中验证京东、苏宁商品、规格、评价和登录/验证页识别，不访问平台，也不使用个人浏览器资料。苏宁 live 脚本会真实访问平台，验收会话和结果保存在忽略的 `output/suning-live/`，与默认应用资料目录分开；工具输出不包含账号凭据。
 
 2026-11-30 在线核对：用户本人完成专用浏览器登录后，统一 research 搜索实际返回 3 个商品；详情取得了名称、店铺与已选规格。核对发现新版价格/店铺选择器和评价根节点需要补适配；评价请求出现 HTTP 403，浏览器还出现 PC频控页，用户打开样本链接看到失效提示。未将评论失败解释为无评价，也未据此断言商品真实下架。根据保存的结构摘要补充了新版页面、首单/新人价格条件、评价失败与失效/频控识别的本地实现和构造样本，限制期间停止继续请求京东。
 

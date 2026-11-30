@@ -8,14 +8,15 @@ export type ResearchProfile = { id: string; label: string; connected: boolean }
 export type ResearchChannel = {
   source: ResearchSource; label: string; implemented: boolean; actions: string[]; state: ResearchState
   kinds?: ('note' | 'product')[]
+  backend?: 'opencli' | 'playwright'
   message: string; profileId?: string; checkedAt?: string; lastSuccessAt?: string; retryAfter?: string
 }
-export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean }
+export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean; connectionMessage?: string }
 export type ResearchItem = {
   refId: string; source: ResearchSource; kind: 'note' | 'product' | 'comment'; title?: string; url: string
   text?: string; author?: string; publishedAt?: string; likes?: string | number
   isReply?: boolean; replyTo?: string; truncated?: boolean
-  productId?: string; shop?: string; specs?: Record<string, string>
+  productId?: string; vendorId?: string; shop?: string; specs?: Record<string, string>
   price?: { text: string; currency: 'CNY'; conditions?: string; basis: 'page_display' }
   parentKind?: 'note' | 'product'; parentId?: string; rating?: string
 }
@@ -35,7 +36,7 @@ export const researchInputSchema = z.object({
   sources: z.array(z.enum(researchSources)).min(1).max(5).optional(),
   kind: z.enum(['note', 'product', 'shop']).optional(),
   query: z.string().trim().min(1).max(200).optional(),
-  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接。'),
+  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东／苏宁商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接。'),
   limit: z.number().int().min(1).max(50).optional(),
   sort: z.enum(['comprehensive', 'latest', 'most-liked', 'most-commented', 'most-collected']).optional(),
   publishTime: z.enum(['anytime', 'day', 'week', 'half-year']).optional(),
@@ -44,7 +45,7 @@ export const researchInputSchema = z.object({
 export type ResearchInput = z.infer<typeof researchInputSchema>
 export const researchCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('status') }),
-  z.object({ method: z.literal('prepare') }),
+  z.object({ method: z.literal('prepare'), source: z.enum(connectedResearchSources).optional() }),
   z.object({ method: z.literal('updateService') }),
   z.object({ method: z.literal('bind'), profileId: z.string().min(1).max(200), source: z.enum(connectedResearchSources).default('xiaohongshu') }),
   z.object({ method: z.literal('disconnect'), source: z.enum(connectedResearchSources).default('xiaohongshu') }),
@@ -55,7 +56,7 @@ export type ResearchCommand = z.infer<typeof researchCommandSchema>
 export type ResearchCommandInput = z.input<typeof researchCommandSchema>
 export type DesktopResearch = {
   status(): Promise<ResearchStatus>
-  prepare(): Promise<ResearchStatus>
+  prepare(source?: ConnectedResearchSource): Promise<ResearchStatus>
   updateService(): Promise<ResearchStatus>
   bind(profileId: string, source?: ConnectedResearchSource): Promise<ResearchStatus>
   disconnect(source?: ConnectedResearchSource): Promise<ResearchStatus>

@@ -281,6 +281,11 @@ if (!app.requestSingleInstanceLock()) {
       senderWindow(event)
       const input = typeof target === 'string' ? { page: target } : target
       const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
+      if (source === 'suning') {
+        if (page === 'extension') throw new Error('苏宁无需安装浏览器扩展。')
+        await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
+        return
+      }
       // Setup pages must remain accessible even when the bridge needs an update.
       await openResearchBrowser(app.getPath('userData'), page, source)
     })
