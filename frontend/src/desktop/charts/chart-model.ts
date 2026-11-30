@@ -4,7 +4,7 @@ import { chartMetrics, validateChartSpec } from '../../../../desktop/chart-spec'
 
 export { isFiniteNumber } from '../../../../desktop/chart-points'
 const millisecondsPerDay = 86_400_000
-const seriesColors = ['#1447e6', '#32775c', '#8261aa', '#9c642a', '#287990', '#a45372']
+const seriesColors = ['#1447e6', '#d98b3f', '#2f9e8f', '#8261aa', '#c2557a', '#6b7f99']
 export const baselineColor = '#777f90'
 export const currentColor = '#1447e6'
 

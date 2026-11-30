@@ -31,6 +31,13 @@ export type ChartWorkspaceProps = {
 }
 const allVisible: SeriesVisibility = {}
 
+function unitLabel(model: ChartModel) {
+  const units = (axis: 'left' | 'right') => [...new Set(model.series.filter((series) => series.axis === axis).map((series) => series.unit).filter(Boolean))]
+  const left = units('left'), right = units('right')
+  if (right.length) return `左轴 ${left.join(' / ') || '—'} · 右轴 ${right.join(' / ')}`
+  return left.length ? `单位：${left.join(' / ')}` : '单位见坐标轴'
+}
+
 function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssistant, visibility, onVisibilityChange, active }: {
   model: ChartModel; comparison?: ChartComparison; selection: ChartSelection | null
   onSelect: (selection: ChartSelection | null) => void; reference: ChartReference | null
@@ -70,7 +77,7 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
     {model.panels.length > 1 && <h2 className="dianzhi-chart-panel-title">{model.panels.find((panel) => panel.id === model.panelId)?.title || model.yLabel}</h2>}
     <div className="dianzhi-chart-tools">
       <ChartLegend model={model} visibility={visibility} onChange={onVisibilityChange} />
-      <span className="dianzhi-chart-unit">{model.unit ? `单位：${model.unit}` : '单位见坐标轴'}</span>
+      <span className="dianzhi-chart-unit">{unitLabel(model)}</span>
     </div>
     {!hasVisibleSeries && <p className="chart-hidden-note" role="status">所有系列已隐藏，点击“显示全部”恢复。</p>}
     <div className="dianzhi-chart-plot-frame" ref={frame}>
