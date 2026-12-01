@@ -3,8 +3,15 @@ import { join } from 'node:path'
 import { chromium, type BrowserContext, type Page } from 'playwright-core'
 import { researchBrowserExecutable } from './research-browser.mjs'
 import { ResearchError } from './research-runtime.mjs'
+import { researchLoginUrls, sourceLabels } from './research-sources.js'
 
 export const SUNING_PROFILE_ID = 'playwright-suning'
+export const XIANYU_PROFILE_ID = 'playwright-xianyu'
+export type PlaywrightResearchSource = 'suning' | 'xianyu'
+const hosts: Record<PlaywrightResearchSource, string[]> = {
+  suning: ['www.suning.com', 'search.suning.com', 'product.suning.com', 'review.suning.com', 'passport.suning.com', 'loginst.suning.com'],
+  xianyu: ['www.goofish.com', 'goofish.com', 'passport.goofish.com'],
+}
 export interface ResearchBrowserRuntime {
   connected(): boolean
   openLogin(url?: string): Promise<void>
@@ -18,7 +25,11 @@ export function createResearchPlaywright(profile: string, options: {
   launch?: typeof chromium.launchPersistentContext
   executable?: () => string
   headless?: boolean
+  source?: PlaywrightResearchSource
 } = {}): ResearchBrowserRuntime {
+  const source = options.source ?? 'suning'
+  const label = sourceLabels[source]
+  const home = researchLoginUrls[source]
   let context: BrowserContext | undefined
   let opening: Promise<BrowserContext> | undefined
   let loginPage: Page | undefined
@@ -30,7 +41,7 @@ export function createResearchPlaywright(profile: string, options: {
     return opening ??= (async () => {
       try {
         const executablePath = (options.executable ?? researchBrowserExecutable)()
-        const directory = join(profile, 'research', 'playwright', 'suning')
+        const directory = join(profile, 'research', 'playwright', source)
         await mkdir(directory, { recursive: true })
         const env = { ...process.env }
         for (const key of Object.keys(env)) if (/ANTHROPIC|OPENAI|AUTH_TOKEN|API_KEY|COOKIE/i.test(key)) delete env[key]
@@ -55,7 +66,7 @@ export function createResearchPlaywright(profile: string, options: {
         return launched
       } catch (error) {
         if (error instanceof ResearchError) throw error
-        throw new ResearchError('NEED_SETUP', '无法启动苏宁专用 Chrome，请确认已安装 Chrome，且该浏览器资料未被其他进程占用。')
+        throw new ResearchError('NEED_SETUP', '无法启动' + label + '专用 Chrome，请确认已安装 Chrome，且该浏览器资料未被其他进程占用。')
       } finally { opening = undefined }
     })()
   }
@@ -68,14 +79,14 @@ export function createResearchPlaywright(profile: string, options: {
   }
   return {
     connected: () => !!context,
-    async openLogin(url = 'https://www.suning.com/') {
+    async openLogin(url = home) {
       const current = await ensureContext()
       if (!loginPage || loginPage.isClosed()) loginPage = current.pages().find((page) => page.url() === 'about:blank') ?? await current.newPage()
       await loginPage.bringToFront()
       // Preserve an existing challenge/login page when the user asks to resume it.
-      if (url !== 'https://www.suning.com/' || (!resumeChallenge && !/^https:\/\/(?:passport|loginst)\.suning\.com\//.test(loginPage.url()))) {
+      if (url !== home || (!resumeChallenge && !/^https:\/\/(?:passport|loginst)\.(?:suning|goofish)\.com\//.test(loginPage.url()))) {
         try { await loginPage.goto(url, { waitUntil: 'domcontentloaded' }) }
-        catch { throw new ResearchError('UPSTREAM_BROKEN', '苏宁页面未能打开，请检查浏览器中的页面和网络。') }
+        catch { throw new ResearchError('UPSTREAM_BROKEN', label + '页面未能打开，请检查浏览器中的页面和网络。') }
       }
     },
     async withPage(signal, task) {
@@ -102,7 +113,7 @@ export function createResearchPlaywright(profile: string, options: {
           const request = route.request()
           if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
             const url = new URL(request.url())
-            if (url.protocol !== 'https:' || !['www.suning.com', 'search.suning.com', 'product.suning.com', 'review.suning.com', 'passport.suning.com', 'loginst.suning.com'].includes(url.hostname) || url.port || url.username || url.password) return route.abort()
+            if (url.protocol !== 'https:' || !hosts[source].includes(url.hostname) || url.port || url.username || url.password) return route.abort()
           }
           return route.continue()
         })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowUpRight, Check, ChevronDown, ExternalLink, LoaderCircle, Monitor, Plug, RotateCw, Telescope, Unplug } from '@/components/icons'
 import type { DesktopResearch, ResearchState, ResearchStatus } from '../../../desktop/research-contract'
-import { connectedResearchSources, sourceLabels, type ConnectedResearchSource } from '../../../desktop/research-sources'
+import { connectedResearchSources, sourceLabels, isPlaywrightSource, type ConnectedResearchSource } from '../../../desktop/research-sources'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Popover, PopoverAction, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -78,7 +78,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
   }, [api, open, perform])
 
   const sourceLabel = sourceLabels[source]
-  const directBrowser = source === 'suning'
+  const directBrowser = isPlaywrightSource(source)
   const stale = !directBrowser && status?.daemonStale
   const channel = status?.channels.find((entry) => entry.source === source)
   const profiles = status?.profiles.filter((entry) => entry.connected) ?? []
@@ -139,8 +139,8 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
           <CollapsibleTrigger className="research-guide-trigger">首次连接指南</CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          <p className="research-note">{directBrowser ? '打开苏宁专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。' : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
-          <p className="research-note">{source === 'bilibili' ? '开启联网后，可以搜索B站视频、读取简介、评论样本和可用字幕。字幕不代表画面理解，评论不代表全部观众。' : source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
+          <p className="research-note">{directBrowser ? `打开${sourceLabel}专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。` : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
+          <p className="research-note">{source === 'bilibili' ? '开启联网后，可以搜索B站视频、读取简介、评论样本和可用字幕。字幕不代表画面理解，评论不代表全部观众。' : source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : source === 'xianyu' ? '开启联网后，可以搜索闲鱼商品并读取详情。二手标价需结合成色、型号、运费和自提条件核对；暂不支持评价或留言。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
           {!directBrowser && <PopoverAction icon={<ExternalLink />} label="安装浏览器扩展" disabled={!!pending} onClick={() => void perform(() => api.openBrowser('extension', source))} />}
         </CollapsibleContent>
       </Collapsible>

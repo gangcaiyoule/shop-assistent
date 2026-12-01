@@ -14,6 +14,7 @@ import { taskCommandSchema } from './task-service.mjs'
 import { systemProxyEnvironment } from './network-environment.mjs'
 import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from './artifact-contract.js'
 import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
+import { isPlaywrightSource, sourceLabels } from './research-sources.js'
 import { openResearchBrowser } from './research-browser.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -281,8 +282,8 @@ if (!app.requestSingleInstanceLock()) {
       senderWindow(event)
       const input = typeof target === 'string' ? { page: target } : target
       const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
-      if (source === 'suning') {
-        if (page === 'extension') throw new Error('苏宁无需安装浏览器扩展。')
+      if (isPlaywrightSource(source)) {
+        if (page === 'extension') throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
         await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
         return
       }
