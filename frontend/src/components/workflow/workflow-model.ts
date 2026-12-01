@@ -24,7 +24,7 @@ export const stateLabels: Record<WorkflowState, string> = {
 const dataTools: Record<string, string> = {
   describe_workbook: '查看工作簿', read_range: '读取原表', query_table: '查询经营数据', compare_periods: '对比周期', create_chart: '生成图表', calculate: '本地计算',
 }
-const actions: Record<string, string> = { sources: '查看渠道状态', search: '搜索资料', read: '阅读详情', comments: '读取评论样本' }
+const actions: Record<string, string> = { sources: '查看渠道状态', search: '搜索资料', read: '阅读详情', comments: '读取评论样本', subtitle: '读取视频字幕' }
 export const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 

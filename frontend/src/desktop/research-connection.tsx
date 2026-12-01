@@ -140,7 +140,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
         </div>
         <CollapsibleContent>
           <p className="research-note">{directBrowser ? '打开苏宁专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。' : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
-          <p className="research-note">{source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
+          <p className="research-note">{source === 'bilibili' ? '开启联网后，可以搜索B站视频、读取简介、评论样本和可用字幕。字幕不代表画面理解，评论不代表全部观众。' : source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
           {!directBrowser && <PopoverAction icon={<ExternalLink />} label="安装浏览器扩展" disabled={!!pending} onClick={() => void perform(() => api.openBrowser('extension', source))} />}
         </CollapsibleContent>
       </Collapsible>

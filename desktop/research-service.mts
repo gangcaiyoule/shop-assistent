@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { researchInputSchema, researchSources, sourceLabels, connectedResearchSources, researchLoginUrls, researchCommandSchema, type ConnectedResearchSource, type ResearchInput, type ResearchSource, type ResearchResult, type ResearchSourceResult, type ResearchItem, type ResearchStatus, type ResearchChannel, type ResearchProfile, type ResearchCommandInput } from './research-contract.js'
 import { createOpenCliRuntime, updateOpenCliService, ResearchError, type CliRun } from './research-runtime.mjs'
+import { bilibiliVideoUrl, researchBilibili } from './research-bilibili.mjs'
 import { jdProductUrl, researchJd } from './research-jd.mjs'
 import { researchBackends } from './research-sources.js'
 import { createResearchPlaywright, SUNING_PROFILE_ID, type ResearchBrowserRuntime } from './research-playwright.mjs'
@@ -45,7 +46,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   const run = options.run ?? runtime.run
   const now = options.now ?? Date.now
   const statePath = join(profile, 'research', 'connection.json')
-  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' }>()
+  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' | 'video' }>()
   let loaded = false
   let loading: Promise<void> | undefined
   let managing = false
@@ -54,9 +55,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   let nextXhsSearch = 0
   let nextJdRequest = 0
   let nextSuningRequest = 0
+  let nextBilibiliRequest = 0
   const channelStates = Object.fromEntries(connectedResearchSources.map((source) => [source, {
-    source, label: sourceLabels[source], implemented: true, actions: ['search', 'read', 'comments'],
-    kinds: [source === 'xiaohongshu' ? 'note' : 'product'], backend: researchBackends[source], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
+    source, label: sourceLabels[source], implemented: true, actions: source === 'bilibili' ? ['search', 'read', 'comments', 'subtitle'] : ['search', 'read', 'comments'],
+    kinds: [source === 'xiaohongshu' ? 'note' : source === 'bilibili' ? 'video' : 'product'], backend: researchBackends[source], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
   }])) as Record<ConnectedResearchSource, ResearchChannel>
 
   async function load() {
@@ -191,19 +193,23 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   function clearRefs(source: ConnectedResearchSource) {
     for (const [id, saved] of refs) if (saved.source === source) refs.delete(id)
   }
-  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product') {
+  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product' | 'video') {
     const refId = randomUUID()
     while (refs.size >= 300) refs.delete(refs.keys().next().value!)
     refs.set(refId, { url, profileId: channelStates[source].profileId!, source, kind })
     return refId
   }
-  function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product', target?: string) {
+  function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product' | 'video', target?: string) {
     if (!target) throw new ResearchError('BAD_INPUT', '读取资料或评论需要来源链接或搜索结果的 refId。')
     const saved = refs.get(target)
     if (saved) {
       if (saved.source !== source || saved.kind !== kind) throw new ResearchError('BAD_INPUT', '来源引用的渠道或内容类型不匹配，请使用对应渠道的搜索结果。')
       if (saved.profileId !== channelStates[source].profileId) throw new ResearchError('NOT_FOUND', '浏览器连接已改变，请重新搜索。')
       return saved.url
+    }
+    if (source === 'bilibili') {
+      if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(target)) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
+      return bilibiliVideoUrl(target)
     }
     if (!target.startsWith('https://')) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
     return source === 'jd' ? jdProductUrl(target) : source === 'suning' ? suningProductUrl(target) : noteUrl(target)
@@ -300,6 +306,18 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     nextSuningRequest = now() + (options.searchInterval ?? 10_000)
     return researchSuning(input, { browser, signal, target, decide, ref: (url) => ref('suning', url, 'product') })
   }
+  async function bilibili(input: ResearchInput, signal: AbortSignal) {
+    if (input.kind !== 'video') throw new ResearchError('UNSUPPORTED', 'B站支持视频搜索、详情、评论和字幕，请使用 kind=video。')
+    const target = input.action === 'search' ? undefined : resolveTarget('bilibili', 'video', input.target)
+    const channel = channelStates.bilibili
+    if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', 'B站仍在限流冷却期，请稍后再试。')
+    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请在调研渠道打开B站，由本人完成验证后恢复查询。')
+    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请在调研渠道打开B站，由本人登录后恢复查询。')
+    await requireConnection('bilibili')
+    await delay(Math.max(0, nextBilibiliRequest - now()), undefined, { signal })
+    nextBilibiliRequest = now() + (options.searchInterval ?? 10_000)
+    return researchBilibili(input, { run, profileId: channel.profileId!, signal, target, ref: (url) => ref('bilibili', url, 'video') })
+  }
   async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide): Promise<ResearchResult> {
     const input = researchInputSchema.parse(value)
     await load()
@@ -330,17 +348,19 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         signal.throwIfAborted()
         try {
           if (!webEnabled) throw new ResearchError('NETWORK_DISABLED', '本轮联网已关闭，请开启联网后再调研。')
-          if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
-          const result = await (source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
+          if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
+          if (input.action === 'subtitle' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', '字幕动作当前仅支持B站。')
+          if (source !== 'bilibili' && (input.page !== undefined || input.language !== undefined || input.parentCommentId !== undefined || input.subtitleOffset !== undefined)) throw new ResearchError('BAD_INPUT', '分P、字幕语言和父评论参数仅用于B站。')
+          const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })
         } catch (error) {
           if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
           const failure = sourceError(error, source)
-          if ((source === 'xiaohongshu' || source === 'jd' || source === 'suning') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
+          if ((source === 'xiaohongshu' || source === 'jd' || source === 'suning' || source === 'bilibili') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
           if (failure.code === 'RATE_LIMITED') await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'failed', fetchedAt: new Date(now()).toISOString(), items: [], returnedCount: 0, completeness: 'unknown', warnings: [],
-            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu' || source === 'suning') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
+            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu' || source === 'suning' || source === 'bilibili') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
         }
       }
       const successes = sourceResults.filter((entry) => entry.status === 'success').length
