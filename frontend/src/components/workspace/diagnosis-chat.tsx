@@ -12,6 +12,7 @@ import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
 import { ToolCallList, ToolTraceProvider } from './tool-trace'
 import { ContextReferences } from '@/desktop/context-references'
+import { WorkflowEntry } from '@/components/workflow/workflow-entry'
 
 type DiagnosisChatProps = {
   messages: ChatMessage[]
@@ -70,7 +71,7 @@ export function DiagnosisChat({
                   ? () => onRetry ? onRetry(question) : onSend(question.text)
                   : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
-                  <ChatTurn message={message} onRetry={retry} disabled={disabled} onOpenResearch={onOpenResearch}
+                  <ChatTurn message={message} question={question?.role === 'user' ? question.text : undefined} onRetry={retry} disabled={disabled} onOpenResearch={onOpenResearch}
                     attachments={renderMessageAttachments?.(message)}
                     artifacts={renderMessageArtifacts?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
@@ -90,8 +91,9 @@ export function DiagnosisChat({
   </main></ToolTraceProvider>
 }
 
-function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
+function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
   message: ChatMessage
+  question?: string
   onRetry?: () => void
   onOpenChart?: (chart: ChartPayload) => void
   onOpenResearch?: (refId: string) => Promise<void>
@@ -117,6 +119,7 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel, attac
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} onOpenResearch={onOpenResearch} />
+      <WorkflowEntry message={message} question={question} onOpenResearch={onOpenResearch} />
       {artifacts}
       {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
       {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
