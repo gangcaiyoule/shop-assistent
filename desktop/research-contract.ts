@@ -7,41 +7,49 @@ export type ResearchState = 'not_configured' | 'unknown' | 'ready' | 'needs_logi
 export type ResearchProfile = { id: string; label: string; connected: boolean }
 export type ResearchChannel = {
   source: ResearchSource; label: string; implemented: boolean; actions: string[]; state: ResearchState
-  kinds?: ('note' | 'product')[]
+  kinds?: ('note' | 'product' | 'video')[]
   backend?: 'opencli' | 'playwright'
   message: string; profileId?: string; checkedAt?: string; lastSuccessAt?: string; retryAfter?: string
 }
 export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean; connectionMessage?: string }
 export type ResearchItem = {
-  refId: string; source: ResearchSource; kind: 'note' | 'product' | 'comment'; title?: string; url: string
+  refId: string; source: ResearchSource; kind: 'note' | 'product' | 'video' | 'comment' | 'subtitle'; title?: string; url: string
   text?: string; author?: string; publishedAt?: string; likes?: string | number
   isReply?: boolean; replyTo?: string; truncated?: boolean
   location?: string; condition?: string;
   productId?: string; vendorId?: string; shop?: string; specs?: Record<string, string>
   price?: { text: string; currency: 'CNY'; conditions?: string; basis: 'page_display' }
-  parentKind?: 'note' | 'product'; parentId?: string; rating?: string
+  videoId?: string; durationSeconds?: number; part?: number; partCount?: number
+  views?: number; favorites?: number; commentCount?: number; commentId?: string
+  subtitleLanguage?: string; subtitleType?: 'ai' | 'cc' | 'unknown'; fromSeconds?: number; toSeconds?: number
+  parentKind?: 'note' | 'product' | 'video'; parentId?: string; rating?: string
 }
 export type ResearchSourceResult = {
   source: ResearchSource; status: 'success' | 'failed'; items: ResearchItem[]; fetchedAt: string
-  scope?: 'search_results' | 'note_text' | 'product_details' | 'loaded_comments'; completeness: 'partial' | 'unknown'
+  scope?: 'search_results' | 'note_text' | 'product_details' | 'loaded_comments' | 'video_details' | 'video_subtitle'; completeness: 'partial' | 'unknown'
   requestedLimit?: number; returnedCount: number; warnings: string[]
+  totalSegments?: number; nextSubtitleOffset?: number
   loadedCount?: number; reportedTotal?: string
   error?: { code: ResearchCode; message: string; userAction?: string; retryAfter?: string }
 }
 export type ResearchResult = {
-  action: 'sources' | 'search' | 'read' | 'comments'; status: 'success' | 'partial' | 'failed'
+  action: 'sources' | 'search' | 'read' | 'comments' | 'subtitle'; status: 'success' | 'partial' | 'failed'
   sourceResults: ResearchSourceResult[]; channels?: ResearchChannel[]
 }
 export const researchInputSchema = z.object({
-  action: z.enum(['sources', 'search', 'read', 'comments']),
+  action: z.enum(['sources', 'search', 'read', 'comments', 'subtitle']),
   sources: z.array(z.enum(researchSources)).min(1).max(researchSources.length).optional(),
-  kind: z.enum(['note', 'product', 'shop']).optional(),
+  kind: z.enum(['note', 'product', 'shop', 'video']).optional(),
   query: z.string().trim().min(1).max(200).optional(),
-  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东／苏宁／闲鱼商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接。'),
+  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东／苏宁／闲鱼商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接；B站支持 BV 号或完整视频 HTTPS 链接。'),
   limit: z.number().int().min(1).max(50).optional(),
   sort: z.enum(['comprehensive', 'latest', 'most-liked', 'most-commented', 'most-collected']).optional(),
   publishTime: z.enum(['anytime', 'day', 'week', 'half-year']).optional(),
   withReplies: z.boolean().optional(),
+  page: z.number().int().min(1).max(1000).optional().describe('仅 B站详情和字幕：分P序号，默认1。'),
+  language: z.string().regex(/^[a-zA-Z0-9-]{1,32}$/).optional().describe('仅 B站字幕：语言代码，如 zh-CN、ai-zh。'),
+  subtitleOffset: z.number().int().min(0).max(100000).optional().describe('仅 B站字幕：从第几个片段开始，0起算；用返回的nextSubtitleOffset继续。'),
+  parentCommentId: z.string().regex(/^[1-9][0-9]{0,14}$/).optional().describe('仅 B站评论：搜索某条顶级评论下的回复。'),
 }).strict()
 export type ResearchInput = z.infer<typeof researchInputSchema>
 export const researchCommandSchema = z.discriminatedUnion('method', [
