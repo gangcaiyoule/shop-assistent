@@ -6,6 +6,12 @@
   *, ::before, ::after, ::backdrop {
     border-color: var(--border);
   }
+
+  /* Shared native scrollbar appearance; utility classes can still hide it. */
+  *, ::before, ::after {
+    scrollbar-width: thin;
+    scrollbar-color: #d4d4d4 transparent;
+  }
 }
 
 @theme inline {
@@ -380,7 +386,6 @@ button:disabled, select:disabled { cursor: not-allowed; }
 }
 
 .diagnosis-scroll { flex: 1 1 0; }
-.diagnosis-viewport { scrollbar-width: thin; scrollbar-color: #d4d4d4 transparent; }
 .diagnosis-content { gap: 0; }
 
 .chat-width {

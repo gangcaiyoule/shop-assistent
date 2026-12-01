@@ -197,7 +197,6 @@
   overflow: auto;
   min-height: 0;
   scroll-padding: 66px 1px 1px 44px;
-  scrollbar-width: thin;
 }
 
 .data-grid {
