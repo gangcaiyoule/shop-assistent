@@ -10,6 +10,7 @@ const api: DesktopAPI = {
   openConversation: (conversationId) => ipcRenderer.invoke('chat:openConversation', conversationId),
   send: (runId, message, context, options) => ipcRenderer.invoke('chat:send', runId, message, context, options),
   cancel: (runId) => ipcRenderer.invoke('chat:cancel', runId),
+  steer: (runId, messageId, message) => ipcRenderer.invoke('chat:steer', runId, messageId, message),
   onEvent(listener) {
     const receive = (_event: Electron.IpcRendererEvent, runId: string, event: ChatEvent) => listener(runId, event)
     ipcRenderer.on('chat:event', receive)

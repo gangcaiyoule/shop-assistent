@@ -110,6 +110,10 @@ export class ConversationStore {
     if (conversation.id !== id) throw new Error('对话记录不匹配。')
     for (const turn of conversation.turns) {
       if (!turn.finished && !turn.error) turn.error = '上次回复尚未完成，可以重新提问。'
+      for (const message of turn.steering ?? []) if (message.status === 'queued') {
+        message.status = 'failed'
+        message.error = '上次运行已结束，消息未确认接入，请重新发送。'
+      }
       for (const call of turn.tools) if (call.result === undefined) { call.ok = false; call.result = { error: '调用已中断。' } }
     }
     return conversation

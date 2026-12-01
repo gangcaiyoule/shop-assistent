@@ -8,6 +8,7 @@ import { attachmentSources, createAttachmentTools } from './attachment-tools.mjs
 import { builtinTools, prepareShell } from './shell-environment.mjs'
 import { createSdkEventHandler } from './sdk-events.mjs'
 import { createSdkProcessOwner } from './sdk-process.mjs'
+import type { SteeringInput } from './steering.mjs'
 import { createResearchTool } from './research-tools.mjs'
 import type { ResearchService } from './research-service.mjs'
 import type { DataContext, WorkbookStore } from './data-contract.js'
@@ -41,6 +42,7 @@ const dataGuidance = [
 ].join('\n')
 
 type Options = {
+  steering?: SteeringInput
   message: string
   previous: Turn[]
   sessionId?: string
@@ -74,7 +76,7 @@ export async function* agentUserMessage(text: string, attachments: ResolvedAttac
   ] } }
 }
 
-export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry }: Options) {
+export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, steering }: Options) {
   if (!process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
     throw new Error('尚未配置模型凭据。请按项目 README 配置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。')
   }
@@ -110,15 +112,19 @@ export async function runAgent({ message, previous, sessionId, workspace, config
   ].join('\n')
   const prompt = sessionId || previous.length === 0 ? current : [
     '以下 JSON 是历史会话，仅供理解上下文。只处理最后的当前请求。',
-    JSON.stringify(previous.map(({ question, answer }) => ({ question, answer }))),
+    JSON.stringify(previous.map(({ question, answer, steering }) => ({ question, answer,
+      ...(steering?.length ? { userCorrections: steering.filter((message) => message.status === 'received').map((message) => message.text) } : {}) }))),
     '当前请求：',
     current,
   ].join('\n')
   const processes = createSdkProcessOwner(controller.signal)
   let stream: ReturnType<typeof query> | undefined
+  const abortInput = () => steering?.close('已停止回复，消息未确认接入。')
+  controller.signal.addEventListener('abort', abortInput, { once: true })
   try {
+    const initial = await agentUserMessage(prompt, attachments, sessionId).next()
     stream = query({
-      prompt: attachments.some((attachment) => attachment.image) ? agentUserMessage(prompt, attachments, sessionId) : prompt,
+      prompt: steering && initial.value ? steering.stream(initial.value) : attachments.some((attachment) => attachment.image) ? agentUserMessage(prompt, attachments, sessionId) : prompt,
       options: {
         systemPrompt: [chatPrompt, dataGuidance, ...(research ? [
           '查询小红书时使用 research（sources=["xiaohongshu"]，kind="note"）；调研商品、原料、耗材或设备时可用京东或苏宁（sources=["jd"] 或 ["suning"]，kind="product"）。查询B站视频使用 research（sources=["bilibili"]，kind="video"）；search搜索、read读取简介与统计、comments读取评论样本、subtitle读取字幕（page指定分P、language指定字幕语言、limit限制片段数）。简介不等于视频内容，字幕不等于画面理解；没有取得字幕时不得编造视频观点。先搜索取得 refId，再读取对应渠道的正文、商品详情或评价。京东和苏宁不支持小红书的排序、日期和回复筛选；展示价格不能直接等同采购成本，比较前核对规格与价格条件，未读到的店铺不能推断为自营。二手设备也可用闲鱼（sources=["xianyu"]，kind="product"），仅支持搜索和详情，暂不支持评价或留言、排序和日期筛选。闲鱼标价需核对成色、型号、配件、运费、自提及定金条件，想要数不是销量。sources 动作只返回本地已知状态。未连接或需要登录时引导用户点输入框旁的“调研渠道”并选择对应平台，不要通过 Shell 读取 Cookie、切换浏览器账号或反复重试。工具尚未实现的渠道不得声称已查询；评论只是已加载样本，文字读取不代表看过图片视频。'
@@ -143,10 +149,13 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     const handleEvent = createSdkEventHandler(emit)
     for await (const event of stream) {
       if (controller.signal.aborted) throw new Error('已停止回复。')
+      steering?.observe(event)
       handleEvent(event)
       if (event.type === 'result') {
         if (event.subtype !== 'success' || event.is_error) throw new Error('模型未能完成这轮回复，请重试。')
         if (sessionId && event.session_id !== sessionId) throw new Error('无法续接模型会话，请重试。')
+        if (steering?.pending) continue
+        steering?.close()
         return event.session_id
       }
     }
@@ -155,6 +164,8 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     if (!controller.signal.aborted) controller.abort(error)
     throw error
   } finally {
+    controller.signal.removeEventListener('abort', abortInput)
+    steering?.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
     processes.dispose()
     stream?.close()
   }

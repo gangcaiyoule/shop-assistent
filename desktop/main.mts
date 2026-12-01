@@ -315,6 +315,11 @@ if (!app.requestSingleInstanceLock()) {
           : { id: randomUUID(), action, conversationId: target })
       })
     }
+    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
+        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message) })
+    })
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
       ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {
         senderWindow(event)
