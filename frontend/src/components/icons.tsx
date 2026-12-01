@@ -30,6 +30,7 @@ import {
   Delete02Icon as Delete02IconSvg,
   Download01Icon as Download01IconSvg,
   DragDropVerticalIcon as DragDropVerticalIconSvg,
+  ExpandIcon as ExpandIconSvg,
   File01Icon as File01IconSvg,
   FileClockIcon as FileClockIconSvg,
   FileEditIcon as FileEditIconSvg,
@@ -96,6 +97,7 @@ export const ChartBar = /* @__PURE__ */ createIcon('ChartBar', ChartColumnIconSv
 export const ChartLine = /* @__PURE__ */ createIcon('ChartLine', ChartLineData01IconSvg)
 export const ChartNoAxesCombined = /* @__PURE__ */ createIcon('ChartNoAxesCombined', Analytics01IconSvg)
 export const Check = /* @__PURE__ */ createIcon('Check', Tick01IconSvg)
+export const Expand = /* @__PURE__ */ createIcon('Expand', ExpandIconSvg)
 export const CheckCircle2 = /* @__PURE__ */ createIcon('CheckCircle2', CheckmarkCircle02IconSvg)
 export const ChevronDown = /* @__PURE__ */ createIcon('ChevronDown', ArrowDown01IconSvg)
 export const ChevronLeft = /* @__PURE__ */ createIcon('ChevronLeft', ArrowLeft01IconSvg)

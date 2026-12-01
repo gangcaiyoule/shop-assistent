@@ -1,5 +1,7 @@
 import { cjk } from '@streamdown/cjk'
 import { Streamdown, type Components } from 'streamdown'
+import { PictureTeach } from './picture-teach'
+import { splitPictureParts } from './picture-teach-model'
 
 const plugins = { cjk }
 const components: Components = {
@@ -11,7 +13,9 @@ const components: Components = {
 }
 
 export function AssistantMarkdown({ text, pending = false }: { text: string; pending?: boolean }) {
-  return <Streamdown
+  return splitPictureParts(text).map((part, index) => part.kind === 'picture'
+    ? <PictureTeach key={index} html={part.html} complete={part.complete} pending={pending} />
+    : <Streamdown key={index}
     className="assistant-text"
     plugins={plugins}
     components={components}
@@ -19,5 +23,5 @@ export function AssistantMarkdown({ text, pending = false }: { text: string; pen
     parseIncompleteMarkdown={pending}
     controls={false}
     skipHtml
-  >{text}</Streamdown>
+  >{part.text}</Streamdown>)
 }
