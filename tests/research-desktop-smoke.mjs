@@ -41,9 +41,9 @@ try {
   await page.waitForFunction(() => document.querySelector('button[aria-label="重新检测"]:enabled'))
   const state = await page.evaluate(() => window.shopDesktop.research.status())
   await dialog.getByText(state.daemonStale ? '连接服务待更新' : '待连接', { exact: true }).waitFor({ timeout: 20_000 })
-  assert.equal(state.channels.length, 5)
+  assert.equal(state.channels.length, 6)
   assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').state, 'not_configured')
-  assert.equal(state.channels.filter((entry) => entry.implemented).length, 3)
+  assert.equal(state.channels.filter((entry) => entry.implemented).length, 4)
   assert.equal(state.channels.find((entry) => entry.source === 'jd').state, 'not_configured')
   if (!state.profiles.some((profile) => profile.connected)) assert.equal(await dialog.getByRole('button', { name: '连接此浏览器', exact: true }).count(), 0)
   assert.equal(await dialog.getByRole('button', { name: '登录或处理验证', exact: true }).count(), 0)
@@ -82,7 +82,7 @@ try {
     ipcMain.handle('research:request', (_event, command) => {
       if (command.method === 'status') throw new Error('浏览器查询超时，已停止等待。')
       if (command.method === 'bind') bindings[command.source] = command.profileId
-      if (command.method === 'login' && command.source === 'suning') bindings.suning = 'playwright-suning'
+      if (command.method === 'login' && ['suning', 'xianyu'].includes(command.source)) bindings[command.source] = 'playwright-' + command.source
       if (command.method === 'disconnect') delete bindings[command.source]
       return {
         daemonRunning: true, daemonStale: command.source === 'suning',
@@ -90,7 +90,7 @@ try {
           { id: 'demo-browser', label: '门店浏览器', connected: true },
           { id: 'other-browser', label: '备用浏览器', connected: true },
         ],
-        channels: ['xiaohongshu', 'jd', 'suning'].map(source => ({ source, backend: source === 'suning' ? 'playwright' : 'opencli', state: bindings[source] ? 'unknown' : 'not_configured', profileId: bindings[source], message: '登录状态将在首次查询时确认。' })),
+        channels: ['xiaohongshu', 'jd', 'suning', 'xianyu'].map(source => ({ source, backend: ['suning', 'xianyu'].includes(source) ? 'playwright' : 'opencli', state: bindings[source] ? 'unknown' : 'not_configured', profileId: bindings[source], message: '登录状态将在首次查询时确认。' })),
       }
     })
   })
@@ -131,7 +131,8 @@ try {
   await dialog.getByRole('button', { name: '断开渠道' }).click()
   await dialog.getByText('待连接', { exact: true }).waitFor()
   await chooseSource('苏宁易购', true)
-  await dialog.getByText(/打开苏宁专用 Chrome/).waitFor()
+  if (!await dialog.getByText(/打开苏宁易购专用 Chrome/).isVisible()) await dialog.getByRole('button', { name: '首次连接指南' }).click()
+  await dialog.getByText(/打开苏宁易购专用 Chrome/).waitFor()
   assert.equal(await dialog.getByRole('button', { name: '安装浏览器扩展' }).count(), 0)
   assert.equal(await dialog.getByRole('button', { name: '连接此浏览器' }).count(), 0)
   await dialog.getByRole('button', { name: '重新检测' }).click()
@@ -140,6 +141,23 @@ try {
   await dialog.getByRole('button', { name: '打开专用浏览器', exact: true }).click()
   await dialog.getByRole('button', { name: '登录或处理验证', exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'research-suning-narrow.png'), fullPage: true })
+  await chooseSource('闲鱼', true)
+  if (!await dialog.getByText(/打开闲鱼专用 Chrome/).isVisible()) await dialog.getByRole('button', { name: '首次连接指南' }).click()
+  await dialog.getByText(/打开闲鱼专用 Chrome/).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: '安装浏览器扩展' }).count(), 0)
+  assert.equal(await dialog.getByRole('button', { name: '连接此浏览器' }).count(), 0)
+  await dialog.getByRole('button', { name: '打开专用浏览器', exact: true }).click()
+  await dialog.getByRole('button', { name: '登录或处理验证', exact: true }).waitFor()
+  if (!await dialog.getByText(/暂不支持评价或留言/).isVisible()) await dialog.getByRole('button', { name: '首次连接指南' }).click()
+  await dialog.getByText(/暂不支持评价或留言/).waitFor()
+  await page.screenshot({ path: join(output, 'research-xianyu-narrow.png'), fullPage: true })
+  assert.equal(await dialog.evaluate(element => element.scrollWidth > element.clientWidth), false)
+  await dialog.getByRole('button', { name: '管理连接' }).click()
+  await dialog.getByRole('button', { name: '断开渠道' }).click()
+  await dialog.getByText('待连接', { exact: true }).waitFor()
+  await chooseSource('苏宁易购', true)
+  await dialog.getByRole('button', { name: '登录或处理验证', exact: true }).waitFor()
+
   assert.equal(await dialog.evaluate(element => element.scrollWidth > element.clientWidth), false)
   await dialog.getByRole('button', { name: '管理连接' }).click()
   await dialog.getByRole('button', { name: '断开渠道' }).click()

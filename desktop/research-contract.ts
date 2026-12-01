@@ -16,6 +16,7 @@ export type ResearchItem = {
   refId: string; source: ResearchSource; kind: 'note' | 'product' | 'comment'; title?: string; url: string
   text?: string; author?: string; publishedAt?: string; likes?: string | number
   isReply?: boolean; replyTo?: string; truncated?: boolean
+  location?: string; condition?: string;
   productId?: string; vendorId?: string; shop?: string; specs?: Record<string, string>
   price?: { text: string; currency: 'CNY'; conditions?: string; basis: 'page_display' }
   parentKind?: 'note' | 'product'; parentId?: string; rating?: string
@@ -33,10 +34,10 @@ export type ResearchResult = {
 }
 export const researchInputSchema = z.object({
   action: z.enum(['sources', 'search', 'read', 'comments']),
-  sources: z.array(z.enum(researchSources)).min(1).max(5).optional(),
+  sources: z.array(z.enum(researchSources)).min(1).max(researchSources.length).optional(),
   kind: z.enum(['note', 'product', 'shop']).optional(),
   query: z.string().trim().min(1).max(200).optional(),
-  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东／苏宁商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接。'),
+  target: z.string().trim().min(1).max(4096).optional().describe('搜索返回的 refId，或完整京东／苏宁／闲鱼商品 HTTPS 链接／含 xsec_token 的小红书笔记 HTTPS 链接。'),
   limit: z.number().int().min(1).max(50).optional(),
   sort: z.enum(['comprehensive', 'latest', 'most-liked', 'most-commented', 'most-collected']).optional(),
   publishTime: z.enum(['anytime', 'day', 'week', 'half-year']).optional(),

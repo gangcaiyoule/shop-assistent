@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { researchLoginUrls, type ConnectedResearchSource } from './research-sources.js'
+import { isPlaywrightSource, sourceLabels, researchLoginUrls, type ConnectedResearchSource } from './research-sources.js'
 
 export const RESEARCH_EXTENSION_URL = 'https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk'
 
@@ -22,7 +22,7 @@ export function researchBrowserExecutable() {
 }
 
 export async function openResearchBrowser(profile: string, page: 'login' | 'extension', source: ConnectedResearchSource = 'xiaohongshu') {
-  if (source === 'suning') throw new Error('苏宁浏览器由调研服务管理，请使用苏宁登录入口。')
+  if (isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '浏览器由调研服务管理，请使用对应渠道登录入口。')
   const executable = researchBrowserExecutable()
   const directory = join(profile, 'research', 'browser')
   await mkdir(directory, { recursive: true })
