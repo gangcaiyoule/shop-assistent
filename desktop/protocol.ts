@@ -18,7 +18,8 @@ export type ToolCall = {
   elapsedSeconds?: number
 }
 
-export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; call_id: string }
+export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string }
+export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
   question: string
@@ -32,6 +33,7 @@ export type Turn = {
   options?: ChatSendOptions
   attachments?: AttachmentRecord[]
   artifacts?: OutputArtifact[]
+  steering?: SteeringMessage[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -41,6 +43,7 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'conversation_started'; conversation: ConversationSummary }
   | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
+  | { type: 'steering'; message: SteeringMessage }
 
 export type DesktopChat = {
   history(): Promise<ChatSnapshot>
@@ -50,6 +53,7 @@ export type DesktopChat = {
   openConversation(conversationId: string): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
+  steer(runId: string, messageId: string, message: string): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
@@ -75,6 +79,7 @@ export type Request = { id: string } & (
   | { action: 'openConversation'; conversationId: string }
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
+  | { action: 'steer'; runId: string; messageId: string; message: string }
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
@@ -90,6 +95,16 @@ export type Reply = { id: string; value?: WorkerValue; error?: string }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'conversation_started' || event.type === 'message_accepted') return
+  if (event.type === 'steering') {
+    const messages = turn.steering ??= []
+    const index = messages.findIndex((message) => message.id === event.message.id)
+    if (index < 0) messages.push({ ...event.message })
+    else messages[index] = { ...event.message }
+    if (event.message.status === 'received' && !turn.parts?.some((part) => part.type === 'steering' && part.id === event.message.id)) {
+      (turn.parts ??= []).push({ type: 'steering', id: event.message.id })
+    }
+    return
+  }
   if (event.type === 'artifact_ready') {
     const artifacts = turn.artifacts ??= []
     if (!artifacts.some((artifact) => artifact.id === event.artifact.id)) artifacts.push(event.artifact)

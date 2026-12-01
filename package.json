@@ -5,6 +5,8 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
+    "test:steering": "tsc -p desktop/tsconfig.json && node --test tests/steering.test.mjs",
+    "test:steering:ui": "node tests/steering-ui-smoke.mjs",
     "test:workflow": "node --test tests/workflow.test.mjs",
     "test:workflow:ui": "node tests/workflow-ui-smoke.mjs",
     "test:research": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/research.test.mjs tests/research-jd.test.mjs tests/research-suning.test.mjs tests/research-xianyu.test.mjs tests/research-bilibili.test.mjs",

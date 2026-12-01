@@ -14,6 +14,12 @@ npm run desktop:start
 
 开发版支持读取仓库根目录的 `.env`。首次配置可复制根目录的 `.env.example` 为 `.env`，再填入模型网关配置和凭据。修改配置后重新打开应用。
 
+助手运行期间仍可输入补充要求。按 Enter 或点「暂存引导」，内容进入输入框上方的待发送区，可编辑或删除；点击「引导」才会送入当前任务。界面先显示「等待接入」，收到 SDK 对应消息的消费回执后显示「已接入」。接入时机由 SDK 决定，不强制停止正在执行的工具。当前版本的引导支持文字，沿用本轮已授权的工具和资料。
+
+如果本轮在点击引导前结束，待发送内容保留，按钮变成「发送」，可作为下一轮继续。停止回复会关闭本轮输入流，未确认接入的消息标记为「未接入」；已接入的引导随对话历史保存。登录卡片和渠道恢复暂未接入这条通道。
+
+插话验证：`npm run test:steering`（队列和状态）、`npm run test:steering:ui`（界面）；配置模型后可运行 `node --env-file=.env --test tests/steering-live.test.mjs` 和 `node tests/steering-desktop-live.mjs`，验证真实 SDK 与桌面完整链路。UI 截图位于 `output/steering/`。
+
 ## 本机 Shell 与文件工具
 
 助手通过 Claude Agent SDK 的内置 `Bash`、`Read`、`Write`、`Edit`、`Glob`、`Grep` 工具直接处理本机任务。Windows 需要安装 [Git for Windows](https://gitforwindows.org/)。应用会从 Git 安装位置和 PATH 查找 Git Bash；自定义安装位置可以在 `.env` 配置：

@@ -284,6 +284,12 @@
 .desktop-data-assistant .welcome-copy p, .desktop-data-assistant .assistant-text { font-size: 13px; }
 .desktop-data-assistant .thread-welcome { min-height: 150px; padding-block-end: 20px; }
 .desktop-data-assistant .composer { padding: 0; }
+.steering-draft { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 6px; background: var(--background); }
+.steering-draft-text { min-width: 0; flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 120px; overflow-y: auto; font-size: 14px; }
+.steering-status { color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
+.steering-draft > .steering-status { white-space: nowrap; }
+.steering-message { margin-block: 12px; }
+@media (max-width: 480px) { .steering-draft { flex-wrap: wrap; } .steering-draft-text { flex-basis: 100%; } }
 
 @media (max-width: 960px) {
   .desktop-chat-layout {

@@ -1,4 +1,4 @@
-import type { AssistantPart, ToolCall } from '../../../desktop/protocol'
+import type { AssistantPart, ToolCall, SteeringMessage } from '../../../desktop/protocol'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
 import type { AttachmentRecord } from '../../../desktop/attachment-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
@@ -19,4 +19,5 @@ export type ChatMessage = {
   options?: ChatSendOptions
   attachments?: AttachmentRecord[]
   artifacts?: OutputArtifact[]
+  steering?: SteeringMessage[]
 }
