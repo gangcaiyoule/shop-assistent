@@ -213,7 +213,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   }
 
   async function newConversation() {
-    if (chat.sending || chat.restoring) return
+    if (chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
     if (await chat.reset()) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
@@ -381,7 +381,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <SidebarProvider className="h-full min-h-0" style={{ '--sidebar-width': '100%' } as CSSProperties}>
         <Sidebar collapsible="none" className="desktop-sidebar">
           <SidebarHeader className="desktop-brand-header"><Brand /><Button type="button" variant="ghost" size="icon-sm" aria-label="收起侧栏" onClick={() => setNavigationHidden(true)}><PanelLeftClose /></Button></SidebarHeader>
-          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.sending || chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
+          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
             <SquarePen data-icon="inline-start" />新对话<kbd>Ctrl N</kbd>
           </Button>
           <SidebarGroup className="p-0">
@@ -397,7 +397,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </nav>
           </SidebarGroup>
           <SidebarContent className="desktop-library">
-            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} disabled={chat.sending || chat.restoring} onOpen={(id) => void openConversation(id)} />}
+            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} runningConversationIds={chat.runningConversationIds} disabled={chat.restoring} onOpen={(id) => void openConversation(id)} />}
             {page === 'data' && <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
               <SidebarGroupLabel asChild><h2 id="desktop-library-heading">已导入文件</h2></SidebarGroupLabel>
               {libraryLoading && <p role="status">正在读取文件…</p>}

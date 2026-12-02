@@ -26,20 +26,22 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   const [draft, setDraft] = useState('')
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [sending, setSending] = useState(false)
+  const [, renderRuns] = useState(0)
   const [restoring, setRestoring] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const active = useRef<string | null>(null)
+  type Running = { id: string; conversationId?: string; messages: ChatMessage[]; accepted: boolean; submittedText: string; steeringBusy?: boolean; waitingAcceptance?: (accepted: boolean) => void }
+  const runs = useRef(new Map<string, Running>())
+  const selected = useRef<ChatSnapshot | null>(null)
+  const viewVersion = useRef(0)
+  const currentRun = () => [...runs.current.values()].find(run => run.conversationId === selected.current?.current?.id)
+  const changed = () => renderRuns(value => value + 1)
   const transition = useRef(false)
-  const acceptedRun = useRef<string | null>(null)
-  const submittedText = useRef('')
-  const steeringBusy = useRef(false)
-  const waitingAcceptance = useRef<((accepted: boolean) => void) | null>(null)
 
   function accept(next: ChatSnapshot) {
+    selected.current = next
     setSnapshot(next)
-    setMessages(messagesOf(next))
+    setMessages(currentRun()?.messages ?? messagesOf(next))
     setHistoryError(null)
   }
 
@@ -51,32 +53,51 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     return () => { mounted = false }
   }, [api])
 
+  function publish(run: Running) {
+    if (currentRun() === run) setMessages([...run.messages])
+    changed()
+  }
   function updateAnswer(id: string, update: (message: ChatMessage) => ChatMessage) {
-    setMessages((previous) => previous.map((message) => message.id === id ? update(message) : message))
+    const run = runs.current.get(id)
+    if (!run) return
+    run.messages = run.messages.map(message => message.id === id ? update(message) : message)
+    publish(run)
   }
 
   useEffect(() => api.onEvent((id, event) => {
-    if (active.current !== id) return
+    const run = runs.current.get(id)
+    if (!run) return
     if (event.type === 'message_accepted') {
-      if (acceptedRun.current === id) return
-      acceptedRun.current = id
-      waitingAcceptance.current?.(true)
-      waitingAcceptance.current = null
-      setMessages((previous) => previous.map((message) => message.id === `question-${id}` ? { ...message, attachments: event.attachments, options: event.options ?? message.options } : message))
-      setDraft((current) => current.trim() === submittedText.current.trim() ? '' : current)
-      callbacksRef.current.onAccepted?.(id)
+      if (run.accepted) return
+      run.accepted = true
+      run.waitingAcceptance?.(true)
+      run.waitingAcceptance = undefined
+      run.messages = run.messages.map(message => message.id === `question-${id}` ? { ...message, attachments: event.attachments, options: event.options ?? message.options } : message)
+      if (currentRun() === run) {
+        setDraft(current => current.trim() === run.submittedText.trim() ? '' : current)
+        callbacksRef.current.onAccepted?.(id)
+      }
+      publish(run)
     } else if (event.type === 'conversation_started') {
-      setSnapshot((previous) => previous ? {
-        ...previous,
-        current: { ...event.conversation, turns: [] },
-        conversations: [event.conversation, ...previous.conversations.filter((item) => item.id !== event.conversation.id)],
-      } : previous)
-    } else updateAnswer(id, (message) => applyEvent(message, event))
+      const wasVisible = currentRun() === run
+      run.conversationId = event.conversation.id
+      const previous = selected.current
+      if (previous) {
+        const next = { ...previous,
+          current: wasVisible ? { ...event.conversation, turns: [] } : previous.current,
+          conversations: [event.conversation, ...previous.conversations.filter(item => item.id !== event.conversation.id)],
+        }
+        selected.current = next
+        setSnapshot(next)
+      }
+      publish(run)
+    } else updateAnswer(id, message => applyEvent(message, event))
   }), [api])
 
   async function control(operation: () => Promise<ChatSnapshot | null>, clearDraft = false) {
-    if (active.current || transition.current) return false
+    if (transition.current || [...runs.current.values()].some(run => !run.accepted)) return false
     transition.current = true
+    viewVersion.current += 1
     setRestoring(true)
     setActionError(null)
     try {
@@ -92,69 +113,79 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     }
   }
 
-  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[]) {
+  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[], onAcceptance?: (accepted: boolean) => void) {
     const hasInputs = !!context || !!options?.references?.length || !!options?.attachmentIds?.length
     const text = message.trim() || (hasInputs ? '请分析附上的图片、文件或数据。' : '')
-    if (!text || active.current || transition.current || restoring || historyError || !snapshot) return false
+    if (!text || currentRun() || transition.current || restoring || historyError || !snapshot) { onAcceptance?.(false); return false }
     const id = crypto.randomUUID()
-    active.current = id
-    submittedText.current = message
-    setSending(true)
-    acceptedRun.current = null
+    const run: Running = { id, conversationId: selected.current?.current?.id, messages: messagesOf(selected.current ?? snapshot), accepted: false, submittedText: message, waitingAcceptance: onAcceptance }
+    runs.current.set(id, run)
+    changed()
     setActionError(null)
-    setMessages((previous) => [...previous,
+    run.messages = [...run.messages,
       { id: `question-${id}`, role: 'user', text, context: context ? structuredClone(context) : undefined, options: options ? structuredClone(options) : undefined, attachments: attachments ? structuredClone(attachments) : undefined },
       { id, role: 'assistant', text: '', tools: [], pending: true, context, options },
-    ])
+    ]
+    publish(run)
     let errorText: string | undefined
     try { await api.send(id, text, context, options) } catch (error) {
       errorText = failure(error, '执行失败')
       updateAnswer(id, (message) => ({ ...message, error: errorText }))
     } finally {
-      const received = acceptedRun.current === id
-      waitingAcceptance.current?.(received)
-      waitingAcceptance.current = null
+      run.waitingAcceptance?.(run.accepted)
+      run.waitingAcceptance = undefined
+      const visible = currentRun() === run
+      const version = viewVersion.current
       try {
         const next = await api.history()
-        accept(next)
-        if (!received && errorText) { setActionError(errorText); setDraft(text) }
+        runs.current.delete(id)
+        changed()
+        // A completion must not replace a newer navigation response.
+        if (version === viewVersion.current && !transition.current) accept(next)
+        if (visible && version === viewVersion.current && !run.accepted && errorText) { setActionError(errorText); setDraft(text) }
       } catch (error) {
-        setActionError(failure(error, '无法刷新对话记录，请重试。'))
-        updateAnswer(id, (message) => ({ ...message, pending: false, tools: message.tools?.map((call) => call.result === undefined ? { ...call, ok: false, result: { error: '调用已中断。' } } : call) }))
+        runs.current.delete(id)
+        changed()
+        if (visible && version === viewVersion.current) {
+          setActionError(failure(error, '无法刷新对话记录，请重试。'))
+          setMessages(run.messages.map(message => message.id === id ? { ...message, pending: false,
+            tools: message.tools?.map(call => call.result === undefined ? { ...call, ok: false, result: { error: '调用已中断。' } } : call) } : message))
+        }
       }
-      active.current = null
-      setSending(false)
     }
-    return acceptedRun.current === id
+    return run.accepted
   }
 
   async function cancel() {
-    if (!active.current) return
-    try { await api.cancel(active.current) } catch (error) { setActionError(failure(error, '无法停止回复')) }
+    const run = currentRun()
+    if (!run) return
+    try { await api.cancel(run.id) } catch (error) { setActionError(failure(error, '无法停止回复')) }
   }
 
   async function steer(text: string) {
-    if (steeringBusy.current) return false
-    steeringBusy.current = true
+    const run = currentRun()
+    const version = viewVersion.current
+    if (!text.trim() || run?.steeringBusy) return false
     setActionError(null)
     try {
-      if (!active.current) {
-        if (transition.current || restoring || historyError || !snapshot || !text.trim()) return false
-        const accepted = new Promise<boolean>((resolve) => { waitingAcceptance.current = resolve })
-        void send(text)
-        return await accepted
+      if (!run) {
+        return await new Promise<boolean>(resolve => { void send(text, undefined, undefined, undefined, resolve) })
       }
-      await api.steer(active.current, crypto.randomUUID(), text)
+      run.steeringBusy = true
+      await api.steer(run.id, crypto.randomUUID(), text)
       return true
     } catch (error) {
-      setActionError(failure(error, '引导消息未发送，请重试。'))
+      if (version === viewVersion.current) setActionError(failure(error, '引导消息未发送，请重试。'))
       return false
-    } finally { steeringBusy.current = false }
+    } finally { if (run) run.steeringBusy = false }
   }
+
+  const sending = Boolean(currentRun())
+  const runningConversationIds = [...runs.current.values()].flatMap(run => run.conversationId ? [run.conversationId] : [])
 
   const workspace = snapshot?.workspaces.find((item) => item.id === (snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId))
   return {
-    draft, setDraft, snapshot, workspace, messages, sending, restoring, historyError, actionError,
+    draft, setDraft, snapshot, workspace, messages, sending, runningConversationIds, restoring: restoring || [...runs.current.values()].some(run => !run.accepted), historyError, actionError,
     isDraft: !snapshot?.current && !messages.length && !sending,
     send, cancel, steer,
     reset: () => control(() => api.reset(), true),
