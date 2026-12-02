@@ -28,7 +28,8 @@ import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
 import { ResearchConnection } from './research-connection'
-import { ChannelLoginCard } from './channel-login-card'
+import { ChannelDock, ChannelTrace } from './channel-login-card'
+import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
 import { ChatComposerMenu } from './chat-composer-menu'
 import './desktop-shell.css'
 
@@ -293,14 +294,10 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onPick: chat.pickWorkspace,
   } : null
 
-  // One card per channel: a newer recovery supersedes the one it replaces, so older cards never pile up.
-  // A card id is rendered once even if a saved conversation repeats it across turns.
-  const channelCardOwner = new Map<string, string>()
-  const latestChannelCards = new Map<string, string>()
-  for (const message of chat.messages) for (const card of message.channelRecoveries ?? []) {
-    if (!channelCardOwner.has(card.id)) channelCardOwner.set(card.id, message.id)
-    latestChannelCards.set(card.source, card.id)
-  }
+  // The dock shows the newest unanswered card per channel; answered cards leave one trace line instead.
+  const latestChannelCards = new Map<string, ChannelRecovery>()
+  for (const message of chat.messages) for (const card of message.channelRecoveries ?? []) latestChannelCards.set(card.source, card)
+  const pendingChannelCards = [...latestChannelCards.values()].filter((card) => !card.submitted)
 
   const chatProps = {
     draft: chat.draft,
@@ -367,10 +364,11 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
       return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
     },
-    renderChannelRecoveries: (message: typeof chat.messages[number]) => api.research && message.channelRecoveries?.flatMap((card) =>
-      latestChannelCards.get(card.source) === card.id && channelCardOwner.get(card.id) === message.id
-        ? [<ChannelLoginCard key={card.id} card={card} api={api.research!} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />]
-        : []),
+    renderChannelRecoveries: (message: typeof chat.messages[number]) => message.channelRecoveries?.flatMap((card) =>
+      card.submitted ? [<ChannelTrace key={card.id} card={card} />] : []),
+    channelDock: api.research && pendingChannelCards.length > 0
+      ? <ChannelDock cards={pendingChannelCards} api={api.research} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />
+      : undefined,
   }
 
   const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">

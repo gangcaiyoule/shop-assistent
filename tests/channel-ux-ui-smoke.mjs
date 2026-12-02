@@ -76,10 +76,12 @@ try {
     }
   })
   await page.goto(`http://127.0.0.1:${server.address().port}`)
-  const b = page.getByLabel('B站登录卡片'), jd = page.getByLabel('京东登录卡片')
+  const dock = page.getByLabel('待处理的调研渠道')
+  await dock.waitFor()
+  // Two channels wait at once, so the panel shows one tab per channel and no card lives in the transcript.
+  assert.equal(await dock.getByRole('tab').count(), 2, 'one tab per pending channel')
+  const b = dock.getByRole('tabpanel', { name: 'B站登录卡片' })
   await b.waitFor()
-  // One card per channel, one solid action: the numbered options are the only replies.
-  assert.equal(await page.getByLabel(/登录卡片$/).count(), 2, 'each channel renders exactly one card')
   const input = page.getByRole('textbox', { name: '经营问题' })
   await input.fill('继续整理其他来源')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
@@ -89,26 +91,37 @@ try {
   await b.getByRole('button', { name: '打开B站登录' }).click()
   assert.deepEqual(await page.evaluate(() => window.channelFixture.logins), ['bilibili'])
   assert.deepEqual(await page.evaluate(() => window.channelFixture.replies), [], 'opening login never messages the model')
-  await b.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: join(output, 'login-card.png') })
-  // Option 1 + 发送 checks the login and steers the reply; the card then collapses to one line.
+  await page.screenshot({ path: join(output, 'login-dock.png') })
+  // Option 1 + 发送 checks the login and steers the reply; the channel then leaves the dock.
   await b.getByRole('radio', { name: '我已登录，重新检查并继续' }).click()
   await b.getByRole('button', { name: '发送', exact: true }).click()
-  await b.getByText(/已确认登录/).waitFor()
+  await page.getByText('已确认登录，助手继续原任务').waitFor()
+  assert.equal(await dock.getByRole('tab').count(), 0, 'a single remaining channel drops the tab row')
+  const jd = dock.getByRole('tabpanel', { name: '京东登录卡片' })
+  await jd.waitFor()
   assert.equal((await page.evaluate(() => window.channelFixture.replies))[0].mode, 'steer')
   assert.equal((await page.evaluate(() => window.channelFixture.replies))[0].choice, 'check')
-  // A failed reply keeps the note, shows one alert line and leaves the card answerable.
+  // The dock collapses to one line and expands again without losing the pending channel.
+  await dock.getByRole('button', { name: '收起登录卡片' }).click()
+  const collapsed = page.getByRole('button', { name: '展开京东登录卡片' })
+  await collapsed.click()
+  await jd.waitFor()
+  // A failed reply keeps the note, shows one alert line and leaves the channel answerable.
   await jd.getByRole('textbox', { name: '补充说明' }).fill('暂时无法扫码')
   await page.evaluate(() => { window.channelFixture.fail = true })
   await jd.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByText('模拟回复失败', { exact: true }).waitFor()
   assert.equal(await jd.getByRole('textbox', { name: '补充说明' }).inputValue(), '暂时无法扫码')
+  // A new channel arrives while the panel is open: it gets its own tab, the typed note stays.
   await page.evaluate(() => window.channelFixture.fresh())
-  const fresh = page.getByLabel('闲鱼登录卡片')
+  assert.equal(await dock.getByRole('tab').count(), 2, 'the new channel joins the open panel')
+  const fresh = dock.getByRole('tabpanel', { name: '闲鱼登录卡片' })
+  await dock.getByRole('tab', { name: '闲鱼' }).click()
   await fresh.getByRole('textbox', { name: '补充说明' }).fill('任务结束时也要保留这段未发送说明')
   await page.evaluate(() => { window.channelFixture.fail = false; window.channelFixture.finish() })
   await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
   assert.equal(await fresh.getByRole('textbox', { name: '补充说明' }).inputValue(), '任务结束时也要保留这段未发送说明')
+  await dock.getByRole('tab', { name: '京东' }).click()
   await jd.getByRole('radio', { name: '这次跳过京东，先看其他来源' }).click()
   await jd.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '停止回复' }).waitFor()
@@ -137,5 +150,5 @@ try {
   assert.equal(await auth.evaluate(readResearchAuth, 'suning'), 'unknown', 'a login form is not an authenticated account')
   await auth.setContent('<title>安全验证</title>')
   assert.equal(await auth.evaluate(readResearchAuth, 'jd'), 'verification_required')
-  console.log('PASS: one card per channel, numbered options, inline login, collapsed reply, failure retention, steering/followup, narrow layout and auth readers')
+  console.log('PASS: dock above the composer, one tab per channel, inline login, collapsed/expanded panel, trace line, failure retention, steering/followup, narrow layout and auth readers')
 } finally { await browser?.close(); await new Promise((resolve) => server.close(resolve)) }
