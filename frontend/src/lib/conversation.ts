@@ -1,4 +1,5 @@
 import type { AssistantPart, ToolCall, SteeringMessage } from '../../../desktop/protocol'
+import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
 import type { AttachmentRecord } from '../../../desktop/attachment-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
@@ -20,4 +21,5 @@ export type ChatMessage = {
   attachments?: AttachmentRecord[]
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
+  channelRecoveries?: ChannelRecovery[]
 }

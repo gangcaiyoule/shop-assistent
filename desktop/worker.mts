@@ -3,6 +3,8 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
 import { SteeringInput } from './steering.mjs'
+import { channelResponseSchema, channelResponseText, type ChannelResponse } from './channel-recovery.mjs'
+import type { Conversation } from './chat-contract.js'
 import { createAttachmentStore } from './attachment-store.mjs'
 import { createAvailableWorkbookStore } from './attachment-workbook.mjs'
 import { createArtifactStore } from './artifact-store.mjs'
@@ -31,11 +33,12 @@ const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
 const research = createResearchService(profile)
 const conversations = new ConversationStore(profile)
-let active: { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean } | undefined
+let active: { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void } | undefined
 let backgroundRuns = 0
 let dataWrites = 0
 let pendingDataWrite: Promise<void> = Promise.resolve()
 let shuttingDown = false
+let respondingChannel: symbol | undefined
 const notifications = new Map<string, { resolve(): void; reject(error: Error): void }>()
 
 function reply(value: Reply) { parent!.postMessage(value) }
@@ -75,7 +78,7 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
 }
 
 const tasks = createTaskService(profile, {
-  canRun: () => !shuttingDown && !active && dataWrites === 0,
+  canRun: () => !shuttingDown && !active && !respondingChannel && dataWrites === 0,
   async validateTask(input: TaskInput) {
     await findWorkspace(input.workspaceId)
     await prepareReferences(workbooks, input.references ?? [], undefined, true)
@@ -205,6 +208,7 @@ async function recoverCurrentArtifacts() {
 
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
+  if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
   if (active) throw new Error('当前对话正在回复。')
   if (dataWrites) throw new Error('正在保存数据，请完成后再提问。')
   const controller = new AbortController()
@@ -230,7 +234,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     const summaries = await availableStore.listWorkbooks()
     for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
     const previous = draft.turns.slice(-12)
-    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
+    const turn: Turn = { runId: request.runId, question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
     const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
     const sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
     const availableIds = new Set(available.map((attachment) => attachment.record.id))
@@ -238,6 +242,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
     controller.signal.throwIfAborted()
     const { conversation, workspace } = await conversations.begin(request.message)
+    active.conversation = conversation
     conversation.resources = resources
     conversation.sessionPolicy = policy
     conversation.sessionId = undefined
@@ -245,11 +250,18 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     await conversations.save(conversation)
     const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
     reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
-    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
+    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options, text: request.message } })
     try {
       await mkdir(configDir, { recursive: true })
-      const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
+      const emit = (event: Parameters<typeof applyEvent>[1]) => {
+        applyEvent(turn, event); reply({ runId: request.runId, event })
+        if (event.type === 'steering' && event.message.status === 'failed') {
+          const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((card) => card.responseId === event.message.id)
+          if (card) { card.submitted = false; reply({ runId: request.runId, event: { type: 'channel_recovery', card: structuredClone(card) } }) }
+        }
+      }
       emitSteering = emit
+      active.emit = emit
       active.ready = true
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
@@ -274,6 +286,74 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     active = undefined
     finish()
   }
+}
+
+async function respondChannel(raw: ChannelResponse) {
+  if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+  const responseToken = Symbol()
+  respondingChannel = responseToken
+  try {
+    const input = channelResponseSchema.parse(raw)
+    const running = active
+    if (input.mode === 'steer' && (!running || running.id !== input.runId || !running.ready || running.controller.signal.aborted)) throw new Error('原任务已结束，请再次点击发送以继续。')
+    if (input.mode === 'followup' && running) throw new Error('助手正在执行其他任务，请稍后发送。')
+    const snapshot = await conversations.snapshot()
+    const conversation = running?.conversation ?? snapshot.current
+    if (!conversation || snapshot.current?.id !== input.conversationId || conversation.id !== input.conversationId) throw new Error('这张卡片不属于当前对话。')
+    const turn = conversation.turns.find((turn) => turn.channelRecoveries?.some((card) => card.id === input.cardId))
+    const card = turn?.channelRecoveries?.find((card) => card.id === input.cardId)
+    if (!turn || !card) throw new Error('登录卡片已过期，请重新查询。')
+    if (card.responseId === input.responseId) return
+    if (card.submitted) throw new Error('该回复已发送，请等待助手处理。')
+    const publish = () => {
+      if (running && active === running && conversation.turns.at(-1) === turn) running.emit?.({ type: 'channel_recovery', card })
+      else reply({ runId: input.runId, event: { type: 'channel_recovery', card: structuredClone(card) } })
+    }
+    if (input.choice === 'check') {
+      try {
+        const status = await research.command({ method: 'check', source: card.source })
+        const channel = status.channels.find((channel) => channel.source === card.source)!
+        card.state = channel.state; card.message = channel.message
+      } catch (error) {
+        const channel = (await research.status()).channels.find((channel) => channel.source === card.source)
+        card.state = channel?.state === 'not_configured' ? 'not_configured' : 'unknown'
+        card.message = error instanceof Error ? error.message : '检查未完成，请重试。'
+      }
+    } else if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过此渠道。' }
+    publish()
+    // The run may have finished while the browser check was waiting in its queue.
+    if (input.mode === 'steer' && (active !== running || running!.controller.signal.aborted)) {
+      await conversations.save(conversation)
+      throw new Error('检查已完成，但原任务已结束。请再次点击发送以继续。')
+    }
+    if ((await conversations.snapshot()).current?.id !== input.conversationId) throw new Error('当前对话已改变，请回到原对话发送。')
+    const message = channelResponseText(card, input.choice, input.note)
+    const resolved = input.choice === 'skip' || (input.choice === 'check' && card.state === 'ready')
+    if (input.mode === 'steer') {
+      running!.steering.submit(input.responseId, message)
+      card.responseId = input.responseId
+      card.submitted = resolved
+      publish()
+      await conversations.save(conversation)
+    } else {
+      // A deliberate send is required even for a stopped/completed task; no background restart.
+      card.responseId = input.responseId
+      card.submitted = resolved
+      publish()
+      await conversations.save(conversation)
+      if (respondingChannel === responseToken) respondingChannel = undefined
+      try {
+        await send({ id: randomUUID(), action: 'send', runId: input.runId, message,
+          options: { webEnabled: conversation.turns.at(-1)?.options?.webEnabled !== false } })
+      } catch (error) {
+        if (!(await conversations.snapshot()).current?.turns.some((entry) => entry.question === message)) {
+          card.submitted = false
+          await conversations.save(conversation)
+        }
+        throw error
+      }
+    }
+  } finally { if (respondingChannel === responseToken) respondingChannel = undefined }
 }
 
 parent.on('message', async ({ data }: { data: Request }) => {
@@ -307,6 +387,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
         if (!active) await recoverCurrentArtifacts()
         reply({ id: data.id, value: await conversations.snapshot() }); return
       case 'send': await send(data); break
+      case 'channelResponse': await respondChannel(data.input); break
       case 'steer':
         if (!active || active.id !== data.runId || active.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
         if (!active.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
@@ -314,16 +395,16 @@ parent.on('message', async ({ data }: { data: Request }) => {
         break
       case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
       case 'reset':
-        if (active) throw new Error('请先停止当前回复。')
+        if (active || respondingChannel) throw new Error('请先等待当前回复或渠道检查结束。')
         reply({ id: data.id, value: await conversations.newConversation() }); return
       case 'selectWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
+        if (active || respondingChannel) throw new Error('请先等待当前回复或渠道检查结束。')
         reply({ id: data.id, value: await conversations.selectWorkspace(data.workspaceId) }); return
       case 'addWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
+        if (active || respondingChannel) throw new Error('请先等待当前回复或渠道检查结束。')
         reply({ id: data.id, value: await conversations.addWorkspace(data.path) }); return
       case 'openConversation':
-        if (active) throw new Error('请先停止当前回复。')
+        if (active || respondingChannel) throw new Error('请先等待当前回复或渠道检查结束。')
         await conversations.open(data.conversationId)
         await recoverCurrentArtifacts()
         reply({ id: data.id, value: await conversations.snapshot() }); return

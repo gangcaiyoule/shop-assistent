@@ -283,7 +283,8 @@ test('a mixed-channel request retains valid JD evidence and SDK partial success'
   assert.equal(data.status, 'partial')
   assert.equal(data.sourceResults[1].items[0].productId, '100123')
   assert.equal(data.sourceResults[0].error.code, 'UNSUPPORTED')
-  assert.deepEqual(events.map((event) => event.type), ['tool_start', 'tool_result'])
+  assert.deepEqual(events.map((event) => event.type), ['tool_start', 'channel_recovery', 'tool_result'])
+  assert.equal(events.find((event) => event.type === 'channel_recovery').card.source, 'suning')
 })
 
 test('JD cancellation releases only its own session, suppresses late data, and unblocks the queue', async (t) => {
