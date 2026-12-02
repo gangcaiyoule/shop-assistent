@@ -93,9 +93,10 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
       }
       publish(run)
     } else if (event.type === 'channel_recovery') {
-      // The card may update a message rendered earlier in this run; fall back to the answer itself.
-      const target = run.messages.find(message => message.channelRecoveries?.some(card => card.id === event.card.id))?.id ?? id
-      updateAnswer(target, message => applyEvent(message, event))
+      // The card may live on an earlier message of this run; otherwise it belongs to the current answer.
+      const holder = run.messages.find(message => message.channelRecoveries?.some(card => card.id === event.card.id))?.id ?? id
+      run.messages = run.messages.map(message => message.id === holder ? applyEvent(message, event) : message)
+      publish(run)
     } else updateAnswer(id, message => applyEvent(message, event))
   }), [api])
 

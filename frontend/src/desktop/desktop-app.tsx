@@ -293,6 +293,15 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onPick: chat.pickWorkspace,
   } : null
 
+  // One card per channel: a newer recovery supersedes the one it replaces, so older cards never pile up.
+  // A card id is rendered once even if a saved conversation repeats it across turns.
+  const channelCardOwner = new Map<string, string>()
+  const latestChannelCards = new Map<string, string>()
+  for (const message of chat.messages) for (const card of message.channelRecoveries ?? []) {
+    if (!channelCardOwner.has(card.id)) channelCardOwner.set(card.id, message.id)
+    latestChannelCards.set(card.source, card.id)
+  }
+
   const chatProps = {
     draft: chat.draft,
     onDraft: chat.setDraft,
@@ -358,8 +367,10 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
       return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
     },
-    renderChannelRecoveries: (message: typeof chat.messages[number]) => api.research && message.channelRecoveries?.map((card) =>
-      <ChannelLoginCard key={card.id} card={card} api={api.research!} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />),
+    renderChannelRecoveries: (message: typeof chat.messages[number]) => api.research && message.channelRecoveries?.flatMap((card) =>
+      latestChannelCards.get(card.source) === card.id && channelCardOwner.get(card.id) === message.id
+        ? [<ChannelLoginCard key={card.id} card={card} api={api.research!} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />]
+        : []),
   }
 
   const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">

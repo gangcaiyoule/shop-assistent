@@ -37,7 +37,8 @@ try {
       finish() { active.turn.finished = true; active.resolve(); active = undefined },
       fresh() {
         const card = { id: crypto.randomUUID(), source: 'xianyu', state: 'needs_login', message: '请登录', request: { action: 'search', query: '咖啡机' } }
-        active.turn.channelRecoveries = [card]
+        active.turn.channelRecoveries ??= []
+        active.turn.channelRecoveries.push(card)
         emit(active.id, { type: 'channel_recovery', card })
       },
     }
@@ -55,7 +56,7 @@ try {
       async respondChannel(input) {
         if (window.channelFixture.fail) throw new Error('模拟回复失败')
         window.channelFixture.replies.push(input)
-        const card = cards.find((card) => card.id === input.cardId)
+        const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((entry) => entry.id === input.cardId)
         if (input.choice === 'check') { card.state = 'ready'; card.message = '已确认登录，可继续查询。' }
         if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过。' }
         card.submitted = true
@@ -77,36 +78,42 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   const b = page.getByLabel('B站登录卡片'), jd = page.getByLabel('京东登录卡片')
   await b.waitFor()
+  // One card per channel, one solid action: the numbered options are the only replies.
+  assert.equal(await page.getByLabel(/登录卡片$/).count(), 2, 'each channel renders exactly one card')
   const input = page.getByRole('textbox', { name: '经营问题' })
   await input.fill('继续整理其他来源')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()
   await page.getByRole('button', { name: '停止回复' }).waitFor()
   assert.equal(await input.isEnabled(), true)
+  // Opening the login page is a side action: it never messages the model.
   await b.getByRole('button', { name: '打开B站登录' }).click()
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await b.getByText('B站已确认登录', { exact: true }).waitFor()
-  assert.deepEqual(await page.evaluate(() => window.channelFixture.replies), [], 'checking alone never messages the model')
+  assert.deepEqual(await page.evaluate(() => window.channelFixture.logins), ['bilibili'])
+  assert.deepEqual(await page.evaluate(() => window.channelFixture.replies), [], 'opening login never messages the model')
   await b.scrollIntoViewIfNeeded()
   await page.screenshot({ path: join(output, 'login-card.png') })
+  // Option 1 + 发送 checks the login and steers the reply; the card then collapses to one line.
+  await b.getByRole('radio', { name: '我已登录，重新检查并继续' }).click()
   await b.getByRole('button', { name: '发送', exact: true }).click()
-  await b.getByText(/回复已发送给助手/).waitFor()
+  await b.getByText(/已确认登录/).waitFor()
   assert.equal((await page.evaluate(() => window.channelFixture.replies))[0].mode, 'steer')
-  await jd.getByRole('radio', { name: '补充说明', exact: true }).click()
-  await jd.getByRole('textbox', { name: '补充说明', exact: true }).fill('暂时无法扫码')
+  assert.equal((await page.evaluate(() => window.channelFixture.replies))[0].choice, 'check')
+  // A failed reply keeps the note, shows one alert line and leaves the card answerable.
+  await jd.getByRole('textbox', { name: '补充说明' }).fill('暂时无法扫码')
   await page.evaluate(() => { window.channelFixture.fail = true })
   await jd.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByText('模拟回复失败', { exact: true }).waitFor()
-  assert.equal(await jd.getByRole('textbox').inputValue(), '暂时无法扫码')
+  assert.equal(await jd.getByRole('textbox', { name: '补充说明' }).inputValue(), '暂时无法扫码')
   await page.evaluate(() => window.channelFixture.fresh())
   const fresh = page.getByLabel('闲鱼登录卡片')
-  await fresh.getByRole('radio', { name: '补充说明', exact: true }).click()
-  await fresh.getByRole('textbox').fill('任务结束时也要保留这段未发送说明')
+  await fresh.getByRole('textbox', { name: '补充说明' }).fill('任务结束时也要保留这段未发送说明')
   await page.evaluate(() => { window.channelFixture.fail = false; window.channelFixture.finish() })
   await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
-  assert.equal(await fresh.getByRole('textbox').inputValue(), '任务结束时也要保留这段未发送说明')
+  assert.equal(await fresh.getByRole('textbox', { name: '补充说明' }).inputValue(), '任务结束时也要保留这段未发送说明')
+  await jd.getByRole('radio', { name: '这次跳过京东，先看其他来源' }).click()
   await jd.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '停止回复' }).waitFor()
   assert.equal((await page.evaluate(() => window.channelFixture.replies)).at(-1).mode, 'followup')
+  assert.equal((await page.evaluate(() => window.channelFixture.replies)).at(-1).choice, 'skip')
   await page.getByRole('button', { name: '停止回复' }).click()
   await page.setViewportSize({ width: 700, height: 800 })
   await page.screenshot({ path: join(output, 'narrow.png') })
@@ -130,5 +137,5 @@ try {
   assert.equal(await auth.evaluate(readResearchAuth, 'suning'), 'unknown', 'a login form is not an authenticated account')
   await auth.setContent('<title>安全验证</title>')
   assert.equal(await auth.evaluate(readResearchAuth, 'jd'), 'verification_required')
-  console.log('PASS: nonblocking cards, explicit send, bound login, focus check, steering/followup, failure retention, narrow layout and auth readers')
+  console.log('PASS: one card per channel, numbered options, inline login, collapsed reply, failure retention, steering/followup, narrow layout and auth readers')
 } finally { await browser?.close(); await new Promise((resolve) => server.close(resolve)) }
