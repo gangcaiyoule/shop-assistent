@@ -1,9 +1,8 @@
 import { useState, type KeyboardEvent } from 'react'
-import { Clock3 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Check, Clock3 } from '@/components/icons'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAction, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const hours = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
@@ -50,9 +49,9 @@ export function TaskTimePicker({ id, value, onChange, disabled, invalid, 'aria-d
         </InputGroupButton></PopoverTrigger>
       </InputGroupAddon>
     </InputGroup>
-    <PopoverContent align="end" aria-label="选择执行时间" className="w-64 max-w-[calc(100vw-24px)]">
+    <PopoverContent layout="list" align="end" aria-label="选择执行时间" className="w-64">
       <PopoverHeader><PopoverTitle>选择执行时间</PopoverTitle><PopoverDescription>24 小时制，精确到分钟</PopoverDescription></PopoverHeader>
-      <FieldGroup className="flex-row gap-3">
+      <FieldGroup className="flex-row gap-3 px-2 py-1.5">
         <Field>
           <FieldLabel htmlFor={`${id}-hour`}>小时</FieldLabel>
           <Select value={hour} onValueChange={(next) => onChange(`${next}:${minute || '00'}`)} disabled={disabled}>
@@ -72,7 +71,7 @@ export function TaskTimePicker({ id, value, onChange, disabled, invalid, 'aria-d
           </Select>
         </Field>
       </FieldGroup>
-      <Button type="button" size="sm" onClick={() => setOpen(false)}>完成</Button>
+      <PopoverAction icon={<Check />} label="完成" onClick={() => setOpen(false)} />
     </PopoverContent>
   </Popover>
 }

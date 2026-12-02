@@ -1,6 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { Popover as PopoverPrimitive } from "radix-ui"
+import { Button } from "@/components/ui/button"
 
 function Popover({
   ...props
@@ -17,17 +18,21 @@ function PopoverTrigger({
 function PopoverContent({
   className,
   align = "center",
-  sideOffset = 4,
+  sideOffset = 8,
+  collisionPadding = 12,
+  layout = "panel",
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & { layout?: "panel" | "list" }) {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
+        data-layout={layout}
         align={align}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
-          "z-50 flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "z-50 origin-(--radix-popover-content-transform-origin) bg-popover text-sm text-popover-foreground outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none",
           className
         )}
         {...props}
@@ -54,7 +59,7 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
 
 function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
   return (
-    <div
+    <h2
       data-slot="popover-title"
       className={cn("font-medium", className)}
       {...props}
@@ -69,14 +74,35 @@ function PopoverDescription({
   return (
     <p
       data-slot="popover-description"
-      className={cn("text-muted-foreground", className)}
+      className={cn("text-[13px] leading-5 text-muted-foreground", className)}
       {...props}
     />
   )
 }
 
+function PopoverAction({ icon, label, description, trailing, className, ...props }: React.ComponentProps<"button"> & {
+  icon: React.ReactNode
+  label: string
+  description?: string
+  trailing?: React.ReactNode
+}) {
+  const descriptionId = React.useId()
+  return (
+    <Button type="button" variant="ghost" aria-label={label} aria-describedby={description ? descriptionId : undefined}
+      className={cn("popover-action", className)} {...props}>
+      {icon}
+      <span className="popover-action-copy">
+        <span>{label}</span>
+        {description && <small id={descriptionId} title={description}>{description}</small>}
+      </span>
+      {trailing}
+    </Button>
+  )
+}
+
 export {
   Popover,
+  PopoverAction,
   PopoverAnchor,
   PopoverContent,
   PopoverDescription,

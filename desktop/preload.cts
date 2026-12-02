@@ -27,13 +27,13 @@ const api: DesktopAPI = {
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
-    prepare: () => ipcRenderer.invoke('research:request', { method: 'prepare' }),
+    prepare: (source) => ipcRenderer.invoke('research:request', { method: 'prepare', source }),
     updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),
-    bind: (profileId) => ipcRenderer.invoke('research:request', { method: 'bind', profileId }),
-    disconnect: () => ipcRenderer.invoke('research:request', { method: 'disconnect' }),
-    login: () => ipcRenderer.invoke('research:request', { method: 'login' }),
+    bind: (profileId, source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'bind', profileId, source }),
+    disconnect: (source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'disconnect', source }),
+    login: (source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'login', source }),
     openReference: (refId) => ipcRenderer.invoke('research:request', { method: 'openReference', refId }),
-    openBrowser: (page) => ipcRenderer.invoke('research:browser', page),
+    openBrowser: (page, source = 'xiaohongshu') => ipcRenderer.invoke('research:browser', { page, source }),
   },
   attachments: {
     save: (id) => ipcRenderer.invoke('attachment:request', { method: 'save', id }),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
 import { createAttachmentStore } from './attachment-store.mjs'
@@ -9,6 +9,7 @@ import { createArtifactTools } from './artifact-tools.mjs'
 import { artifactCommandSchema, type ArtifactCommand, type ArtifactOutput } from './artifact-contract.js'
 import { conversationPolicy, conversationResources, replayImageIds } from './conversation-resources.mjs'
 import { attachmentCommandSchema, type AttachmentCommand, type AttachmentOutput } from './attachment-contract.js'
+import type { Conversation } from './chat-contract.js'
 import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
 import { recoverLegacyArtifacts } from './legacy-artifact-recovery.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
@@ -30,7 +31,21 @@ const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
 const research = createResearchService(profile)
 const conversations = new ConversationStore(profile)
-let active: { id: string; controller: AbortController; done: Promise<void> } | undefined
+const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; conversation?: Conversation }>()
+// Serialize changes to the selected conversation only through request acceptance,
+// never through the long-running agent execution.
+let selectionQueue: Promise<unknown> = Promise.resolve()
+function selectOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = selectionQueue.then(operation)
+  selectionQueue = result.catch(() => undefined)
+  return result
+}
+async function snapshot() {
+  const next = await conversations.snapshot()
+  const running = [...active.values()].find(run => run.conversation?.id === next.current?.id)
+  if (running?.conversation) next.current = structuredClone(running.conversation)
+  return next
+}
 let backgroundRuns = 0
 let dataWrites = 0
 let pendingDataWrite: Promise<void> = Promise.resolve()
@@ -74,7 +89,7 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
 }
 
 const tasks = createTaskService(profile, {
-  canRun: () => !shuttingDown && !active && dataWrites === 0,
+  canRun: () => !shuttingDown && !active.size && dataWrites === 0,
   async validateTask(input: TaskInput) {
     await findWorkspace(input.workspaceId)
     await prepareReferences(workbooks, input.references ?? [], undefined, true)
@@ -131,7 +146,7 @@ void ready.catch(() => undefined)
 async function executeData(command: DataCommand): Promise<DataOutput> {
   switch (command.method) {
     case 'saveSheet': {
-      if (active || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
+      if (active.size || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
       if (dataWrites) throw new WorkbookError('WRITE_FAILED', '正在保存数据，请完成后再保存其他修改。')
       dataWrites += 1
       let finishWrite!: () => void
@@ -204,53 +219,67 @@ async function recoverCurrentArtifacts() {
 
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
-  if (active) throw new Error('当前对话正在回复。')
+  if (active.has(request.runId)) throw new Error('这条请求正在执行。')
   if (dataWrites) throw new Error('正在保存数据，请完成后再提问。')
   const controller = new AbortController()
   let finish!: () => void
   const done = new Promise<void>((resolve) => { finish = resolve })
-  active = { id: request.runId, controller, done }
+  const run = { id: request.runId, controller, done, conversation: undefined as Conversation | undefined }
+  active.set(request.runId, run)
   const timeout = setTimeout(() => controller.abort(new Error('本轮执行超过 10 分钟，已停止。')), 600_000)
   try {
-    const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
-    const context = dataContextSchema.optional().parse(request.context)
-    const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
-    const records = resolved.map((attachment) => attachment.record)
-    // Validate all submitted inputs before creating a current conversation or locking its workspace.
-    const draft = (await conversations.snapshot()).current ?? { turns: [] }
-    const pendingResources = conversationResources(draft, rawOptions, context, records)
-    const available = await attachments.available(pendingResources.attachmentIds)
-    const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
-    const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
-    const options: ChatSendOptions = { ...rawOptions, references }
-    const resources = conversationResources(draft, options, context, records)
-    const summaries = await availableStore.listWorkbooks()
-    for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
-    const previous = draft.turns.slice(-12)
-    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
-    const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
-    const sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
-    const availableIds = new Set(available.map((attachment) => attachment.record.id))
-    const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
-    const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
-    controller.signal.throwIfAborted()
-    const { conversation, workspace } = await conversations.begin(request.message)
-    conversation.resources = resources
-    conversation.sessionPolicy = policy
-    conversation.sessionId = undefined
-    conversation.turns = [...conversation.turns.slice(-49), turn]
-    await conversations.save(conversation)
-    const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
-    reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
-    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
+    const prepared = await selectOperation(async () => {
+      const selected = await conversations.snapshot()
+      if ([...active.values()].some(item => item !== run && item.conversation?.id === selected.current?.id && selected.current)) throw new Error('当前对话正在回复。')
+      const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
+      const context = dataContextSchema.optional().parse(request.context)
+      const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
+      const records = resolved.map((attachment) => attachment.record)
+      // Validate all submitted inputs before creating a current conversation or locking its workspace.
+      const draft = (await conversations.snapshot()).current ?? { turns: [] }
+      const pendingResources = conversationResources(draft, rawOptions, context, records)
+      const available = await attachments.available(pendingResources.attachmentIds)
+      const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
+      const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
+      const options: ChatSendOptions = { ...rawOptions, references }
+      const resources = conversationResources(draft, options, context, records)
+      const summaries = await availableStore.listWorkbooks()
+      for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
+      const previous = draft.turns.slice(-12)
+      const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
+      const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
+      let sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
+      // Older conversations used the shared SDK profile. Replay their history on
+      // the first isolated run instead of resuming a session absent from this profile.
+      if (sessionId && 'id' in draft) {
+        try { await access(join(configDir, draft.id)) } catch { sessionId = undefined }
+      }
+      const availableIds = new Set(available.map((attachment) => attachment.record.id))
+      const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
+      const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
+      controller.signal.throwIfAborted()
+      const { conversation, workspace } = await conversations.begin(request.message)
+      conversation.resources = resources
+      conversation.sessionPolicy = policy
+      conversation.sessionId = undefined
+      conversation.turns = [...conversation.turns.slice(-49), turn]
+      await conversations.save(conversation)
+      const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+      reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
+      run.conversation = conversation
+      reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
+      return { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options }
+    })
+    const { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options } = prepared
+    const runConfigDir = join(configDir, conversation.id)
     try {
-      await mkdir(configDir, { recursive: true })
+      await mkdir(runConfigDir, { recursive: true })
       const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
       const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
-        sessionId, workspace: workspace.path, configDir, controller, previous, message: request.message,
+        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
         webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
@@ -265,7 +294,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     if (turn.error) throw new Error(turn.error)
   } finally {
     clearTimeout(timeout)
-    active = undefined
+    active.delete(request.runId)
     finish()
   }
 }
@@ -280,10 +309,11 @@ parent.on('message', async ({ data }: { data: Request }) => {
     }
     if (data.action === 'shutdown') {
       shuttingDown = true
-      const running = active
-      running?.controller.abort(new Error('应用已关闭。'))
+      const running = [...active.values()]
+      for (const run of running) run.controller.abort(new Error('应用已关闭。'))
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
-      await Promise.all([running?.done, pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await Promise.all([...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await research.dispose()
       reply({ id: data.id })
       return
     }
@@ -297,24 +327,24 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
       case 'research': reply({ id: data.id, value: await research.command(researchCommandSchema.parse(data.command)) }); return
       case 'history':
-        if (!active) await recoverCurrentArtifacts()
-        reply({ id: data.id, value: await conversations.snapshot() }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (!active.size) await recoverCurrentArtifacts()
+          return snapshot()
+        }) }); return
       case 'send': await send(data); break
-      case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
+      case 'cancel': active.get(data.runId)?.controller.abort(new Error('已停止回复。')); break
       case 'reset':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.newConversation() }); return
+        reply({ id: data.id, value: await selectOperation(async () => { await conversations.newConversation(); return snapshot() }) }); return
       case 'selectWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.selectWorkspace(data.workspaceId) }); return
+        reply({ id: data.id, value: await selectOperation(async () => { await conversations.selectWorkspace(data.workspaceId); return snapshot() }) }); return
       case 'addWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.addWorkspace(data.path) }); return
+        reply({ id: data.id, value: await selectOperation(async () => { await conversations.addWorkspace(data.path); return snapshot() }) }); return
       case 'openConversation':
-        if (active) throw new Error('请先停止当前回复。')
-        await conversations.open(data.conversationId)
-        await recoverCurrentArtifacts()
-        reply({ id: data.id, value: await conversations.snapshot() }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          await conversations.open(data.conversationId)
+          if (![...active.values()].some(run => run.conversation?.id === data.conversationId)) await recoverCurrentArtifacts()
+          return snapshot()
+        }) }); return
     }
     reply({ id: data.id })
   } catch (error) { reply({ id: data.id, error: error instanceof Error ? error.message : '本地 Agent 请求失败。' }) }

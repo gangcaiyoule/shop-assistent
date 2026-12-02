@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, LoaderCircle, Filter, Table2 } from 'lucide-react'
+import { AlertCircle, ChevronLeft, ChevronRight, Download, FileSpreadsheet, LoaderCircle, Filter, Table2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { CellValue, DataContext, SheetFilter, DesktopData, ImportPreview, RangeRef, SheetImportOptions, WorkbookSummary } from '../../../../desktop/data-contract'
 import { boundsOf, dataMessage, excelColumnNumber, excelRangeOf, selectionFromRange, useDataRequest, type CellAddress, type CellSelection } from './data-model'

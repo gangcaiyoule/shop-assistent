@@ -4,12 +4,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { ResearchCode } from './research-contract.js'
+import { sourceLabels, type ResearchCode, type ResearchSource } from './research-contract.js'
 
 export class ResearchError extends Error {
   constructor(public code: ResearchCode, message: string, public userAction?: string) { super(message); this.name = 'ResearchError' }
 }
-export type CliRun = (args: string[], options?: { profileId?: string; signal?: AbortSignal; timeout?: number }) => Promise<unknown>
+export type CliRun = (args: string[], options?: { profileId?: string; signal?: AbortSignal; timeout?: number; source?: ResearchSource }) => Promise<unknown>
 
 export function parseCliOutput(stdout: string): unknown {
   const text = stdout.replace(/^\uFEFF/, '').trim()
@@ -17,29 +17,30 @@ export function parseCliOutput(stdout: string): unknown {
   for (const line of text.split(/\r?\n/).reverse()) {
     try { const value = JSON.parse(line); if (value && typeof value === 'object' && 'ok' in value) return value } catch { /* Not an envelope. */ }
   }
-  throw new ResearchError('UPSTREAM_BROKEN', '小红书返回的数据无法解析，请稍后重试。')
+  throw new ResearchError('UPSTREAM_BROKEN', '调研返回的数据无法解析，请稍后重试。')
 }
-export function cliError(value: unknown): ResearchError {
+export function cliError(value: unknown, source?: ResearchSource): ResearchError {
+  const label = source ? sourceLabels[source] : '调研'
   const envelope = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const error = envelope.error && typeof envelope.error === 'object' ? envelope.error as Record<string, unknown> : envelope
   const code = String(error.code ?? '').toUpperCase()
   const detail = String(error.message ?? '')
   // Only classify upstream signals; never put raw upstream output (possibly credentials) in history.
-  if (/RATE_LIMIT|TOO_MANY/.test(code) || /429|请求太频繁|访问频次|too many requests/i.test(detail)) return new ResearchError('RATE_LIMITED', '小红书请求受到限流，已暂停该渠道，请稍后再试。')
-  if (/SECURITY|CAPTCHA|ACCOUNT_RISK/.test(code) || /验证码|安全验证|安全限制|环境异常|captcha|验证中心|verify\.meituan/i.test(detail)) return new ResearchError('PLATFORM_BLOCKED', '小红书要求安全验证。', '请打开小红书登录窗口，由本人完成验证后重试。')
-  if (/AUTH_REQUIRED|LOGIN_REQUIRED|AUTH_EXPIRED/.test(code) || /请登录|登录后查看|requires login|logged.out|sign in/i.test(detail)) return new ResearchError('NEED_LOGIN', '小红书登录状态不可用。', '请在调研渠道中打开小红书，由本人登录后重试。')
+  if (/RATE_LIMIT|TOO_MANY/.test(code) || /429|PC频控页|频控页|请求太频繁|访问频次|too many requests/i.test(detail)) return new ResearchError('RATE_LIMITED', label + '请求受到限流，已暂停该渠道，请稍后再试。')
+  if (/SECURITY|CAPTCHA|ACCOUNT_RISK/.test(code) || /验证码|安全验证|安全限制|环境异常|captcha|验证中心|verify\.meituan/i.test(detail)) return new ResearchError('PLATFORM_BLOCKED', label + '要求安全验证。', '请在调研渠道中打开' + label + '，由本人完成验证后重试。')
+  if (/AUTH_REQUIRED|LOGIN_REQUIRED|AUTH_EXPIRED/.test(code) || /请登录|登录后查看|requires login|logged.out|sign in/i.test(detail)) return new ResearchError('NEED_LOGIN', label + '登录状态不可用。', '请在调研渠道中打开' + label + '，由本人登录后重试。')
   if (/BROWSER_CONNECT|EXTENSION|PROFILE|DAEMON|ECONNREFUSED/.test(code) || /extension.*connect|profile.*connect|Browser Bridge|daemon/i.test(detail)) return new ResearchError('NEED_SETUP', '浏览器连接不可用。', '请打开专用浏览器，确认 OpenCLI 扩展已启用，然后刷新连接。')
-  if (/BUSY|SESSION_BUSY/.test(code)) return new ResearchError('BUSY', '小红书浏览器正忙，请等待当前操作结束。')
-  if (/TIMEOUT|TIMED_OUT/.test(code)) return new ResearchError('TIMEOUT', '小红书查询超时，已停止等待。')
+  if (/BUSY|SESSION_BUSY/.test(code)) return new ResearchError('BUSY', label + '浏览器正忙，请等待当前操作结束。')
+  if (/TIMEOUT|TIMED_OUT/.test(code)) return new ResearchError('TIMEOUT', label + '查询超时，已停止等待。')
   if (code === 'COUNTS_NOT_LOADED') return new ResearchError('UPSTREAM_BROKEN', '笔记互动信息未能加载。', '请保持调研浏览器窗口可见，再重新读取。')
-  if (/NOT_FOUND/.test(code)) return new ResearchError('NOT_FOUND', '这篇小红书笔记已找不到。')
-  if (/ARGUMENT|USAGE|BAD_INPUT/.test(code)) return new ResearchError('BAD_INPUT', '小红书查询参数无效，请检查链接或重新搜索。')
-  return new ResearchError('UPSTREAM_BROKEN', '小红书暂未返回可验证的数据。请稍后重试，不要将此错误当作没有搜索结果。')
+  if (/NOT_FOUND/.test(code)) return new ResearchError('NOT_FOUND', label + '资料已找不到。')
+  if (/ARGUMENT|USAGE|BAD_INPUT/.test(code)) return new ResearchError('BAD_INPUT', label + '查询参数无效，请检查链接或重新搜索。')
+  return new ResearchError('UPSTREAM_BROKEN', label + '暂未返回可验证的数据。请稍后重试，不要将此错误当作没有搜索结果。')
 }
-export function unwrapCli(value: unknown): unknown {
+export function unwrapCli(value: unknown, source?: ResearchSource): unknown {
   if (value && typeof value === 'object' && 'ok' in value) {
     const envelope = value as { ok: boolean; data?: unknown }
-    if (!envelope.ok) throw cliError(value)
+    if (!envelope.ok) throw cliError(value, source)
     return envelope.data
   }
   throw new ResearchError('UPSTREAM_BROKEN', '没有收到有效的浏览器执行结果。')
@@ -85,7 +86,7 @@ export function createOpenCliRuntime(profile: string) {
     if (options.profileId) env.OPENCLI_PROFILE = options.profileId
     env.OPENCLI_BROWSER_COMMAND_TIMEOUT = String(Math.max(5, Math.floor(((options.timeout ?? 60_000) - 5000) / 1000)))
     // Namespace commands emit JSON intrinsically and reject -f; site adapters accept it.
-    const command = args[0] === 'xiaohongshu' ? [...args, '-f', 'json'] : args
+    const command = ['xiaohongshu', 'jd', 'taobao'].includes(args[0]) ? [...args, '-f', 'json'] : args
     const stdout = await new Promise<string>((resolve, reject) => {
       cliPath()
       execFile(process.execPath, [fileURLToPath(new URL('./research-cli.mjs', import.meta.url)), ...command], {
@@ -97,7 +98,7 @@ export function createOpenCliRuntime(profile: string) {
         reject(new ResearchError('UPSTREAM_BROKEN', '浏览器执行未返回数据，请检查连接。'))
       })
     })
-    return unwrapCli(parseCliOutput(stdout))
+    return unwrapCli(parseCliOutput(stdout), options.source ?? (args[0] === 'xiaohongshu' ? 'xiaohongshu' : undefined))
   }
   async function prepare() {
     const state = await run(['daemon', 'status'], { timeout: 5000 }) as { running?: boolean; stale?: boolean }

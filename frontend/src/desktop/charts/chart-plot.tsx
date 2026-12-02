@@ -146,19 +146,19 @@ export function buildChartOption(model: ChartModel, comparison?: ChartComparison
   } as PlotOption
 }
 
-export function ChartPlot({ model, comparison, selection, onSelect, visibility = allVisible, onSelectionAnchorChange }: {
-  model: ChartModel; comparison?: ChartComparison; selection?: ChartSelection | null
+export function ChartPlot({ active = true, model, comparison, selection, onSelect, visibility = allVisible, onSelectionAnchorChange }: {
+  active?: boolean; model: ChartModel; comparison?: ChartComparison; selection?: ChartSelection | null
   onSelect?: (selection: ChartSelection | null) => void; visibility?: SeriesVisibility
   onSelectionAnchorChange?: (anchor: ChartSelectionAnchor | null) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<EChartsType | null>(null)
   const syncAnchor = useRef(() => {})
-  const shape = useRef('')
+  const refresh = useRef(() => {})
   const latest = useRef({ model, comparison, selection, onSelect, visibility, onSelectionAnchorChange })
   latest.current = { model, comparison, selection, onSelect, visibility, onSelectionAnchorChange }
   useEffect(() => {
-    if (!container.current) return
+    if (!active || !container.current) return
     const element = container.current
     syncAnchor.current = () => {
       const chart = instance.current
@@ -189,12 +189,30 @@ export function ChartPlot({ model, comparison, selection, onSelect, visibility =
       onSelectionAnchorChange(Number.isFinite(x) && Number.isFinite(y)
         ? { x: Math.max(16, Math.min(element.clientWidth - 16, x)), y: Math.max(28, Math.min(element.clientHeight - 32, y)) } : null)
     }
+    // Both effects and ResizeObserver use this path. Remember the inputs already
+    // painted so a second effect cannot replace an entry animation in progress.
+    let rendered: typeof latest.current | null = null
+    const paint = () => {
+      const chart = instance.current
+      const next = latest.current
+      if (!chart || rendered && rendered.model === next.model && rendered.comparison === next.comparison
+        && rendered.selection === next.selection && rendered.visibility === next.visibility) return
+      chart.setOption(buildChartOption(next.model, next.comparison, next.selection, next.visibility, rendered === null), { notMerge: true })
+      rendered = next
+    }
     const mountOrResize = () => {
-      if (!element.clientWidth || !element.clientHeight) { syncAnchor.current(); return }
-      if (instance.current) { instance.current.resize(); syncAnchor.current(); return }
+      const width = element.clientWidth, height = element.clientHeight
+      if (!width || !height) { syncAnchor.current(); return }
+      if (instance.current) {
+        // A ResizeObserver always reports the size the chart was just created at, and resizing
+        // a chart that is still playing its entry animation stops the animation on the spot.
+        // Only resize on a real size change so switching charts keeps the bars forming.
+        if (instance.current.getWidth() !== width || instance.current.getHeight() !== height) instance.current.resize()
+        paint(); syncAnchor.current(); return
+      }
       const chart = init(element, undefined, { renderer: 'canvas' })
       instance.current = chart
-      chart.setOption(buildChartOption(latest.current.model, latest.current.comparison, latest.current.selection, latest.current.visibility), { notMerge: true })
+      paint()
       let start: { index: number; x: number; y: number } | null = null
       let dragged = false
       const categoryAt = (x: number, y: number) => {
@@ -221,19 +239,19 @@ export function ChartPlot({ model, comparison, selection, onSelect, visibility =
       chart.getZr().on('globalout', () => { start = null })
       syncAnchor.current()
     }
+    refresh.current = mountOrResize
     const observer = new ResizeObserver(mountOrResize)
     observer.observe(element); mountOrResize()
-    return () => { observer.disconnect(); instance.current?.dispose(); instance.current = null; syncAnchor.current = () => {} }
-  }, [])
+    // Recreate only the canvas when the page is reopened; selection and legend
+    // state stay in React. Hidden charts never consume their entry animation.
+    return () => {
+      observer.disconnect(); instance.current?.dispose(); instance.current = null
+      refresh.current = () => {}; syncAnchor.current = () => {}
+    }
+  }, [active])
   useEffect(() => {
-    // Replay the entry animation only when the chart itself changes; selection and legend
-    // toggles must update instantly so the floating toolbar stays glued to the bars.
-    const next = `${model.panelId ?? ''}|${model.categories.length}|${model.categories[0] ?? ''}|${model.categories.at(-1) ?? ''}|${model.series.map((series) => series.index).join(',')}`
-    const animate = next !== shape.current
-    shape.current = next
-    instance.current?.setOption(buildChartOption(model, comparison, selection, visibility, animate), { notMerge: true })
-    syncAnchor.current()
-  }, [model, comparison, selection, visibility])
+    refresh.current()
+  }, [active, model, comparison, selection, visibility])
   const description = `${model.title}，${model.orientation === 'horizontal' ? '纵轴' : '横轴'}为${model.xLabel}，数值指标为${model.yLabel}，共 ${model.categories.length} 个位置。`
   return <div className="dianzhi-chart-plot" ref={container} role="group" aria-roledescription="可选择的图表" aria-label={description}
     style={model.orientation === 'horizontal' ? { height: Math.max(340, Math.min(1000, model.categories.length * Math.max(32, model.series.length * 22 + 20) + 76)) } : undefined}

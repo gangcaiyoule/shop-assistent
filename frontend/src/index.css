@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/ui/popover.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @layer base {
@@ -51,6 +52,7 @@
   --primary: #171717;
   --primary-foreground: #fff;
   --destructive: #a3211b;
+  --caution-foreground: #95501f;
   --send-blue: #1447e6;
   --radius: 0.625rem;
   --layer-menu: 60;
@@ -657,9 +659,6 @@ button:disabled, select:disabled { cursor: not-allowed; }
   padding: 0 10px 9px 12px;
 }
 
-.keyboard-hint { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.keyboard-hint span { margin: 0 4px; }
-
 .composer-actions .send-button {
   width: 34px;
   height: 34px;
@@ -799,7 +798,6 @@ button:disabled, select:disabled { cursor: not-allowed; }
   .composer-group > textarea { padding: 11px 15px 4px; min-height: 36px; font-size: 16px; }
   .composer-actions { justify-content: flex-end; padding: 0 8px 7px; }
   .composer-actions .send-button { width: 40px; height: 40px; }
-  .keyboard-hint { display: none; }
 }
 
 @media (max-width: 360px) {

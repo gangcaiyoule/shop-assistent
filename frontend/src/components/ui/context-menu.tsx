@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { ContextMenu as Primitive } from 'radix-ui'
-import { Check } from 'lucide-react'
+import { Check } from '@/components/icons'
 import { cn } from '@/lib/utils'
 
 export const ContextMenu = Primitive.Root

@@ -38,7 +38,14 @@ try {
       tools: [{ call_id: 'legacy-done', tool: 'Bash', input: { command: 'echo legacy' }, result: 'LEGACY_OUTPUT', ok: true },
         { call_id: 'legacy-incomplete', tool: 'Read', input: { file_path: 'C:/fixtures/unfinished.txt' } },
         { call_id: 'legacy-research', tool: 'research', input: { action: 'search', query: '历史调研' }, ok: true,
-          result: researchResult('00000000-0000-4000-8000-000000000001', '历史调研来源') }],
+          result: researchResult('00000000-0000-4000-8000-000000000001', '历史调研来源') },
+        { call_id: 'legacy-jd', tool: 'research', input: { action: 'read', sources: ['jd'], kind: 'product' }, ok: true,
+          result: { action: 'read', status: 'success', sourceResults: [{
+            source: 'jd', status: 'success', scope: 'product_details', returnedCount: 1, completeness: 'partial', warnings: [], fetchedAt: '2026-11-30T01:00:00Z',
+            items: [{ refId: '00000000-0000-4000-8000-000000000004', source: 'jd', kind: 'product', productId: '100123',
+              title: '测试京东制冰机', url: 'https://item.jd.com/100123.html', shop: '测试设备旗舰店',
+              price: { text: '¥899.00', currency: 'CNY', basis: 'page_display', conditions: '首单到手价' }, specs: { '产冰量': '45kg/天' } }],
+          }] } }],
     }] }
     const summary = () => { const { turns, ...value } = conversation; return value }
     const snapshot = () => ({ workspaces: [workspace], draftWorkspaceId: workspace.id, conversations: [summary()], current: clone(conversation) })
@@ -123,8 +130,16 @@ try {
   await rowToggle('legacy-research').click()
   await page.getByRole('button', { name: '历史调研来源', exact: true }).click()
   assert.deepEqual(await page.evaluate(() => window.traceFixture.openedReferences), ['00000000-0000-4000-8000-000000000001'])
+  assert.match(await rowToggle('legacy-jd').innerText(), /读取调研资料/)
+  await rowToggle('legacy-jd').click()
+  await group('legacy-done').getByText('展示价：¥899.00 · 店铺：测试设备旗舰店', { exact: true }).waitFor()
+  await group('legacy-done').getByText('价格条件：首单到手价', { exact: true }).waitFor()
+  await group('legacy-done').getByText('规格：产冰量：45kg/天', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '测试京东制冰机', exact: true }).click()
+  assert.equal(await page.evaluate(() => window.traceFixture.openedReferences.at(-1)), '00000000-0000-4000-8000-000000000004')
   await groupToggle('legacy-done').click()
   console.log('PASS: legacy history uses a collapsed group and unfinished calls do not keep spinning')
+  console.log('PASS: JD product details retain price, conditions, specs and actionable references inside the shared trace group')
 
   await composer.fill('核对文件并生成图表')
   await page.getByRole('button', { name: '发送问题', exact: true }).click()

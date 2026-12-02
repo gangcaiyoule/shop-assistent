@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChartNoAxesCombined, ChevronDown, CircleAlert, Download, ExternalLink, FileSpreadsheet, FileText, FolderOpen, RefreshCw } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronDown, CircleAlert, Download, ExternalLink, FileSpreadsheet, FileText, FolderOpen, RefreshCw } from '@/components/icons'
 import { DropdownMenu } from 'radix-ui'
 import type { ArtifactPreview, DesktopArtifacts, OutputArtifact } from '../../../../desktop/artifact-contract'
 import type { ChartPayload } from '../../../../desktop/data-contract'

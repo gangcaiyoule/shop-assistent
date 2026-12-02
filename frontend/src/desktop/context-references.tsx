@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChartNoAxesCombined, ChevronDown, Grid2X2, X } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronDown, Grid2X2, X } from '@/components/icons'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -48,7 +48,7 @@ function ReferenceChip({ reference, label, onRemove }: { reference: ContextRefer
       <PopoverTrigger asChild><AttachmentTrigger aria-label={`查看引用详情 ${label}`} /></PopoverTrigger>
       {onRemove && <AttachmentActions><AttachmentAction aria-label={`移除引用 ${label}`} onClick={() => onRemove(reference.id)}><X /></AttachmentAction></AttachmentActions>}
     </Attachment>
-    <PopoverContent align="start" className="reference-details"><ReferenceDetails reference={reference} label={label} /></PopoverContent>
+    <PopoverContent align="start" aria-label={`引用详情 ${label}`} className="reference-details"><ReferenceDetails reference={reference} label={label} /></PopoverContent>
   </Popover>
 }
 
@@ -76,7 +76,7 @@ export function ContextReferences({ references, onRemove, describeContext }: {
       return <span key={reference.id} className="reference-chip-measure"><Icon /><span>{referenceLabel(reference, describeContext)}</span>{onRemove && <X />}</span>
     })}</div>
     {collapsed ? <Popover><PopoverTrigger asChild><Button type="button" variant="outline" size="sm" className="reference-summary">已引用 {references.length} 段数据<ChevronDown data-icon="inline-end" /></Button></PopoverTrigger>
-      <PopoverContent align="start" className="reference-summary-content"><PopoverHeader><PopoverTitle>{onRemove ? '待发送的数据引用' : '本条消息的数据引用'}</PopoverTitle><PopoverDescription>点击范围查看详情{onRemove ? '，或逐段移除。' : '。'}</PopoverDescription></PopoverHeader>{list}</PopoverContent>
+      <PopoverContent layout="list" align="start" aria-label="数据引用列表" className="reference-summary-content"><PopoverHeader><PopoverTitle>{onRemove ? '待发送的数据引用' : '本条消息的数据引用'}</PopoverTitle><PopoverDescription>点击范围查看详情{onRemove ? '，或逐段移除。' : '。'}</PopoverDescription></PopoverHeader>{list}</PopoverContent>
     </Popover> : list}
   </div>
 }

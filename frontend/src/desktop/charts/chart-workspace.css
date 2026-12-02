@@ -66,8 +66,7 @@
 .dianzhi-chart-plot-frame { position: relative; min-width: 0; }
 .dianzhi-chart-plot { width: 100%; height: 400px; min-width: 0; overflow: hidden; }
 .dianzhi-chart-plot:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius); }
-.chart-selection-actions { width: auto; max-width: calc(100vw - 24px); flex-direction: row; align-items: center; gap: 2px; padding: 4px; }
-.chart-selection-actions [data-slot="button"] { white-space: nowrap; }
+.chart-selection-actions { width: 144px; }
 .dianzhi-chart-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; }
 .dianzhi-chart-status { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.6; }
 .dianzhi-chart-status > span { min-width: 0; overflow-wrap: anywhere; }
@@ -78,15 +77,9 @@
 .dianzhi-chart-question > svg { flex: none; }
 .dianzhi-chart-question > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.dianzhi-chart-source-popover { width: min(340px, calc(100vw - 24px)); max-height: min(520px, var(--radix-popover-content-available-height)); overflow-y: auto; padding: 16px; }
-.dianzhi-chart-sources { display: grid; gap: 12px; margin: 4px 0; padding: 0; list-style: none; }
-.dianzhi-chart-sources li { display: grid; justify-items: start; gap: 5px; min-width: 0; }
-.dianzhi-chart-sources li + li { padding-top: 12px; border-top: 1px solid var(--border); }
-.dianzhi-chart-source-name { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
-.dianzhi-chart-source-name strong { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.dianzhi-chart-source-name svg { color: #166649; flex: none; margin-top: 2px; }
-.dianzhi-chart-source-detail, .dianzhi-chart-source-empty { color: var(--muted-foreground); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.dianzhi-chart-locate { width: auto; max-width: 100%; margin-top: 2px; }
+.dianzhi-chart-source-popover { width: min(340px, calc(100vw - 24px)); max-height: min(520px, var(--radix-popover-content-available-height)); }
+.dianzhi-chart-sources { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.dianzhi-chart-source-detail, .dianzhi-chart-source-empty { padding: 4px 9px; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .dianzhi-chart-sidecard { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px 24px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
 .dianzhi-chart-sidecard h2 { grid-column: 1 / -1; font-size: 14px; font-weight: 650; }

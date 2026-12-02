@@ -29,6 +29,8 @@ try {
   assert.equal(result.ok, true)
   assert.equal(result.result.channels.length, 5)
   assert.equal(result.result.channels.find((entry) => entry.source === 'xiaohongshu').implemented, true)
+  assert.equal(result.result.channels.find((entry) => entry.source === 'jd').implemented, true)
+  assert.equal(result.result.channels.find((entry) => entry.source === 'suning').implemented, true)
   console.log('PASS real model -> desktop MCP research -> local source capabilities -> tool events -> final answer; no platform requests')
 } catch {
   console.error('FAIL SDK research integration; inspect the local model configuration or tool integration.')

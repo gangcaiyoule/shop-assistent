@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowLeft, Bell, Globe, LoaderCircle, Save } from 'lucide-react'
+import { ArrowLeft, Bell, Globe, LoaderCircle, Save } from '@/components/icons'
 import type { Workspace } from '../../../../desktop/chat-contract'
 import type { TaskDefinition, TaskInput, TaskSchedule } from '../../../../desktop/task-contract'
 import { localDateTimeToISO, localDateTimeValue, validTimezone } from '../../../../desktop/scheduler/schedule'
