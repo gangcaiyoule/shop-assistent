@@ -13,7 +13,7 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 function messagesOf(snapshot: ChatSnapshot): ChatMessage[] {
   return (snapshot.current?.turns ?? []).flatMap<ChatMessage>((turn, index) => [
     { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
-    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options },
+    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering },
   ])
 }
 function failure(error: unknown, fallback: string) {
@@ -30,7 +30,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   const [restoring, setRestoring] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  type Running = { id: string; conversationId?: string; messages: ChatMessage[]; accepted: boolean }
+  type Running = { id: string; conversationId?: string; messages: ChatMessage[]; accepted: boolean; submittedText: string; steeringBusy?: boolean; waitingAcceptance?: (accepted: boolean) => void }
   const runs = useRef(new Map<string, Running>())
   const selected = useRef<ChatSnapshot | null>(null)
   const viewVersion = useRef(0)
@@ -70,9 +70,11 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     if (event.type === 'message_accepted') {
       if (run.accepted) return
       run.accepted = true
+      run.waitingAcceptance?.(true)
+      run.waitingAcceptance = undefined
       run.messages = run.messages.map(message => message.id === `question-${id}` ? { ...message, attachments: event.attachments, options: event.options ?? message.options } : message)
       if (currentRun() === run) {
-        setDraft('')
+        setDraft(current => current.trim() === run.submittedText.trim() ? '' : current)
         callbacksRef.current.onAccepted?.(id)
       }
       publish(run)
@@ -111,12 +113,12 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     }
   }
 
-  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[]) {
+  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[], onAcceptance?: (accepted: boolean) => void) {
     const hasInputs = !!context || !!options?.references?.length || !!options?.attachmentIds?.length
     const text = message.trim() || (hasInputs ? '请分析附上的图片、文件或数据。' : '')
-    if (!text || currentRun() || transition.current || restoring || historyError || !snapshot) return false
+    if (!text || currentRun() || transition.current || restoring || historyError || !snapshot) { onAcceptance?.(false); return false }
     const id = crypto.randomUUID()
-    const run: Running = { id, conversationId: selected.current?.current?.id, messages: messagesOf(selected.current ?? snapshot), accepted: false }
+    const run: Running = { id, conversationId: selected.current?.current?.id, messages: messagesOf(selected.current ?? snapshot), accepted: false, submittedText: message, waitingAcceptance: onAcceptance }
     runs.current.set(id, run)
     changed()
     setActionError(null)
@@ -130,6 +132,8 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
       errorText = failure(error, '执行失败')
       updateAnswer(id, (message) => ({ ...message, error: errorText }))
     } finally {
+      run.waitingAcceptance?.(run.accepted)
+      run.waitingAcceptance = undefined
       const visible = currentRun() === run
       const version = viewVersion.current
       try {
@@ -158,6 +162,24 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     try { await api.cancel(run.id) } catch (error) { setActionError(failure(error, '无法停止回复')) }
   }
 
+  async function steer(text: string) {
+    const run = currentRun()
+    const version = viewVersion.current
+    if (!text.trim() || run?.steeringBusy) return false
+    setActionError(null)
+    try {
+      if (!run) {
+        return await new Promise<boolean>(resolve => { void send(text, undefined, undefined, undefined, resolve) })
+      }
+      run.steeringBusy = true
+      await api.steer(run.id, crypto.randomUUID(), text)
+      return true
+    } catch (error) {
+      if (version === viewVersion.current) setActionError(failure(error, '引导消息未发送，请重试。'))
+      return false
+    } finally { if (run) run.steeringBusy = false }
+  }
+
   const sending = Boolean(currentRun())
   const runningConversationIds = [...runs.current.values()].flatMap(run => run.conversationId ? [run.conversationId] : [])
 
@@ -165,7 +187,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   return {
     draft, setDraft, snapshot, workspace, messages, sending, runningConversationIds, restoring: restoring || [...runs.current.values()].some(run => !run.accepted), historyError, actionError,
     isDraft: !snapshot?.current && !messages.length && !sending,
-    send, cancel,
+    send, cancel, steer,
     reset: () => control(() => api.reset(), true),
     open: (id: string) => control(() => api.openConversation(id), true),
     selectWorkspace: (id: string) => control(() => api.selectWorkspace(id)),
@@ -181,7 +203,8 @@ function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
     parts: message.parts?.map((part) => ({ ...part })),
     charts: [...(message.charts ?? [])],
     artifacts: [...(message.artifacts ?? [])],
+    steering: message.steering?.map((entry) => ({ ...entry })),
   }
   applyTurnEvent(turn, event)
-  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts }
+  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering }
 }

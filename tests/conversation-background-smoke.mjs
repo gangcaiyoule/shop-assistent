@@ -57,6 +57,7 @@ createRoot(document.getElementById('root')).render(<Harness />)
     history:()=>ipcRenderer.invoke('call',{action:'history'}), reset:()=>ipcRenderer.invoke('call',{action:'reset'}),
     openConversation:conversationId=>ipcRenderer.invoke('call',{action:'openConversation',conversationId}),
     send:(runId,message,context,options)=>ipcRenderer.invoke('call',{action:'send',runId,message,context,options}),
+    steer:(runId,messageId,message)=>ipcRenderer.invoke('call',{action:'steer',runId,messageId,message}),
     cancel:runId=>ipcRenderer.invoke('call',{action:'cancel',runId}),
     selectWorkspace:workspaceId=>ipcRenderer.invoke('call',{action:'selectWorkspace',workspaceId}),
     onEvent:listener=>{const f=(_event,id,event)=>listener(id,event);ipcRenderer.on('event',f);return ()=>ipcRenderer.removeListener('event',f)}
@@ -96,8 +97,14 @@ app.whenReady().then(()=>{
   assert.equal(await page.evaluate(()=>window.chat.sending),true)
   assert.ok((await page.locator('#messages').innerText()).includes('A:start;'))
   assert.ok(!(await page.locator('#messages').innerText()).includes('B:start;'))
+  assert.equal(await page.evaluate(()=>window.chat.steer('guide A')),true)
+  await page.waitForFunction(()=>window.chat.messages.some(m=>m.steering?.some(s=>s.text==='guide A')))
+
   await page.locator('button[title="B"]').click()
   await page.waitForFunction(id=>window.chat.snapshot.current?.id===id && !window.chat.restoring,b)
+  assert.ok(!(await page.locator('#messages').innerText()).includes('guide A'))
+  assert.equal(await page.evaluate(()=>window.chat.steer('guide B')),true)
+  await page.waitForFunction(()=>window.chat.messages.some(m=>m.steering?.some(s=>s.text==='guide B')))
   await page.evaluate(()=>window.chat.cancel())
   await page.waitForFunction(()=>!window.chat.sending)
   assert.equal(await page.evaluate(()=>window.chat.snapshot.current.id),b)
@@ -114,6 +121,7 @@ app.whenReady().then(()=>{
   await page.waitForFunction(id=>window.chat.snapshot.current?.id===id && !window.chat.restoring,a)
   assert.ok((await page.locator('#messages').innerText()).includes('A:done;'))
   assert.ok(!(await page.locator('#messages').innerText()).includes('B:'))
+  assert.ok(!(await page.locator('#messages').innerText()).includes('guide B'))
   // Persisted data and selection still agree after all asynchronous completions.
   const state=await page.evaluate(()=>window.testChat.history())
   assert.equal(state.current.id,a)

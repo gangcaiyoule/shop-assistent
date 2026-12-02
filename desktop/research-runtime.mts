@@ -25,6 +25,15 @@ export function cliError(value: unknown, source?: ResearchSource): ResearchError
   const error = envelope.error && typeof envelope.error === 'object' ? envelope.error as Record<string, unknown> : envelope
   const code = String(error.code ?? '').toUpperCase()
   const detail = String(error.message ?? '')
+  if (source === 'bilibili') {
+    if (/-509/.test(detail)) return new ResearchError('RATE_LIMITED', 'B站请求受到限流，请稍后再试。')
+    if (/风控|captcha|risk|验证|(?:^|[^0-9])-352(?:[^0-9]|$)|(?:^|[^0-9])412(?:[^0-9]|$)/i.test(detail)) return new ResearchError('PLATFORM_BLOCKED', 'B站要求安全验证。', '请在调研渠道打开B站，由本人处理验证后重试。')
+    if (/EMPTY_RESULT/.test(code)) return new ResearchError('NOT_FOUND', 'B站未返回该项资料；字幕可能未提供，评论可能为空。')
+    // Upstream merges permission errors with login. A bare -403 is ambiguous.
+    if (/-403/.test(detail) && !/未登录|请登录|not logged|hidden behind login/i.test(detail)) return new ResearchError('UPSTREAM_BROKEN', 'B站拒绝了资料访问，原因未能确认；不能据此判断需要登录。')
+    if (/-101/.test(detail)) return new ResearchError('NEED_LOGIN', 'B站需要登录。', '请在调研渠道打开B站，由本人完成登录。')
+    if (/-404/.test(detail)) return new ResearchError('NOT_FOUND', 'B站视频不存在或已不可访问。')
+  }
   // Only classify upstream signals; never put raw upstream output (possibly credentials) in history.
   if (/RATE_LIMIT|TOO_MANY/.test(code) || /429|PC频控页|频控页|请求太频繁|访问频次|too many requests/i.test(detail)) return new ResearchError('RATE_LIMITED', label + '请求受到限流，已暂停该渠道，请稍后再试。')
   if (/SECURITY|CAPTCHA|ACCOUNT_RISK/.test(code) || /验证码|安全验证|安全限制|环境异常|captcha|验证中心|verify\.meituan/i.test(detail)) return new ResearchError('PLATFORM_BLOCKED', label + '要求安全验证。', '请在调研渠道中打开' + label + '，由本人完成验证后重试。')
@@ -86,7 +95,7 @@ export function createOpenCliRuntime(profile: string) {
     if (options.profileId) env.OPENCLI_PROFILE = options.profileId
     env.OPENCLI_BROWSER_COMMAND_TIMEOUT = String(Math.max(5, Math.floor(((options.timeout ?? 60_000) - 5000) / 1000)))
     // Namespace commands emit JSON intrinsically and reject -f; site adapters accept it.
-    const command = ['xiaohongshu', 'jd', 'taobao'].includes(args[0]) ? [...args, '-f', 'json'] : args
+    const command = ['xiaohongshu', 'jd', 'taobao', 'bilibili'].includes(args[0]) ? [...args, '-f', 'json'] : args
     const stdout = await new Promise<string>((resolve, reject) => {
       cliPath()
       execFile(process.execPath, [fileURLToPath(new URL('./research-cli.mjs', import.meta.url)), ...command], {

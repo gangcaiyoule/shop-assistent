@@ -74,7 +74,7 @@ function toolLabel(call: ToolCall, pending: boolean) {
   const path = [input.file_path, input.path].find((value): value is string => typeof value === 'string')
   const target = path?.replaceAll('\\', '/').split('/').filter(Boolean).at(-1)
     ?? [input.query, input.pattern, input.range, input.url].find((value): value is string => typeof value === 'string')
-  const researchActions: Record<string, string> = { sources: '查看渠道状态', search: '搜索调研资料', read: '读取调研资料', comments: '读取评论样本' }
+  const researchActions: Record<string, string> = { sources: '查看渠道状态', search: '搜索调研资料', read: '读取调研资料', comments: '读取评论样本', subtitle: '读取视频字幕' }
   const action = call.tool === 'research' ? researchActions[String(input.action)] ?? '调研渠道' : toolNames[call.tool] ?? '调用工具'
   const prefix = { running: '正在', done: '已', failed: '未能', unfinished: '未完成：' }[state]
   return `${prefix}${action}${target ? `：${target.replace(/\s+/g, ' ').trim()}` : ''}`
@@ -178,7 +178,7 @@ function ResearchSummary({ value, onOpenResearch }: { value: unknown; onOpenRese
     {error && <p role="alert">{error}</p>}
     {result.status === 'partial' && <p>部分渠道未完成，以下保留已取得的结果。</p>}
     {sources.map((source) => <section key={source.source} className="flex min-w-0 flex-col gap-2" aria-label={source.source + '调研结果'}>
-      <p>{({ xiaohongshu: '小红书', taobao: '淘宝', jd: '京东', dianping: '大众点评', suning: '苏宁易购' })[source.source]}：{source.status === 'success' ? '取得 ' + source.returnedCount + ' 条' : source.error?.message}</p>
+      <p>{({ xiaohongshu: '小红书', taobao: '淘宝', jd: '京东', dianping: '大众点评', suning: '苏宁易购', xianyu: '闲鱼', bilibili: 'B站' })[source.source]}：{source.status === 'success' ? '取得 ' + source.returnedCount + ' 条' : source.error?.message}</p>
       {source.error?.userAction && <p>{source.error.userAction}</p>}
       {source.scope === 'loaded_comments' && source.reportedTotal && <p className="text-muted-foreground">页面标注评价量：{source.reportedTotal}；本次读取 {source.loadedCount ?? source.returnedCount} 条样本。</p>}
       {source.items.slice(0, 5).map((item) => <div key={item.refId} className="flex min-w-0 flex-col gap-1">

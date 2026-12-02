@@ -4,10 +4,13 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { researchInputSchema, researchSources, sourceLabels, connectedResearchSources, researchLoginUrls, researchCommandSchema, type ConnectedResearchSource, type ResearchInput, type ResearchSource, type ResearchResult, type ResearchSourceResult, type ResearchItem, type ResearchStatus, type ResearchChannel, type ResearchProfile, type ResearchCommandInput } from './research-contract.js'
 import { createOpenCliRuntime, updateOpenCliService, ResearchError, type CliRun } from './research-runtime.mjs'
+import { bilibiliVideoUrl, researchBilibili } from './research-bilibili.mjs'
 import { jdProductUrl, researchJd } from './research-jd.mjs'
-import { researchBackends } from './research-sources.js'
-import { createResearchPlaywright, SUNING_PROFILE_ID, type ResearchBrowserRuntime } from './research-playwright.mjs'
+import { isPlaywrightSource, researchBackends } from './research-sources.js'
+import { createResearchPlaywright, SUNING_PROFILE_ID, XIANYU_PROFILE_ID, type ResearchBrowserRuntime } from './research-playwright.mjs'
 import { suningProductUrl, researchSuning, type SuningDecide } from './research-suning.mjs'
+
+import { xianyuProductUrl, researchXianyu, type XianyuDecide } from './research-xianyu.mjs'
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const valueText = (value: unknown, limit = 1000) => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, limit) : ''
@@ -39,13 +42,15 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime } = {}) {
   const runtime = createOpenCliRuntime(profile)
   const browser = options.browser ?? createResearchPlaywright(profile)
+  const xianyuBrowser = options.xianyuBrowser ?? createResearchPlaywright(profile, { source: 'xianyu' })
+  const browserFor = (source: ConnectedResearchSource) => source === 'xianyu' ? xianyuBrowser : browser
   const run = options.run ?? runtime.run
   const now = options.now ?? Date.now
   const statePath = join(profile, 'research', 'connection.json')
-  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' }>()
+  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' | 'video' }>()
   let loaded = false
   let loading: Promise<void> | undefined
   let managing = false
@@ -54,9 +59,11 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   let nextXhsSearch = 0
   let nextJdRequest = 0
   let nextSuningRequest = 0
+  let nextXianyuRequest = 0
+  let nextBilibiliRequest = 0
   const channelStates = Object.fromEntries(connectedResearchSources.map((source) => [source, {
-    source, label: sourceLabels[source], implemented: true, actions: ['search', 'read', 'comments'],
-    kinds: [source === 'xiaohongshu' ? 'note' : 'product'], backend: researchBackends[source], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
+    source, label: sourceLabels[source], implemented: true, actions: source === 'xianyu' ? ['search', 'read'] : source === 'bilibili' ? ['search', 'read', 'comments', 'subtitle'] : ['search', 'read', 'comments'],
+    kinds: [source === 'xiaohongshu' ? 'note' : source === 'bilibili' ? 'video' : 'product'], backend: researchBackends[source], state: 'not_configured', message: '请先连接浏览器并登录' + sourceLabels[source] + '。',
   }])) as Record<ConnectedResearchSource, ResearchChannel>
 
   async function load() {
@@ -97,12 +104,12 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     // A missing/stale OpenCLI must never make the Playwright channel disappear.
     let connection: Awaited<ReturnType<typeof profiles>> & { connectionMessage?: string }
     try { connection = await profiles() }
-    catch { connection = { daemonRunning: false, daemonStale: false, profiles: [], connectionMessage: 'OpenCLI 浏览器连接暂不可用，苏宁使用独立连接。' } }
+    catch { connection = { daemonRunning: false, daemonStale: false, profiles: [], connectionMessage: 'OpenCLI 浏览器连接暂不可用，苏宁和闲鱼使用独立连接。' } }
     for (const source of connectedResearchSources) {
       const channel = channelStates[source]
-      if (source === 'suning') {
-        if (!channel.profileId) Object.assign(channel, { state: 'not_configured', message: '打开苏宁专用浏览器，由本人登录；会话保存在本机。' })
-        else if (!browser.connected() && !['needs_login', 'verification_required', 'rate_limited'].includes(channel.state)) Object.assign(channel, { state: 'unknown', message: '已保存苏宁连接；查询时会重开专用浏览器并确认会话。' })
+      if (isPlaywrightSource(source)) {
+        if (!channel.profileId) Object.assign(channel, { state: 'not_configured', message: '打开' + sourceLabels[source] + '专用浏览器，由本人登录；会话保存在本机。' })
+        else if (!browserFor(source).connected() && !['needs_login', 'verification_required', 'rate_limited'].includes(channel.state)) Object.assign(channel, { state: 'unknown', message: '已保存' + sourceLabels[source] + '连接；查询时会重开专用浏览器并确认会话。' })
       } else if (connection.daemonStale) {
         Object.assign(channel, { state: 'not_configured', message: '浏览器连接服务需要更新。安装扩展和打开浏览器仍可继续，连接前请点击“更新连接服务”。' })
       } else if (!channel.profileId) {
@@ -126,7 +133,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   async function requireConnection(source: ConnectedResearchSource) {
     const binding = channelStates[source].profileId
     if (!binding) throw new ResearchError('NEED_SETUP', '请先选择并连接浏览器。')
-    if (source === 'suning') return
+    if (isPlaywrightSource(source)) return
     const current = await profiles()
     if (current.daemonStale) throw new ResearchError('NEED_SETUP', '浏览器连接服务需要更新，请先结束其他 OpenCLI 任务，再在调研渠道中点击“更新连接服务”。')
     if (!current.profiles.some((entry) => entry.id === binding && entry.connected)) throw new ResearchError('NEED_SETUP', '所选浏览器已断开，请打开专用浏览器并刷新连接。')
@@ -139,13 +146,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     managing = true
     try {
       if (command.method === 'prepare') {
-        if (command.source === 'suning') return await status()
+        if (isPlaywrightSource(command.source)) return await status()
         // Refresh reports a stale service as a recoverable status, not an IPC error.
         if (!(await profiles()).daemonStale) await (options.prepare ?? runtime.prepare)()
       } else if (command.method === 'updateService') {
         await updateOpenCliService(run, options.prepare ?? runtime.prepare)
       } else if (command.method === 'bind') {
-        if (command.source === 'suning') throw new ResearchError('BAD_INPUT', '苏宁不需要选择 OpenCLI 浏览器，请直接打开苏宁专用浏览器登录。')
+        if (isPlaywrightSource(command.source)) throw new ResearchError('BAD_INPUT', sourceLabels[command.source] + '不需要选择 OpenCLI 浏览器，请直接打开专用浏览器登录。')
         const channel = channelStates[command.source]
         const current = await profiles()
         if (!current.profiles.some((entry) => entry.id === command.profileId && entry.connected)) throw new ResearchError('NEED_SETUP', '这个浏览器连接已不可用，请刷新列表。')
@@ -156,13 +163,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         const channel = channelStates[command.source]
         clearRefs(command.source)
         Object.assign(channel, { profileId: undefined, state: 'not_configured', message: '已断开' + channel.label + '渠道，浏览器登录资料仍保留。', lastSuccessAt: undefined })
-        if (command.source === 'suning') await browser.disconnect()
+        if (isPlaywrightSource(command.source)) await browserFor(command.source).disconnect()
         await saveBinding()
       } else if (command.method === 'login') {
         const channel = channelStates[command.source]
-        if (command.source === 'suning') {
-          await browser.openLogin()
-          channel.profileId = SUNING_PROFILE_ID
+        if (isPlaywrightSource(command.source)) {
+          await browserFor(command.source).openLogin()
+          channel.profileId = command.source === 'xianyu' ? XIANYU_PROFILE_ID : SUNING_PROFILE_ID
           await saveBinding()
         } else {
           await requireConnection(command.source)
@@ -174,7 +181,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         const saved = refs.get(command.refId)
         if (!saved || saved.profileId !== channelStates[saved.source].profileId) throw new ResearchError('NOT_FOUND', '此来源引用已过期，请重新搜索后打开。')
         await requireConnection(saved.source)
-        if (saved.source === 'suning') await browser.openLogin(suningProductUrl(saved.url))
+        if (isPlaywrightSource(saved.source)) await browserFor(saved.source).openLogin(saved.source === 'xianyu' ? xianyuProductUrl(saved.url) : suningProductUrl(saved.url))
         else await run(['browser', '--session', 'shop-research-evidence-' + saved.source, '--window', 'foreground', 'open', saved.url], { profileId: saved.profileId, source: saved.source, timeout: 20_000 })
       }
       return await status()
@@ -191,13 +198,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   function clearRefs(source: ConnectedResearchSource) {
     for (const [id, saved] of refs) if (saved.source === source) refs.delete(id)
   }
-  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product') {
+  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product' | 'video') {
     const refId = randomUUID()
     while (refs.size >= 300) refs.delete(refs.keys().next().value!)
     refs.set(refId, { url, profileId: channelStates[source].profileId!, source, kind })
     return refId
   }
-  function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product', target?: string) {
+  function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product' | 'video', target?: string) {
     if (!target) throw new ResearchError('BAD_INPUT', '读取资料或评论需要来源链接或搜索结果的 refId。')
     const saved = refs.get(target)
     if (saved) {
@@ -205,8 +212,12 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       if (saved.profileId !== channelStates[source].profileId) throw new ResearchError('NOT_FOUND', '浏览器连接已改变，请重新搜索。')
       return saved.url
     }
+    if (source === 'bilibili') {
+      if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(target)) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
+      return bilibiliVideoUrl(target)
+    }
     if (!target.startsWith('https://')) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
-    return source === 'jd' ? jdProductUrl(target) : source === 'suning' ? suningProductUrl(target) : noteUrl(target)
+    return source === 'xianyu' ? xianyuProductUrl(target) : source === 'jd' ? jdProductUrl(target) : source === 'suning' ? suningProductUrl(target) : noteUrl(target)
   }
   async function xiaohongshu(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     const channel = channelStates.xiaohongshu
@@ -300,7 +311,33 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     nextSuningRequest = now() + (options.searchInterval ?? 10_000)
     return researchSuning(input, { browser, signal, target, decide, ref: (url) => ref('suning', url, 'product') })
   }
-  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide): Promise<ResearchResult> {
+  async function xianyu(input: ResearchInput, signal: AbortSignal, decide?: XianyuDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+    if (input.kind !== 'product' || input.action === 'comments') throw new ResearchError('UNSUPPORTED', '闲鱼当前支持商品搜索和详情，尚不支持评价或留言。')
+    if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '闲鱼当前不支持排序、日期或回复筛选。')
+    if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
+    const target = input.action === 'search' ? undefined : resolveTarget('xianyu', 'product', input.target)
+    const channel = channelStates.xianyu
+    await requireConnection('xianyu')
+    if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', '闲鱼仍在限流冷却期，请稍后再试。')
+    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请在调研渠道打开闲鱼，由本人处理验证。')
+    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请在调研渠道打开闲鱼，由本人登录后重试。')
+    await delay(Math.max(0, nextXianyuRequest - now()), undefined, { signal })
+    nextXianyuRequest = now() + (options.searchInterval ?? 10_000)
+    return researchXianyu(input, { browser: xianyuBrowser, signal, target, decide, ref: (url) => ref('xianyu', url, 'product') })
+  }
+  async function bilibili(input: ResearchInput, signal: AbortSignal) {
+    if (input.kind !== 'video') throw new ResearchError('UNSUPPORTED', 'B站支持视频搜索、详情、评论和字幕，请使用 kind=video。')
+    const target = input.action === 'search' ? undefined : resolveTarget('bilibili', 'video', input.target)
+    const channel = channelStates.bilibili
+    if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', 'B站仍在限流冷却期，请稍后再试。')
+    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请在调研渠道打开B站，由本人完成验证后恢复查询。')
+    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请在调研渠道打开B站，由本人登录后恢复查询。')
+    await requireConnection('bilibili')
+    await delay(Math.max(0, nextBilibiliRequest - now()), undefined, { signal })
+    nextBilibiliRequest = now() + (options.searchInterval ?? 10_000)
+    return researchBilibili(input, { run, profileId: channel.profileId!, signal, target, ref: (url) => ref('bilibili', url, 'video') })
+  }
+  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide): Promise<ResearchResult> {
     const input = researchInputSchema.parse(value)
     await load()
     if (input.action === 'sources') return { action: input.action, status: 'success', sourceResults: [], channels: channels() }
@@ -330,17 +367,19 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         signal.throwIfAborted()
         try {
           if (!webEnabled) throw new ResearchError('NETWORK_DISABLED', '本轮联网已关闭，请开启联网后再调研。')
-          if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
-          const result = await (source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
+          if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning' && source !== 'xianyu' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
+          if (input.action === 'subtitle' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', '字幕动作当前仅支持B站。')
+          if (source !== 'bilibili' && (input.page !== undefined || input.language !== undefined || input.parentCommentId !== undefined || input.subtitleOffset !== undefined)) throw new ResearchError('BAD_INPUT', '分P、字幕语言和父评论参数仅用于B站。')
+          const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })
         } catch (error) {
           if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
           const failure = sourceError(error, source)
-          if ((source === 'xiaohongshu' || source === 'jd' || source === 'suning') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
+          if ((source === 'xiaohongshu' || source === 'jd' || source === 'suning' || source === 'xianyu' || source === 'bilibili') && !['NETWORK_DISABLED', 'UNSUPPORTED'].includes(failure.code)) failState(source, failure)
           if (failure.code === 'RATE_LIMITED') await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'failed', fetchedAt: new Date(now()).toISOString(), items: [], returnedCount: 0, completeness: 'unknown', warnings: [],
-            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu' || source === 'suning') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
+            error: { code: failure.code, message: failure.message, userAction: failure.userAction, ...(failure.code === 'RATE_LIMITED' && (source === 'jd' || source === 'xiaohongshu' || source === 'suning' || source === 'xianyu' || source === 'bilibili') ? { retryAfter: channelStates[source].retryAfter } : {}) } })
         }
       }
       const successes = sourceResults.filter((entry) => entry.status === 'success').length
@@ -351,6 +390,6 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       release()
     }
   }
-  return { status, command, execute, dispose: () => browser.dispose() }
+  return { status, command, execute, dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose()]) } }
 }
 export type ResearchService = ReturnType<typeof createResearchService>

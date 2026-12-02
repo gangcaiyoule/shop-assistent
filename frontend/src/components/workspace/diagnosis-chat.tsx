@@ -1,10 +1,10 @@
-import { useEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from '@/components/icons'
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square, X } from '@/components/icons'
 import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
-import { Message, MessageAvatar, MessageContent, MessageHeader } from '@/components/ui/message'
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
@@ -20,6 +20,7 @@ type DiagnosisChatProps = {
   onDraft: (draft: string) => void
   onSend: (question: string) => void
   onCancel?: () => void
+  onSteer?: (message: string) => Promise<boolean>
   onRestore: () => void
   onRetry?: (question: ChatMessage) => void
   onOpenChart?: (chart: ChartPayload, question?: string) => void
@@ -46,7 +47,7 @@ type DiagnosisChatProps = {
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, composerPlaceholder, notice,
-  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, onOpenResearch,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, onOpenResearch, onSteer,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -86,7 +87,7 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} onSteer={onSteer} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
       focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
   </main></ToolTraceProvider>
 }
@@ -119,6 +120,9 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} onOpenResearch={onOpenResearch} />
+      {message.steering?.filter((entry) => entry.status !== 'received').map((entry) => <p key={entry.id} className="steering-status" role="status">
+        {entry.status === 'queued' ? '等待接入' : '未接入'}：{entry.text}{entry.error && `（${entry.error}）`}
+      </p>)}
       <WorkflowEntry message={message} question={question} onOpenResearch={onOpenResearch} />
       {artifacts}
       {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
@@ -144,9 +148,10 @@ function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onO
     {message.tools?.length ? <ToolCallList calls={message.tools} pending={message.pending} awaitingResponse={message.pending} onOpenResearch={onOpenResearch} /> : null}
   </>
   const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
-  const groups: ({ type: 'text'; text: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
+  const groups: ({ type: 'text'; text: string } | { type: 'steering'; id: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
   for (const part of message.parts) {
     if (part.type === 'text') { if (part.text.trim()) groups.push(part) }
+    else if (part.type === 'steering') groups.push(part)
     else {
       const call = calls.get(part.call_id)
       if (!call) continue
@@ -157,13 +162,19 @@ function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onO
   }
   return groups.map((group, index) => group.type === 'text'
     ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
+    : group.type === 'steering' ? <Message key={`steering:${group.id}`} align="end" aria-label="已接入的引导消息" className="steering-message"><MessageContent>
+      <Bubble variant="muted" align="end"><BubbleContent>{message.steering?.find((entry) => entry.id === group.id)?.text}</BubbleContent></Bubble>
+      <MessageFooter>已接入</MessageFooter>
+    </MessageContent></Message>
     : <ToolCallList key={`tools:${group.calls[0].call_id}`} calls={group.calls} pending={message.pending} awaitingResponse={message.pending && index === groups.length - 1} onOpenResearch={onOpenResearch} />)
 }
 
 function Composer({
   draft, onDraft, onSend, onCancel, sending, disabled, composerContext, composerPlaceholder = '继续追问，或补充你掌握的线索…',
-  notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty,
-}: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'composerPlaceholder' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty'>) {
+  notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, onSteer,
+}: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'composerPlaceholder' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty' | 'onSteer'>) {
+  const [staged, setStaged] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const overLimit = Array.from(draft.trim()).length > 1000
   const canSubmit = !disabled && !sendBlocked && !overLimit && (draft.trim().length > 0 || canSendEmpty)
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -171,12 +182,28 @@ function Composer({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (canSubmit) onSend(draft)
+    if (!canSubmit) return
+    if (sending) {
+      if (onSteer && !staged && draft.trim()) { setStaged(draft.trim()); onDraft('') }
+    } else onSend(draft)
+  }
+
+  async function guide() {
+    if (!staged || !onSteer || submitting) return
+    setSubmitting(true)
+    try { if (await onSteer(staged)) setStaged('') } finally { setSubmitting(false) }
   }
 
   return <div className="composer-dock">
     {notice && <div className="chat-width composer-notice">{notice}</div>}
     {composerContext && <div className="chat-width">{composerContext}</div>}
+    {staged && <div className="chat-width steering-draft" aria-label="待发送的引导消息">
+      <span className="steering-draft-text">{staged}</span>
+      <span className="steering-status">未发送</span>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled || submitting} onClick={() => void guide()}>{submitting ? '提交中…' : sending ? '引导' : '发送'}</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={submitting || !!draft} onClick={() => { onDraft(staged); setStaged(''); textarea.current?.focus() }}>编辑</Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="删除待发送消息" disabled={submitting} onClick={() => setStaged('')}><X /></Button>
+    </div>}
     <form className="chat-width composer" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
       <InputGroup className="composer-group">
         <InputGroupTextarea
@@ -184,7 +211,7 @@ function Composer({
           aria-label="经营问题"
           aria-invalid={overLimit || undefined}
           value={draft}
-          placeholder={composerPlaceholder}
+          placeholder={sending && onSteer ? '补充要求，按 Enter 暂存后点击「引导」发送…' : composerPlaceholder}
           rows={1}
           disabled={disabled}
           onChange={(event) => onDraft(event.target.value)}
@@ -200,6 +227,7 @@ function Composer({
           if (event.target === event.currentTarget) textarea.current?.focus()
         }}>
           {composerActions}
+          {sending && onSteer && <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!canSubmit || !draft.trim() || !!staged}>暂存引导</InputGroupButton>}
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
           </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" title="Enter 发送，Shift + Enter 换行" disabled={!canSubmit}>

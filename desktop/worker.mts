@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { access, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
+import { SteeringInput } from './steering.mjs'
 import { createAttachmentStore } from './attachment-store.mjs'
 import { createAvailableWorkbookStore } from './attachment-workbook.mjs'
 import { createArtifactStore } from './artifact-store.mjs'
@@ -31,7 +32,7 @@ const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
 const research = createResearchService(profile)
 const conversations = new ConversationStore(profile)
-const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; conversation?: Conversation }>()
+const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation }>()
 // Serialize changes to the selected conversation only through request acceptance,
 // never through the long-running agent execution.
 let selectionQueue: Promise<unknown> = Promise.resolve()
@@ -224,7 +225,9 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   const controller = new AbortController()
   let finish!: () => void
   const done = new Promise<void>((resolve) => { finish = resolve })
-  const run = { id: request.runId, controller, done, conversation: undefined as Conversation | undefined }
+  let emitSteering: ((event: Parameters<typeof applyEvent>[1]) => void) | undefined
+  const steering = new SteeringInput(message => emitSteering?.({ type: 'steering', message }))
+  const run = { id: request.runId, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined }
   active.set(request.runId, run)
   const timeout = setTimeout(() => controller.abort(new Error('本轮执行超过 10 分钟，已停止。')), 600_000)
   try {
@@ -275,11 +278,13 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     try {
       await mkdir(runConfigDir, { recursive: true })
       const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
+      emitSteering = emit
+      run.ready = true
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
       const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
-        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message,
+        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message, steering,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
         webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
@@ -293,6 +298,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     await conversations.save(conversation)
     if (turn.error) throw new Error(turn.error)
   } finally {
+    steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
     clearTimeout(timeout)
     active.delete(request.runId)
     finish()
@@ -332,6 +338,13 @@ parent.on('message', async ({ data }: { data: Request }) => {
           return snapshot()
         }) }); return
       case 'send': await send(data); break
+      case 'steer': {
+        const run = active.get(data.runId)
+        if (!run || run.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
+        if (!run.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
+        run.steering.submit(data.messageId, data.message)
+        break
+      }
       case 'cancel': active.get(data.runId)?.controller.abort(new Error('已停止回复。')); break
       case 'reset':
         reply({ id: data.id, value: await selectOperation(async () => { await conversations.newConversation(); return snapshot() }) }); return
