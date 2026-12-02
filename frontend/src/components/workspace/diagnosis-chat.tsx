@@ -10,7 +10,8 @@ import {
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
-import { ToolCallList, ToolTraceProvider } from './tool-trace'
+import { ToolCallList, ToolTraceProvider, useTraceOpen } from './tool-trace'
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceLine, TraceTitle } from '@/components/ui/trace'
 import { ContextReferences } from '@/desktop/context-references'
 import { WorkflowEntry } from '@/components/workflow/workflow-entry'
 
@@ -143,12 +144,18 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
 }
 
 function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
+  const [processOpen, setProcessOpen] = useTraceOpen(`process:${message.tools?.[0]?.call_id ?? message.id}`)
+  const process = (children: ReactNode) => <TraceCollapsible data-process={message.id} open={processOpen} onOpenChange={setProcessOpen}>
+    <TraceCollapsibleTrigger><TraceLine><TraceTitle>查看执行过程</TraceTitle></TraceLine></TraceCollapsibleTrigger>
+    <TraceCollapsibleContent><div className="flex min-w-0 flex-col gap-4">{children}</div></TraceCollapsibleContent>
+  </TraceCollapsible>
   if (!message.parts?.length) return <>
+    {!message.pending && message.tools?.length ? process(<ToolCallList calls={message.tools} onOpenResearch={onOpenResearch} />) : null}
     {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
-    {message.tools?.length ? <ToolCallList calls={message.tools} pending={message.pending} awaitingResponse={message.pending} onOpenResearch={onOpenResearch} /> : null}
+    {message.pending && message.tools?.length ? <ToolCallList calls={message.tools} pending awaitingResponse onOpenResearch={onOpenResearch} /> : null}
   </>
   const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
-  const groups: ({ type: 'text'; text: string } | { type: 'steering'; id: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
+  const groups: ({ type: 'text'; text: string; final?: boolean } | { type: 'steering'; id: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
   for (const part of message.parts) {
     if (part.type === 'text') { if (part.text.trim()) groups.push(part) }
     else if (part.type === 'steering') groups.push(part)
@@ -160,13 +167,20 @@ function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onO
       else groups.push({ type: 'tools', calls: [call] })
     }
   }
-  return groups.map((group, index) => group.type === 'text'
+  const rendered = groups.map((group, index) => group.type === 'text'
     ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
     : group.type === 'steering' ? <Message key={`steering:${group.id}`} align="end" aria-label="已接入的引导消息" className="steering-message"><MessageContent>
       <Bubble variant="muted" align="end"><BubbleContent>{message.steering?.find((entry) => entry.id === group.id)?.text}</BubbleContent></Bubble>
       <MessageFooter>已接入</MessageFooter>
     </MessageContent></Message>
     : <ToolCallList key={`tools:${group.calls[0].call_id}`} calls={group.calls} pending={message.pending} awaitingResponse={message.pending && index === groups.length - 1} onOpenResearch={onOpenResearch} />)
+  const last = groups.at(-1)
+  // Only a confirmed SDK end_turn or a settled history turn can end the process.
+  // A tool result followed by more text may still be another progress update.
+  const settled = !message.pending || last?.type === 'text' && last.final
+  if (!settled || !groups.some((group) => group.type === 'tools')) return rendered
+  const answerIndex = last?.type === 'text' ? groups.length - 1 : groups.length
+  return <>{process(rendered.slice(0, answerIndex))}{rendered.slice(answerIndex)}</>
 }
 
 function Composer({

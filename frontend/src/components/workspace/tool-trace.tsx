@@ -32,7 +32,7 @@ export function ToolTraceProvider({ children }: { children: ReactNode }) {
   return <TraceDisclosure.Provider value={value}>{children}</TraceDisclosure.Provider>
 }
 
-function useTraceOpen(key: string): [boolean, (open: boolean) => void] {
+export function useTraceOpen(key: string): [boolean, (open: boolean) => void] {
   const shared = useContext(TraceDisclosure)
   const [localOpen, setLocalOpen] = useState(false)
   return [shared ? shared.open[key] ?? false : localOpen,

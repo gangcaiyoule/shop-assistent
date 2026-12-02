@@ -19,7 +19,7 @@ export type ToolCall = {
 }
 
 export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string }
-export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
+export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
   question: string
@@ -37,6 +37,7 @@ export type Turn = {
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
+  | { type: 'assistant_final' }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
@@ -95,6 +96,11 @@ export type Reply = { id: string; value?: WorkerValue; error?: string }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'conversation_started' || event.type === 'message_accepted') return
+  if (event.type === 'assistant_final') {
+    const last = turn.parts?.at(-1)
+    if (last?.type === 'text') last.final = true
+    return
+  }
   if (event.type === 'steering') {
     const messages = turn.steering ??= []
     const index = messages.findIndex((message) => message.id === event.message.id)
