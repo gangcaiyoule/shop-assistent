@@ -122,7 +122,7 @@
 .desktop-suggestions button { height: 28px; padding-inline: 8px; font-size: 12px; font-weight: 400; color: var(--ink-soft); }
 
 .desktop-chat-layout .composer-group { min-height: 102px; border-radius: 18px; }
-.desktop-chat-layout .composer-group:has(textarea:focus-visible) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--send-blue) 55%, var(--background)); }
+.desktop-chat-layout .composer-group:has(textarea:focus-visible) { box-shadow: none; }
 .desktop-chat-layout .composer-group > textarea { min-height: 56px; padding: 10px 12px 4px; }
 .desktop-chat-layout .composer-dock { padding-block-end: 28px; }
 .desktop-chat-layout .composer-actions { padding: 0 11px 9px; }
