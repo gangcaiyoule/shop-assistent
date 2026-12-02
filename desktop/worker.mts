@@ -1,58 +1,145 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
+import { SteeringInput } from './steering.mjs'
+import { createAttachmentStore } from './attachment-store.mjs'
+import { createAvailableWorkbookStore } from './attachment-workbook.mjs'
+import { createArtifactStore } from './artifact-store.mjs'
+import { createArtifactTools } from './artifact-tools.mjs'
+import { artifactCommandSchema, type ArtifactCommand, type ArtifactOutput } from './artifact-contract.js'
+import { conversationPolicy, conversationResources, replayImageIds } from './conversation-resources.mjs'
+import { attachmentCommandSchema, type AttachmentCommand, type AttachmentOutput } from './attachment-contract.js'
+import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
+import { recoverLegacyArtifacts } from './legacy-artifact-recovery.mjs'
+import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
+import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
+import { createTaskService, taskCommandSchema } from './task-service.mjs'
+import { createResearchService } from './research-service.mjs'
+import { researchCommandSchema } from './research-contract.js'
+import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
 
 const parent = process.parentPort
 if (!parent || !process.argv[2]) throw new Error('请从店知应用启动 Agent。')
 
 const profile = process.argv[2]
-const workspace = join(profile, 'workspace')
 const configDir = join(profile, 'agent-profile')
-const historyFile = join(profile, 'conversation.json')
 const workbooks = createWorkbookStore(profile)
-type Conversation = { sessionId?: string; turns: Turn[] }
-let active: { id: string; controller: AbortController } | undefined
+const attachments = createAttachmentStore(profile, workbooks)
+const artifacts = createArtifactStore(profile)
+const research = createResearchService(profile)
+const conversations = new ConversationStore(profile)
+let active: { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean } | undefined
+let backgroundRuns = 0
+let dataWrites = 0
+let pendingDataWrite: Promise<void> = Promise.resolve()
+let shuttingDown = false
+const notifications = new Map<string, { resolve(): void; reject(error: Error): void }>()
 
-function reply(value: Reply) {
-  parent!.postMessage(value)
+function reply(value: Reply) { parent!.postMessage(value) }
+
+async function findWorkspace(workspaceId: string) {
+  const workspace = (await conversations.snapshot()).workspaces.find((item) => item.id === workspaceId)
+  if (!workspace) throw new Error('找不到任务绑定的工作文件夹。')
+  await requireWorkspace(workspace.path)
+  return workspace
 }
 
-async function load(): Promise<Conversation> {
-  let raw: string
-  try {
-    raw = await readFile(historyFile, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { turns: [] }
-    throw error
-  }
-  const saved: Conversation = JSON.parse(raw)
-  for (const turn of saved.turns) {
-    if (!turn.finished && !turn.error) turn.error = '上次回复尚未完成，可以重新提问。'
-  }
-  return saved
+function workbookPaths(references: ContextReference[], records: { workbook?: { fileId: string } }[] = [], additionalIds: string[] = []) {
+  const ids = new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))
+  for (const record of records) if (record.workbook) ids.add(record.workbook.fileId)
+  for (const id of additionalIds) ids.add(id)
+  return Object.fromEntries([...ids].map((fileId) => [fileId, join(profile, 'workbooks', fileId, 'workbook.xlsx')]))
 }
 
-async function save(conversation: Conversation) {
-  const temporary = historyFile + '.tmp'
-  await writeFile(temporary, JSON.stringify(conversation), 'utf8')
-  await rename(temporary, historyFile)
+async function notifyTask(task: TaskDefinition, run: TaskRun) {
+  if (shuttingDown) throw new Error('应用正在关闭，结果已保存至执行记录。')
+  const notificationId = randomUUID()
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      notifications.delete(notificationId)
+      reject(new Error('未收到桌面通知确认。'))
+    }, 10_000)
+    notifications.set(notificationId, {
+      resolve() { clearTimeout(timeout); notifications.delete(notificationId); resolve() },
+      reject(error) { clearTimeout(timeout); notifications.delete(notificationId); reject(error) },
+    })
+    reply({ notificationId, notification: {
+      title: `${task.title} · ${run.status === 'succeeded' ? '已完成' : '执行失败'}`,
+      body: (run.error || run.output || '执行记录已更新。').replace(/[#*`]/g, '').slice(0, 180),
+      taskId: task.id, runId: run.id,
+    } })
+  })
 }
 
-async function archiveConversation() {
-  const archive = join(profile, 'conversations')
-  await mkdir(archive, { recursive: true })
-  try {
-    await rename(historyFile, join(archive, `${randomUUID()}.json`))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-}
+const tasks = createTaskService(profile, {
+  canRun: () => !shuttingDown && !active && dataWrites === 0,
+  async validateTask(input: TaskInput) {
+    await findWorkspace(input.workspaceId)
+    await prepareReferences(workbooks, input.references ?? [], undefined, true)
+  },
+  onChanged: (event) => reply({ taskEvent: event }),
+  notify: notifyTask,
+  async execute(task, run, signal) {
+    backgroundRuns += 1
+    const controller = new AbortController()
+    const abort = () => controller.abort(signal.reason ?? new Error('任务已停止。'))
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    const turn: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
+    try {
+      // A save may have started after the scheduler's canRun check. Reserve the reader first,
+      // then await that existing write before reading revisions or making SDK input copies.
+      await waitForWrite(pendingDataWrite, controller.signal)
+      controller.signal.throwIfAborted()
+      const workspace = await findWorkspace(task.workspaceId)
+      // Each background run owns its cwd and SDK profile. It cannot resume or overwrite a chat run.
+      const directory = join(workspace.path, '.shop-assistant', 'tasks', task.id, run.id)
+      const taskConfig = join(profile, 'task-agent-profiles', run.id)
+      await Promise.all([mkdir(directory, { recursive: true }), mkdir(taskConfig, { recursive: true })])
+      // A recurring task reads the latest saved data with its original range and filters.
+      const references = await prepareReferences(workbooks, task.references ?? [], undefined, true)
+      const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: task.workspaceId, runId: run.id, taskId: task.id }, cwd: directory, allowedRoots: [directory], signal: controller.signal,
+        emit(event) { applyEvent(turn, event) } })
+      await runAgent({
+        workspace: directory, configDir: taskConfig, controller, previous: [],
+        message: `这是定时任务「${task.title}」。原始工作文件夹是 ${JSON.stringify(workspace.path)}，可从该目录读取业务文件。当前目录是本次任务的独立执行目录，生成结果放在当前目录的 outputs 中。\n\n${task.prompt}`,
+        references, webEnabled: task.webEnabled !== false, workbooks, workbookPaths: workbookPaths(references),
+        workbookIds: [...new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))],
+        extraTools: publishing.tools, research, dataRegistry: publishing.registry,
+        emit(event) { applyEvent(turn, event) },
+      })
+      turn.finished = true
+      return { output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
+    } catch (error) {
+      completeInterruptedTools(turn)
+      return {
+        output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts,
+        error: controller.signal.aborted ? String(controller.signal.reason?.message ?? '任务已停止。') : error instanceof Error ? error.message : '任务执行失败。',
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      backgroundRuns -= 1
+    }
+  },
+})
+const ready = tasks.start()
+// Keep initialization failures available to IPC without creating an unhandled rejection.
+void ready.catch(() => undefined)
 
-function executeData(command: DataCommand): Promise<DataOutput> {
+async function executeData(command: DataCommand): Promise<DataOutput> {
   switch (command.method) {
+    case 'saveSheet': {
+      if (active || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
+      if (dataWrites) throw new WorkbookError('WRITE_FAILED', '正在保存数据，请完成后再保存其他修改。')
+      dataWrites += 1
+      let finishWrite!: () => void
+      pendingDataWrite = new Promise<void>((resolve) => { finishWrite = resolve })
+      try { return await workbooks.saveSheet(command.input) }
+      finally { dataWrites -= 1; finishWrite() }
+    }
     case 'pickWorkbook': return workbooks.pickWorkbook(command.filePath)
     case 'listWorkbooks': return workbooks.listWorkbooks()
     case 'previewSheet': return workbooks.previewSheet(command.input)
@@ -64,85 +151,183 @@ function executeData(command: DataCommand): Promise<DataOutput> {
 }
 
 async function handleData(id: string, command: DataCommand) {
-  try {
-    reply({ id, value: { ok: true, data: await executeData(command) } })
-  } catch (error) {
+  try { reply({ id, value: { ok: true, data: await executeData(command) } }) }
+  catch (error) {
     const known = error instanceof WorkbookError
     reply({ id, value: { ok: false, error: {
-      code: known ? error.code : 'READ_FAILED',
-      message: known ? error.message : '无法读取本机数据，请重试。',
+      code: known ? error.code : 'READ_FAILED', message: known ? error.message : '无法读取本机数据，请重试。',
     } } })
   }
 }
 
+async function executeAttachment(command: AttachmentCommand): Promise<AttachmentOutput> {
+  if (command.method === 'addFile') return attachments.addFile(command.path)
+  if (command.method === 'get') return attachments.get(command.id)
+  const input = attachmentCommandSchema.parse(command)
+  switch (input.method) {
+    case 'add': return attachments.add(input.input)
+    case 'confirmWorkbook': return attachments.confirmWorkbook(input.id, input.sheets)
+    case 'remove': await attachments.remove(input.id); return undefined
+    case 'preview': return attachments.preview(input.id)
+    default: throw new Error('无效的附件操作。')
+  }
+}
+
+async function executeTask(command: TaskCommand) {
+  const input = taskCommandSchema.parse(command)
+  switch (input.method) {
+    case 'list': return tasks.list()
+    case 'save': return tasks.save(input.input)
+    case 'remove': await tasks.remove(input.id); return undefined
+    case 'setEnabled': return tasks.setEnabled(input.id, input.enabled)
+    case 'runNow': return tasks.runNow(input.id)
+    case 'cancel': await tasks.cancel(input.runId); return undefined
+    case 'runs': return tasks.runs(input.taskId)
+  }
+}
+
+async function executeArtifact(command: ArtifactCommand): Promise<ArtifactOutput> {
+  if (command.method === 'resolvePath') return artifacts.resolvePath(command.id)
+  if (command.method === 'copyTo') { await artifacts.copyTo(command.id, command.path); return undefined }
+  const input = artifactCommandSchema.parse(command)
+  switch (input.method) {
+    case 'list': return artifacts.list(input.filter)
+    case 'preview': return artifacts.preview(input.id)
+    case 'chart': return artifacts.chart(input.id)
+    default: throw new Error('这个产物操作必须通过桌面主进程。')
+  }
+}
+
+async function recoverCurrentArtifacts() {
+  try { await conversations.recoverArtifacts((conversation, workspace) => recoverLegacyArtifacts(conversation, workspace, artifacts)) }
+  catch (error) { console.warn('历史生成文件暂未恢复，保留原有对话继续读取。', error instanceof Error ? error.message : String(error)) }
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
+  if (shuttingDown) throw new Error('应用正在关闭。')
   if (active) throw new Error('当前对话正在回复。')
+  if (dataWrites) throw new Error('正在保存数据，请完成后再提问。')
   const controller = new AbortController()
-  active = { id: request.runId, controller }
-  const timeout = setTimeout(() => controller.abort(new Error('等待模型回复超时。')), 180_000)
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => { finish = resolve })
+  let emitSteering: ((event: Parameters<typeof applyEvent>[1]) => void) | undefined
+  const steering = new SteeringInput((message) => emitSteering?.({ type: 'steering', message }))
+  active = { id: request.runId, controller, done, steering, ready: false }
+  const timeout = setTimeout(() => controller.abort(new Error('本轮执行超过 10 分钟，已停止。')), 600_000)
   try {
-    const conversation = await load()
-    const fileId = request.context?.fileId
-    const previous = conversation.turns.filter((turn) => turn.context?.fileId === fileId).slice(-12)
-    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context: request.context }
-    const sessionId = conversation.turns.at(-1)?.context?.fileId === fileId ? conversation.sessionId : undefined
+    const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
+    const context = dataContextSchema.optional().parse(request.context)
+    const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
+    const records = resolved.map((attachment) => attachment.record)
+    // Validate all submitted inputs before creating a current conversation or locking its workspace.
+    const draft = (await conversations.snapshot()).current ?? { turns: [] }
+    const pendingResources = conversationResources(draft, rawOptions, context, records)
+    const available = await attachments.available(pendingResources.attachmentIds)
+    const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
+    const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
+    const options: ChatSendOptions = { ...rawOptions, references }
+    const resources = conversationResources(draft, options, context, records)
+    const summaries = await availableStore.listWorkbooks()
+    for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
+    const previous = draft.turns.slice(-12)
+    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
+    const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
+    const sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
+    const availableIds = new Set(available.map((attachment) => attachment.record.id))
+    const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
+    const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
+    controller.signal.throwIfAborted()
+    const { conversation, workspace } = await conversations.begin(request.message)
+    conversation.resources = resources
+    conversation.sessionPolicy = policy
     conversation.sessionId = undefined
     conversation.turns = [...conversation.turns.slice(-49), turn]
-    await save(conversation)
+    await conversations.save(conversation)
+    const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+    reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
+    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
     try {
-      await mkdir(workspace, { recursive: true })
       await mkdir(configDir, { recursive: true })
+      const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
+      emitSteering = emit
+      active.ready = true
+      const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
+        allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
+      const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
-        sessionId, workspace, configDir, controller, previous,
-        message: request.message,
-        data: request.context ? { context: request.context, store: workbooks } : undefined,
-        emit(event) {
-          applyEvent(turn, event)
-          reply({ runId: request.runId, event })
-        },
+        sessionId, workspace: workspace.path, configDir, controller, previous, message: request.message, steering,
+        references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
+        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
+        workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
+        emit,
       })
       turn.finished = true
     } catch (error) {
-      turn.error = controller.signal.aborted
-        ? String(controller.signal.reason?.message ?? '已停止回复。')
-        : error instanceof Error ? error.message : 'Agent 执行失败。'
-      for (const tool of turn.tools) {
-        if (tool.result === undefined) {
-          tool.ok = false
-          tool.result = { error: '调用已中断。' }
-        }
-      }
+      turn.error = controller.signal.aborted ? String(controller.signal.reason?.message ?? '已停止回复。') : error instanceof Error ? error.message : 'Agent 执行失败。'
+      completeInterruptedTools(turn)
     }
-    await save(conversation)
+    await conversations.save(conversation)
     if (turn.error) throw new Error(turn.error)
   } finally {
+    steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
     clearTimeout(timeout)
     active = undefined
+    finish()
   }
 }
 
 parent.on('message', async ({ data }: { data: Request }) => {
   try {
+    if (data.action === 'notificationResult') {
+      const notification = notifications.get(data.id)
+      if (data.error) notification?.reject(new Error(data.error))
+      else notification?.resolve()
+      return
+    }
+    if (data.action === 'shutdown') {
+      shuttingDown = true
+      const running = active
+      running?.controller.abort(new Error('应用已关闭。'))
+      for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
+      await Promise.all([running?.done, pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await research.dispose()
+      reply({ id: data.id })
+      return
+    }
+    // A damaged task file should not prevent access to conversations or local workbooks.
+    if (data.action === 'task') await ready
+    if (shuttingDown) throw new Error('应用正在关闭。')
     switch (data.action) {
-      case 'data':
-        await handleData(data.id, data.command)
-        return
+      case 'data': await handleData(data.id, data.command); return
+      case 'attachment': reply({ id: data.id, value: await executeAttachment(data.command) }); return
+      case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
+      case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
+      case 'research': reply({ id: data.id, value: await research.command(researchCommandSchema.parse(data.command)) }); return
       case 'history':
-        reply({ id: data.id, value: (await load()).turns })
-        return
-      case 'send':
-        await send(data)
+        if (!active) await recoverCurrentArtifacts()
+        reply({ id: data.id, value: await conversations.snapshot() }); return
+      case 'send': await send(data); break
+      case 'steer':
+        if (!active || active.id !== data.runId || active.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
+        if (!active.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
+        active.steering.submit(data.messageId, data.message)
         break
-      case 'cancel':
-        if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。'))
-        break
+      case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
       case 'reset':
         if (active) throw new Error('请先停止当前回复。')
-        await archiveConversation()
-        break
+        reply({ id: data.id, value: await conversations.newConversation() }); return
+      case 'selectWorkspace':
+        if (active) throw new Error('请先停止当前回复。')
+        reply({ id: data.id, value: await conversations.selectWorkspace(data.workspaceId) }); return
+      case 'addWorkspace':
+        if (active) throw new Error('请先停止当前回复。')
+        reply({ id: data.id, value: await conversations.addWorkspace(data.path) }); return
+      case 'openConversation':
+        if (active) throw new Error('请先停止当前回复。')
+        await conversations.open(data.conversationId)
+        await recoverCurrentArtifacts()
+        reply({ id: data.id, value: await conversations.snapshot() }); return
     }
     reply({ id: data.id })
-  } catch (error) {
-    reply({ id: data.id, error: error instanceof Error ? error.message : '本地 Agent 请求失败。' })
-  }
+  } catch (error) { reply({ id: data.id, error: error instanceof Error ? error.message : '本地 Agent 请求失败。' }) }
 })

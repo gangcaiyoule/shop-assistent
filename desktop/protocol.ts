@@ -1,7 +1,13 @@
 import type {
-  ChartPayload, CommitImportInput, DataContext, DataReply, DesktopData, ImportPreview,
+  SaveSheetInput, ChartPayload, CommitImportInput, DataContext, DataReply, DesktopData, ImportPreview,
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
+import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
+import type { ChatSendOptions } from './context-contract.js'
+import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
+import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
+import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
+import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -9,7 +15,11 @@ export type ToolCall = {
   input: unknown
   result?: unknown
   ok?: boolean
+  elapsedSeconds?: number
 }
+
+export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string }
+export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
   question: string
@@ -19,23 +29,39 @@ export type Turn = {
   error?: string
   context?: DataContext
   charts?: ChartPayload[]
+  parts?: AssistantPart[]
+  options?: ChatSendOptions
+  attachments?: AttachmentRecord[]
+  artifacts?: OutputArtifact[]
+  steering?: SteeringMessage[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
+  | { type: 'assistant_final' }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
+  | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
+  | { type: 'conversation_started'; conversation: ConversationSummary }
+  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions }
+  | { type: 'artifact_ready'; artifact: OutputArtifact }
+  | { type: 'steering'; message: SteeringMessage }
 
 export type DesktopChat = {
-  history(): Promise<Turn[]>
-  reset(): Promise<void>
-  send(runId: string, message: string, context?: DataContext): Promise<void>
+  history(): Promise<ChatSnapshot>
+  reset(): Promise<ChatSnapshot>
+  pickWorkspace(): Promise<ChatSnapshot | null>
+  selectWorkspace(workspaceId: string): Promise<ChatSnapshot>
+  openConversation(conversationId: string): Promise<ChatSnapshot>
+  send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
+  steer(runId: string, messageId: string, message: string): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData }
+export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
 
 export type DataCommand =
+  | { method: 'saveSheet'; input: SaveSheetInput }
   | { method: 'pickWorkbook'; filePath: string }
   | { method: 'listWorkbooks' }
   | { method: 'previewSheet'; input: PreviewSheetInput }
@@ -45,29 +71,74 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = Turn[] | DataReply<DataOutput> | undefined
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus
 
 export type Request = { id: string } & (
-  { action: 'history' | 'reset' }
-  | { action: 'send'; runId: string; message: string; context?: DataContext }
+  { action: 'history' | 'reset' | 'shutdown' }
+  | { action: 'addWorkspace'; path: string }
+  | { action: 'selectWorkspace'; workspaceId: string }
+  | { action: 'openConversation'; conversationId: string }
+  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
+  | { action: 'steer'; runId: string; messageId: string; message: string }
   | { action: 'data'; command: DataCommand }
+  | { action: 'attachment'; command: AttachmentCommand }
+  | { action: 'task'; command: TaskCommand }
+  | { action: 'artifact'; command: ArtifactCommand }
+  | { action: 'research'; command: ResearchCommand }
+  | { action: 'notificationResult'; error?: string }
 )
 
 export type Reply = { id: string; value?: WorkerValue; error?: string }
   | { runId: string; event: ChatEvent }
+  | { taskEvent: TaskEvent }
+  | { notificationId: string; notification: { title: string; body: string; taskId: string; runId: string } }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
+  if (event.type === 'conversation_started' || event.type === 'message_accepted') return
+  if (event.type === 'assistant_final') {
+    const last = turn.parts?.at(-1)
+    if (last?.type === 'text') last.final = true
+    return
+  }
+  if (event.type === 'steering') {
+    const messages = turn.steering ??= []
+    const index = messages.findIndex((message) => message.id === event.message.id)
+    if (index < 0) messages.push({ ...event.message })
+    else messages[index] = { ...event.message }
+    if (event.message.status === 'received' && !turn.parts?.some((part) => part.type === 'steering' && part.id === event.message.id)) {
+      (turn.parts ??= []).push({ type: 'steering', id: event.message.id })
+    }
+    return
+  }
+  if (event.type === 'artifact_ready') {
+    const artifacts = turn.artifacts ??= []
+    if (!artifacts.some((artifact) => artifact.id === event.artifact.id)) artifacts.push(event.artifact)
+    return
+  }
   if (event.type === 'assistant_delta') {
     turn.answer += event.text
+    const parts = turn.parts ??= []
+    const last = parts.at(-1)
+    if (last?.type === 'text') last.text += event.text
+    else parts.push({ type: 'text', text: event.text })
     return
   }
   if (event.type === 'chart_ready') {
-    (turn.charts ??= []).push(event.chart)
+    const charts = turn.charts ??= []
+    if (!charts.some((chart) => chart.chartId === event.chart.chartId)) charts.push(event.chart)
+    return
+  }
+  if (event.type === 'tool_progress') {
+    const call = turn.tools.find((item) => item.call_id === event.call_id)
+    if (call && call.result === undefined) call.elapsedSeconds = event.elapsedSeconds
     return
   }
   const { type: _type, ...call } = event
   const index = turn.tools.findIndex((item) => item.call_id === call.call_id)
-  if (index === -1) turn.tools.push(call)
-  else turn.tools[index] = call
+  if (index === -1) {
+    turn.tools.push(call)
+    const parts = turn.parts ??= []
+    parts.push({ type: 'tool', call_id: call.call_id })
+  } else turn.tools[index] = { ...turn.tools[index], ...call }
 }

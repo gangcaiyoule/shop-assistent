@@ -1,30 +1,47 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { ChartNoAxesCombined, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, MessageCircleDashed, SquarePen, X } from 'lucide-react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from '@/components/icons'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
+import type { OutputArtifact } from '../../../desktop/artifact-contract'
+import type { TaskRun } from '../../../desktop/task-contract'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { appendReference, type ContextReference } from '../../../desktop/context-contract'
+import { ContextReferences } from './context-references'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel,
   SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
 } from '@/components/ui/sidebar'
 import { DiagnosisChat } from '@/components/workspace/diagnosis-chat'
+import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
+import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
-import { useDesktopChat } from './use-desktop-chat'
+import { useConversations } from './use-conversations'
+import { ConversationNavigation } from './conversation-navigation'
+import { WorkspacePicker } from './workspace-picker'
+import { TasksWorkspace } from './tasks/tasks-workspace'
+import { ResearchConnection } from './research-connection'
+import { ChatComposerMenu } from './chat-composer-menu'
 import './desktop-shell.css'
 
 const pages = [
   { id: 'chat', label: '诊断对话', Icon: MessageCircle },
   { id: 'data', label: '经营数据', Icon: Grid2X2 },
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
+  { id: 'tasks', label: '定时任务', Icon: CalendarClock },
 ] as const
+const starterQuestions = ['这周哪些商品卖少了？', '帮我整理本周经营周报']
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
+const assistantPanelId = 'desktop-assistant-panel'
+type ChartEntry = { chart: ChartPayload; question?: string; workspaceId?: string; artifacts?: OutputArtifact[] }
 
 function subscribeToWindowWidth(onChange: () => void) {
   window.addEventListener('resize', onChange)
@@ -32,19 +49,47 @@ function subscribeToWindowWidth(onChange: () => void) {
 }
 
 export function DesktopApp({ api }: { api: DesktopAPI }) {
-  const chat = useDesktopChat(api)
+  const attachments = useChatAttachments(api.attachments)
+  const submittedInputs = useRef<{ referenceIds: string[]; attachmentIds: string[] } | null>(null)
+  const routingTaskChart = useRef(false)
+  const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
-  const navigationDefault = windowWidth <= 960 ? 146 : windowWidth <= 1170 ? 169 : 209
+  const navigationDefault = windowWidth <= 960 ? 190 : 208
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
+  const assistant = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', 360)
+  const [changedFiles, setChangedFiles] = useState<Set<string>>(() => new Set())
+  const [sheetDirty, setSheetDirty] = useState(false)
   const [page, setPage] = useState<Page>('chat')
   const [library, setLibrary] = useState<WorkbookSummary[]>([])
   const [libraryLoading, setLibraryLoading] = useState(true)
   const [libraryError, setLibraryError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [activeFileId, setActiveFileId] = useState<string | null>(null)
+  const [chosenWorkbookId, setChosenWorkbookId] = useState<string | null>(null)
   const [locateRange, setLocateRange] = useState<RangeRef | null>(null)
-  const [openChartId, setOpenChartId] = useState<string | null>(null)
+  const [openedChart, setOpenedChart] = useState<ChartEntry | null>(null)
+  const [taskCharts, setTaskCharts] = useState<ChartEntry[]>([])
+  const [artifactLibrary, setArtifactLibrary] = useState<{ conversationId: string; artifacts: OutputArtifact[]; charts: ChartEntry[] } | null>(null)
+  const [artifactLibraryError, setArtifactLibraryError] = useState<string | null>(null)
+  const [navigationHidden, setNavigationHidden] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState(() => { try { return localStorage.getItem('shop.layout.assistantOpen') === 'true' } catch { return false } })
+  const [references, setReferences] = useState<ContextReference[]>([])
+  const [referenceError, setReferenceError] = useState<string | null>(null)
+  const [focusKey, setFocusKey] = useState(0)
+  const [dataEpoch, setDataEpoch] = useState(0)
+  const chat = useConversations(api, { onAccepted: () => {
+    const submitted = submittedInputs.current
+    if (!submitted) return
+    submittedInputs.current = null
+    setReferences((previous) => previous.filter((reference) => !submitted.referenceIds.includes(reference.id)))
+    attachments.markSentAndClear(submitted.attachmentIds)
+    setReferenceError(null)
+  } })
+  const assistantOverlay = windowWidth <= (navigationHidden ? 900 : 1100)
+  const dockVisible = assistantOpen && page !== 'chat'
+  useEffect(() => { try { localStorage.setItem('shop.layout.assistantOpen', String(assistantOpen)) } catch { /* Keep the session preference. */ } }, [assistantOpen])
 
   useEffect(() => {
     let current = true
@@ -64,13 +109,43 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   }, [api, loadAttempt])
 
   const workbook = library.find((file) => file.fileId === activeFileId) ?? null
-  const charts = chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart) => ({
-    chart, question: chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined,
-  })))
-  const selectedChart = charts.find(({ chart }) => chart.chartId === openChartId) ?? charts.at(-1)
+  const conversationId = chat.snapshot?.current?.id
+  const messageArtifacts = chat.messages.flatMap((message) => message.artifacts ?? [])
+  const artifactRevision = messageArtifacts.map((artifact) => artifact.id).sort().join(',')
+  const currentArtifactLibrary = artifactLibrary?.conversationId === conversationId ? artifactLibrary : null
+  const conversationArtifacts = [...new Map([...(currentArtifactLibrary?.artifacts ?? []), ...messageArtifacts].map((artifact) => [artifact.id, artifact])).values()]
+  const charts = [...new Map<string, ChartEntry>([
+    ...chat.messages.flatMap((message, index) => (message.charts ?? []).map((chart): ChartEntry => ({ chart, workspaceId: chat.workspace?.id,
+      question: chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined }))),
+    ...(currentArtifactLibrary?.charts ?? []), ...taskCharts, ...(openedChart ? [openedChart] : []),
+  ].map((entry) => [entry.chart.chartId, entry])).values()]
+  const selectedChart = openedChart ?? charts.at(-1)
+
+  useEffect(() => {
+    let current = true
+    setArtifactLibraryError(null)
+    if (!api.artifacts || !conversationId) return
+    const artifactsApi = api.artifacts
+    void artifactsApi.list({ conversationId, workspaceId: chat.workspace?.id }).then(async (artifacts) => {
+      if (current) setArtifactLibrary({ conversationId, artifacts, charts: [] })
+      const loaded = await Promise.allSettled(artifacts.filter((artifact) => artifact.kind === 'chart').map(async (artifact): Promise<ChartEntry | null> => {
+        const chart = await artifactsApi.chart(artifact.id)
+        if (!chart) return null
+        const index = chat.messages.findIndex((message) => message.artifacts?.some((item) => item.id === artifact.id))
+        return { chart, workspaceId: artifact.scope.workspaceId, question: index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined }
+      }))
+      if (current) {
+        setArtifactLibrary({ conversationId, artifacts, charts: loaded.flatMap((entry) => entry.status === 'fulfilled' && entry.value ? [entry.value] : []) })
+        if (loaded.some((entry) => entry.status === 'rejected')) setArtifactLibraryError('部分历史图表暂不可用，其余生成文件仍可查看。')
+      }
+    }).catch((error) => { if (current) setArtifactLibraryError(errorMessage(error, '无法读取会话生成的文件。')) })
+    return () => { current = false }
+  }, [api.artifacts, conversationId, chat.workspace?.id, artifactRevision])
 
   function openWorkbook(id: string) {
+    if (id !== activeFileId && sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并切换工作簿？')) return
     setActiveFileId(id)
+    setChosenWorkbookId(id)
     setLocateRange(null)
     setPage('data')
   }
@@ -88,47 +163,233 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
 
   function describeContext(context: DataContext) {
     const name = findSource(context)?.sheetName ?? '工作表'
-    return context.range ? `${name}!${context.range}` : name
+    if (!context.range && context.rowCount !== undefined) return `${name} · ${context.filters?.length ? '筛选结果' : '全部数据'} · ${context.rowCount} 行`
+    const label = context.range ? `${name}!${context.range}` : name
+    return context.filters?.length ? `${label} · 已应用 ${context.filters.length} 个筛选条件` : label
   }
 
-  function openChart(chart: ChartPayload) {
-    setOpenChartId(chart.chartId)
+  function openChart(chart: ChartPayload, question?: string) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
+    setTaskCharts([])
+    setOpenedChart({ chart, question, workspaceId: chat.workspace?.id })
     setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
+  }
+
+  function openTaskChart(chart: ChartPayload, run: TaskRun) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并查看图表？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
+    const entry = (payload: ChartPayload): ChartEntry => ({ chart: payload, question: `定时任务：${run.taskTitle}`, workspaceId: run.snapshot.workspaceId, artifacts: run.artifacts })
+    setTaskCharts((run.charts ?? []).map(entry))
+    setOpenedChart(entry(chart))
+    setPage('charts')
+    if (!assistantOverlay) setAssistantOpen(true)
+  }
+
+  async function askChart(reference: ContextReference) {
+    if (selectedChart?.workspaceId && selectedChart.workspaceId !== chat.workspace?.id) {
+      setAssistantOpen(true)
+      if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务图表。'); return }
+      if (references.length || attachments.items.length) { setReferenceError('原对话还有未发送的引用或附件，请先发送或移除这些资料，再询问其他工作目录的图表。'); return }
+      if (!chat.snapshot?.workspaces.some((workspace) => workspace.id === selectedChart.workspaceId && workspace.available)) { setReferenceError('这张任务图表的工作目录不可用，请先恢复原目录。'); return }
+      if (!await chat.reset()) return
+      attachments.clear(); setChosenWorkbookId(null); setReferences([]); setPickerOpen(false)
+      if (!await chat.selectWorkspace(selectedChart.workspaceId)) return
+      setReferences([reference]); setReferenceError(null)
+      setFocusKey((value) => value + 1)
+      return
+    }
+    askAssistant(reference)
   }
 
   function showSource(ref: RangeRef) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并定位数据？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
     setActiveFileId(ref.fileId)
+    setChosenWorkbookId(ref.fileId)
     setLocateRange({ ...ref })
     setPage('data')
   }
+
+  async function newConversation() {
+    if (chat.sending || chat.restoring) return
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
+    if (await chat.reset()) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+  }
+
+  async function openConversation(id: string) {
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并打开对话？')) return
+    if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
+  }
+
+  function changePage(next: Page) {
+    if (next === page) return
+    if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并离开？')) return
+    if (sheetDirty) setDataEpoch((value) => value + 1)
+    setPage(next)
+    if (next === 'charts' && !assistantOverlay) setAssistantOpen(true)
+  }
+
+  function askAssistant(reference: ContextReference) {
+    if (routingTaskChart.current) { setReferenceError('正在切换图表的工作目录，请稍后再添加引用。'); return }
+    const next = appendReference(references, reference)
+    if (next.length > 32) setReferenceError('最多同时引用 32 段数据，请先移除不需要的引用。')
+    else { setReferences(next); setReferenceError(null) }
+    setAssistantOpen(true)
+    setFocusKey((value) => value + 1)
+  }
+
+  function askTable(context: DataContext) {
+    askAssistant({ id: crypto.randomUUID(), kind: 'table', context, revision: context.revision, label: describeContext(context) })
+  }
+
+  async function askTask(message: string, workspaceId?: string) {
+    setAssistantOpen(true)
+    if (chat.sending || chat.restoring) { setReferenceError('请等当前回复结束后，再分析任务结果。'); return }
+    if (workspaceId && workspaceId !== chat.workspace?.id) {
+      if (!await chat.reset()) return
+      setReferences([]); attachments.clear(); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setPickerOpen(false)
+      if (!await chat.selectWorkspace(workspaceId)) return
+    }
+    setReferenceError(null)
+    chat.setDraft(message)
+    setFocusKey((value) => value + 1)
+  }
+
+  const assistantToggle = <Button type="button" variant="ghost" size="icon-sm" aria-label={assistantOpen ? '关闭助手' : '打开助手'}
+    aria-expanded={dockVisible} aria-controls="desktop-assistant" title={assistantOpen ? '关闭助手' : '打开助手'}
+    onClick={() => { setAssistantOpen((open) => !open); setFocusKey((value) => value + 1) }}>
+    {assistantOpen ? <PanelRightClose /> : <PanelRightOpen />}
+  </Button>
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); void newConversation() }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [chat.reset, chat.sending, chat.restoring, sheetDirty])
+
+  const actionError = chat.actionError ?? (page === 'charts' ? artifactLibraryError : null)
+  const notice = actionError || chat.workspace?.available === false ? <Alert variant="destructive">
+    <CircleAlert aria-hidden="true" />
+    <AlertTitle>{chat.workspace?.available === false ? '工作文件夹不可用' : '操作未完成'}</AlertTitle>
+    <AlertDescription>
+      <p>{actionError ?? '请恢复原路径后重试。使用其他文件夹，请新建对话。'}</p>
+      <Button type="button" variant="link" size="sm" disabled={chat.restoring || chat.sending} onClick={() => void chat.retryHistory()}>重新检查</Button>
+    </AlertDescription>
+  </Alert> : undefined
+
+  const composerToolsDisabled = chat.sending || chat.restoring
+  const workspacePickerProps = chat.isDraft && !chat.historyError ? {
+    workspace: chat.workspace,
+    workspaces: chat.snapshot?.workspaces ?? [],
+    disabled: composerToolsDisabled,
+    open: pickerOpen,
+    onOpenChange: setPickerOpen,
+    onSelect: chat.selectWorkspace,
+    onPick: chat.pickWorkspace,
+  } : null
 
   const chatProps = {
     draft: chat.draft,
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
+    onSteer: chat.steer,
     onRestore: chat.retryHistory,
-    onRetry: (question: typeof chat.messages[number]) => chat.send(question.text, question.context),
+    onRetry: (question: typeof chat.messages[number]) => { submittedInputs.current = null; return chat.send(question.text, question.context, question.options, question.attachments) },
     onOpenChart: openChart,
+    onOpenResearch: api.research ? (refId: string) => api.research!.openReference(refId).then(() => undefined) : undefined,
     describeContext,
     sending: chat.sending,
     restoring: chat.restoring,
-    disabled: chat.restoring || !!chat.historyError || chat.sending,
+    disabled: chat.restoring || !!chat.historyError || chat.workspace?.available === false,
     historyError: chat.historyError,
+    notice,
+    focusKey,
+    onSend: async (message: string) => {
+      if (attachments.pending || routingTaskChart.current || chat.sending || chat.restoring) return
+      if (page === 'charts' && selectedChart?.workspaceId && selectedChart.workspaceId !== chat.workspace?.id) {
+        if (references.length || attachments.items.length) { setReferenceError('原对话还有未发送的引用或附件，请先发送或移除这些资料，再询问其他工作目录的图表。'); return }
+        const targetWorkspaceId = selectedChart.workspaceId
+        if (!chat.snapshot?.workspaces.some((workspace) => workspace.id === targetWorkspaceId && workspace.available)) { setReferenceError('这张任务图表的工作目录不可用，请先恢复原目录。'); return }
+        const { chart } = selectedChart
+        if (chart.result.rows.length > 2_000) { setReferenceError('这张任务图表的数据较多，请先选中需要分析的数据，再点击“询问助手”。'); return }
+        const reference: ContextReference = { id: crypto.randomUUID(), kind: 'chart', chartId: chart.chartId, title: chart.spec.title,
+          resultId: chart.result.resultId, columns: structuredClone(chart.result.columns), rows: structuredClone(chart.result.rows), sources: structuredClone(chart.result.sources),
+          label: `${chart.spec.title} · ${chart.result.rows.length} 条数据` }
+        routingTaskChart.current = true
+        try {
+          if (!await chat.reset()) return
+          setChosenWorkbookId(null); setPickerOpen(false)
+          chat.setDraft(message)
+          if (!await chat.selectWorkspace(targetWorkspaceId)) return
+          chat.setDraft(message); setReferences([reference]); setReferenceError(null)
+          submittedInputs.current = { referenceIds: [reference.id], attachmentIds: [] }
+          return chat.send(message, undefined, { references: [reference], workbookIds: [...new Set(chart.result.sources.map((source) => source.fileId))], webEnabled }, [])
+        } finally { routingTaskChart.current = false }
+      }
+      const records = attachments.items.flatMap((item) => item.state === 'ready' && item.record ? [item.record] : [])
+      const workbookIds = page === 'data' && workbook ? [workbook.fileId]
+        : page === 'charts' && selectedChart && (!selectedChart.workspaceId || selectedChart.workspaceId === chat.workspace?.id) ? [...new Set(selectedChart.chart.result.sources.map((source) => source.fileId))]
+        : chosenWorkbookId ? [chosenWorkbookId] : []
+      submittedInputs.current = { referenceIds: references.map((reference) => reference.id), attachmentIds: records.map((record) => record.id) }
+      return chat.send(message, undefined, {
+        ...(references.length ? { references } : {}), ...(records.length ? { attachmentIds: records.map((record) => record.id) } : {}), ...(workbookIds.length ? { workbookIds } : {}), webEnabled,
+      }, records)
+    },
+    composerAttachments: <><ContextReferences references={references} describeContext={describeContext} onRemove={(id) => { setReferences((items) => items.filter((item) => item.id !== id)); setReferenceError(null) }} />
+      {referenceError && <p className="composer-error" role="alert">{referenceError}</p>}
+      {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} disabled={chat.sending || chat.restoring} />}</>,
+    onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
+    onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
+    sendBlocked: attachments.pending,
+    canSendEmpty: attachments.readyIds.length > 0 || references.length > 0,
+    renderMessageAttachments: (message: typeof chat.messages[number]) => {
+      if (message.role !== 'user') return null
+      const records = message.attachments ?? attachments.items.flatMap((item) => item.record && message.options?.attachmentIds?.includes(item.record.id) ? [item.record] : [])
+      return records.length ? <ChatMessageAttachments records={records} api={api.attachments} /> : null
+    },
+    renderMessageArtifacts: (message: typeof chat.messages[number]) => {
+      if (message.role !== 'assistant' || !message.artifacts?.length || !api.artifacts) return null
+      const index = chat.messages.findIndex((entry) => entry.id === message.id)
+      const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
+      return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
+    },
   }
+
+  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">
+    <div className="desktop-assistant-heading">
+      <div><h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
+    </div>
+    <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
+      composerContext={workspacePickerProps && <WorkspacePicker {...workspacePickerProps} />}
+      composerActions={<>
+        <ChatAttachmentButton attachments={attachments} disabled={composerToolsDisabled} />
+        <WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={composerToolsDisabled} />
+        <ResearchConnection api={api.research} disabled={composerToolsDisabled} />
+      </>}
+      welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
+  </section>
 
   return <ResizablePanelGroup className="desktop-shell" style={{ height: '100dvh' }}
     resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={navigation.saveWidth}>
-    <ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
+    {!navigationHidden && <><ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
       groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
       <SidebarProvider className="h-full min-h-0" style={{ '--sidebar-width': '100%' } as CSSProperties}>
         <Sidebar collapsible="none" className="desktop-sidebar">
-          <SidebarHeader><Brand /></SidebarHeader>
+          <SidebarHeader className="desktop-brand-header"><Brand /><Button type="button" variant="ghost" size="icon-sm" aria-label="收起侧栏" onClick={() => setNavigationHidden(true)}><PanelLeftClose /></Button></SidebarHeader>
+          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.sending || chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
+            <SquarePen data-icon="inline-start" />新对话<kbd>Ctrl N</kbd>
+          </Button>
           <SidebarGroup className="p-0">
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
-                {pages.map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
-                  <SidebarMenuButton type="button" isActive={page === id} aria-current={page === id ? 'page' : undefined}
-                    onClick={() => setPage(id)}>
+                {pages.filter(({ id }) => id !== 'tasks' || api.tasks).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
+                  <SidebarMenuButton type="button" data-page={id} isActive={page === id} aria-current={page === id ? 'page' : undefined}
+                    onClick={() => changePage(id)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>)}
@@ -136,7 +397,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </nav>
           </SidebarGroup>
           <SidebarContent className="desktop-library">
-            <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
+            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} disabled={chat.sending || chat.restoring} onOpen={(id) => void openConversation(id)} />}
+            {page === 'data' && <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
               <SidebarGroupLabel asChild><h2 id="desktop-library-heading">已导入文件</h2></SidebarGroupLabel>
               {libraryLoading && <p role="status">正在读取文件…</p>}
               {libraryError && <div className="desktop-library-error">
@@ -152,7 +414,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
                   </SidebarMenuButton>
                 </SidebarMenuItem>)}
               </SidebarMenu>
-            </SidebarGroup>
+            </SidebarGroup>}
           </SidebarContent>
           <SidebarFooter className="p-0">
             <p className="desktop-sidebar-note"><HardDrive size={15} aria-hidden="true" />文件存于本机</p>
@@ -160,62 +422,71 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         </Sidebar>
       </SidebarProvider>
     </ResizablePanel>
-    <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick />
+    <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick /></>}
     <ResizablePanel className="desktop-pane" style={{ overflow: 'hidden' }}>
+      {navigationHidden && page !== 'chat' && <div className="desktop-collapsed-navigation"><Button type="button" variant="ghost" size="sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen data-icon="inline-start" />展开侧栏</Button></div>}
+      <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
+      <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
         <header className="workspace-header">
-          <h1 className="workspace-title"><MessageCircle size={16} aria-hidden="true" />诊断对话</h1>
-          <div className="header-actions">
-            {(chat.messages.length > 0 || chat.historyError) &&
-              <Button className="new-chat" type="button" size="sm" variant="ghost" onClick={chat.reset}
-                disabled={chat.sending || chat.restoring} aria-label="新对话" title="新对话">
-                <SquarePen size={16} aria-hidden="true" /><span>新对话</span>
-              </Button>}
+          <div className="desktop-chat-heading">
+            {navigationHidden && <Button type="button" variant="ghost" size="icon-sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen /></Button>}
+            <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
           </div>
         </header>
-        <DiagnosisChat {...chatProps} messages={chat.messages} onSend={(message) => chat.send(message)}
-          welcome={<div className="welcome-copy">
-            <div className="welcome-icon"><MessageCircleDashed size={23} aria-hidden="true" /></div>
-            <h2>想了解什么经营问题？</h2>
-            <p>可以先描述你观察到的变化。</p>
+        <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
+          composerContext={workspacePickerProps && <div className="desktop-composer-context">
+            <WorkspacePicker {...workspacePickerProps} compact />
+            {!chatProps.disabled && chat.messages.length === 0 && <div className="desktop-suggestions" role="group" aria-label="示例问题">
+              {starterQuestions.map((question) => <Button key={question} type="button" variant="ghost" size="sm" onClick={() => {
+                chat.setDraft(question)
+                setFocusKey((value) => value + 1)
+              }}>{question}</Button>)}
+            </div>}
           </div>}
+          composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
+          composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
+            onWebChange={setWebEnabled} disabled={composerToolsDisabled} />}
+          welcome={<Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Store aria-hidden="true" /></EmptyMedia>
+              <EmptyTitle role="heading" aria-level={2}>今天想了解店里的什么情况？</EmptyTitle>
+              <EmptyDescription>我可以帮你看销量、找原因、整理经营周报。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>}
         />
-        <aside className="evidence-sidebar" aria-label="经营数据">
-          <Card className="gap-3 border-0 py-0 shadow-none" aria-labelledby="sales-overview-title">
-            <CardHeader className="px-0">
-              <CardTitle id="sales-overview-title" role="heading" aria-level={2}>销量概览</CardTitle>
-            </CardHeader>
-            <CardContent className="px-0">
-              {selectedChart
-                ? <Button className="chat-chart-link" variant="outline" type="button" onClick={() => openChart(selectedChart.chart)}>
-                    <ChartNoAxesCombined data-icon="inline-start" aria-hidden="true" /><span>{selectedChart.chart.spec.title}</span>
-                  </Button>
-                : <div className="empty-chart">暂无销量数据</div>}
-            </CardContent>
-          </Card>
-        </aside>
       </div>}
-      {page === 'data' && <DataWorkspace data={api.data} workbook={workbook} libraryLoading={libraryLoading}
-        locateRange={locateRange} onImported={afterImport}
-        windowWidth={windowWidth}
-        renderAssistant={(selection, close) => <section className="desktop-data-assistant" aria-label="店知助手">
-          <div className="desktop-assistant-heading">
-            <h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭助手" onClick={close}><X size={16} /></Button>
-          </div>
-          <div className="desktop-assistant-context">
-            <p>已引用选区</p>
-            <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{describeContext(selection)}</span>
-          </div>
-          <DiagnosisChat {...chatProps}
-            messages={chat.messages.filter((message) => message.context?.fileId === selection.fileId)}
-            onSend={(message) => chat.send(message, selection)}
-            welcome={<div className="welcome-copy"><h2>想了解这段数据的什么？</h2><p>可以比较周期变化，或按表里已有的列拆分。</p></div>}
-          />
-        </section>}
-      />}
-      {page === 'charts' && <ChartWorkspace payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
-        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => setPage('data')} />}
+      <div className="desktop-module" hidden={page !== 'data'}><DataWorkspace key={dataEpoch} data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
+        locateRange={locateRange} onImported={afterImport} onDirtyChange={setSheetDirty}
+        onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
+        active={page === 'data'} headerActions={assistantToggle} onAskAssistant={askTable}
+      /></div>
+      <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace active={page === 'charts'} payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
+        isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
+          const current = library.find((file) => file.fileId === ref.fileId)?.revision
+          const original = selectedChart.chart.result.revisions?.[ref.fileId]
+          return current && (original ? original !== current : changedFiles.has(ref.fileId))
+        }))}
+        charts={charts} onChooseChart={(id) => { const entry = charts.find(({ chart }) => chart.chartId === id); if (entry) setOpenedChart(entry) }}
+        resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={(reference) => void askChart(reference)} /></div>
+      {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
+        workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
+        headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} artifactApi={api.artifacts} onOpenChart={openTaskChart} /></div>}
+      </ResizablePanel>
+      {dockVisible && !assistantOverlay && <>
+        <ResizableHandle className="desktop-resize-handle" elementRef={assistant.handleRef} aria-label="调整助手栏宽度" disableDoubleClick />
+        <ResizablePanel id={assistantPanelId} defaultSize={assistant.defaultSize} minSize="280px" maxSize="600px" groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
+          {assistantContent}
+        </ResizablePanel>
+      </>}
+      </ResizablePanelGroup>
+      <Sheet open={dockVisible && assistantOverlay} onOpenChange={setAssistantOpen}>
+        <SheetContent className="desktop-assistant-sheet" showCloseButton={false} aria-describedby="desktop-assistant-description">
+          <SheetTitle className="sr-only">店知助手</SheetTitle>
+          <SheetDescription id="desktop-assistant-description" className="sr-only">分析已引用的数据，或直接输入经营问题。</SheetDescription>
+          {assistantContent}
+        </SheetContent>
+      </Sheet>
     </ResizablePanel>
   </ResizablePanelGroup>
 }

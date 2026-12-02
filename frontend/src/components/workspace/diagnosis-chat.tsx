@@ -1,16 +1,19 @@
-import type { FormEvent, ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square, X } from '@/components/icons'
+import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
-import { Message, MessageAvatar, MessageContent, MessageHeader } from '@/components/ui/message'
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
-import { ToolCallList } from './tool-call-list'
+import { ToolCallList, ToolTraceProvider, useTraceOpen } from './tool-trace'
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceLine, TraceTitle } from '@/components/ui/trace'
+import { ContextReferences } from '@/desktop/context-references'
+import { WorkflowEntry } from '@/components/workflow/workflow-entry'
 
 type DiagnosisChatProps = {
   messages: ChatMessage[]
@@ -18,23 +21,38 @@ type DiagnosisChatProps = {
   onDraft: (draft: string) => void
   onSend: (question: string) => void
   onCancel?: () => void
+  onSteer?: (message: string) => Promise<boolean>
   onRestore: () => void
   onRetry?: (question: ChatMessage) => void
   onOpenChart?: (chart: ChartPayload, question?: string) => void
+  onOpenResearch?: (refId: string) => Promise<void>
   describeContext?: (context: DataContext) => string
   sending: boolean
   restoring: boolean
   disabled: boolean
   historyError: string | null
   welcome: ReactNode
+  composerContext?: ReactNode
+  composerPlaceholder?: string
+  notice?: ReactNode
+  focusKey?: number
+  composerAttachments?: ReactNode
+  composerActions?: ReactNode
+  onPaste?: (event: ClipboardEvent) => void
+  onDrop?: (event: DragEvent) => void
+  sendBlocked?: boolean
+  canSendEmpty?: boolean
+  renderMessageAttachments?: (message: ChatMessage) => ReactNode
+  renderMessageArtifacts?: (message: ChatMessage) => ReactNode
 }
 
 export function DiagnosisChat({
-  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome,
+  messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, composerPlaceholder, notice,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, onOpenResearch, onSteer,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
-  return <main className="diagnosis-chat" aria-label="诊断对话">
+  return <ToolTraceProvider><main className="diagnosis-chat" aria-label="诊断对话">
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="diagnosis-scroll">
         <MessageScrollerViewport className="diagnosis-viewport" aria-label="对话消息">
@@ -55,7 +73,9 @@ export function DiagnosisChat({
                   ? () => onRetry ? onRetry(question) : onSend(question.text)
                   : undefined
                 return <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === 'user'} className="diagnosis-item">
-                  <ChatTurn message={message} onRetry={retry} disabled={disabled}
+                  <ChatTurn message={message} question={question?.role === 'user' ? question.text : undefined} onRetry={retry} disabled={disabled} onOpenResearch={onOpenResearch}
+                    attachments={renderMessageAttachments?.(message)}
+                    artifacts={renderMessageArtifacts?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
                     onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
@@ -68,24 +88,28 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} sending={sending} disabled={disabled} />
-  </main>
+    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} onSteer={onSteer} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
+      focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
+  </main></ToolTraceProvider>
 }
 
-function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
+function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
   message: ChatMessage
+  question?: string
   onRetry?: () => void
   onOpenChart?: (chart: ChartPayload) => void
+  onOpenResearch?: (refId: string) => Promise<void>
   disabled: boolean
   contextLabel?: string
+  attachments?: ReactNode
+  artifacts?: ReactNode
 }) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
-      <MessageContent>
-        <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>
-          {contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
-          {message.text}
-        </BubbleContent></Bubble>
+      <MessageContent className="user-message-content">
+          {attachments}
+          {message.options?.references?.length ? <ContextReferences references={message.options.references} /> : contextLabel && <span className="chat-context-label"><Grid2X2 size={13} aria-hidden="true" />{contextLabel}</span>}
+        {message.text && <Bubble variant="muted" align="end" className="question-bubble"><BubbleContent>{message.text}</BubbleContent></Bubble>}
       </MessageContent>
     </Message>
   }
@@ -96,41 +120,112 @@ function ChatTurn({ message, onRetry, onOpenChart, disabled, contextLabel }: {
       <MessageHeader>店知助手</MessageHeader>
     </div>
     <MessageContent className="assistant-content">
-      {message.text && <div className="assistant-text"><ReactMarkdown skipHtml>{message.text}</ReactMarkdown></div>}
-      {message.pending && !message.text && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在查找线索…</p>}
-      {onOpenChart && message.charts?.map((chart) =>
+      <AssistantParts message={message} onOpenResearch={onOpenResearch} />
+      {message.steering?.filter((entry) => entry.status !== 'received').map((entry) => <p key={entry.id} className="steering-status" role="status">
+        {entry.status === 'queued' ? '等待接入' : '未接入'}：{entry.text}{entry.error && `（${entry.error}）`}
+      </p>)}
+      <WorkflowEntry message={message} question={question} onOpenResearch={onOpenResearch} />
+      {artifacts}
+      {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
+      {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
           <span>{chart.spec.title}</span>
           <ArrowRight size={15} aria-hidden="true" />
         </button>
       )}
-      {message.tools?.length ? <ToolCallList calls={message.tools} /> : null}
       {message.error && <div className="message-error" role="alert">
         <CircleAlert size={17} aria-hidden="true" /><span>{message.error}</span>
         {onRetry && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>重试</Button>}
       </div>}
-      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
+      {!message.pending && !message.text && !message.error && !message.tools?.length && !message.charts?.length && !message.artifacts?.length && <p className="thinking-status">暂无回复，可以继续追问。</p>}
     </MessageContent>
   </Message>
 }
 
-function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled'>) {
+function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
+  const [processOpen, setProcessOpen] = useTraceOpen(`process:${message.tools?.[0]?.call_id ?? message.id}`)
+  const process = (children: ReactNode) => <TraceCollapsible data-process={message.id} open={processOpen} onOpenChange={setProcessOpen}>
+    <TraceCollapsibleTrigger><TraceLine><TraceTitle>查看执行过程</TraceTitle></TraceLine></TraceCollapsibleTrigger>
+    <TraceCollapsibleContent><div className="flex min-w-0 flex-col gap-4">{children}</div></TraceCollapsibleContent>
+  </TraceCollapsible>
+  if (!message.parts?.length) return <>
+    {!message.pending && message.tools?.length ? process(<ToolCallList calls={message.tools} onOpenResearch={onOpenResearch} />) : null}
+    {message.text && <AssistantMarkdown text={message.text} pending={message.pending} />}
+    {message.pending && message.tools?.length ? <ToolCallList calls={message.tools} pending awaitingResponse onOpenResearch={onOpenResearch} /> : null}
+  </>
+  const calls = new Map(message.tools?.map((call) => [call.call_id, call]))
+  const groups: ({ type: 'text'; text: string; final?: boolean } | { type: 'steering'; id: string } | { type: 'tools'; calls: NonNullable<ChatMessage['tools']> })[] = []
+  for (const part of message.parts) {
+    if (part.type === 'text') { if (part.text.trim()) groups.push(part) }
+    else if (part.type === 'steering') groups.push(part)
+    else {
+      const call = calls.get(part.call_id)
+      if (!call) continue
+      const last = groups.at(-1)
+      if (last?.type === 'tools') last.calls.push(call)
+      else groups.push({ type: 'tools', calls: [call] })
+    }
+  }
+  const rendered = groups.map((group, index) => group.type === 'text'
+    ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
+    : group.type === 'steering' ? <Message key={`steering:${group.id}`} align="end" aria-label="已接入的引导消息" className="steering-message"><MessageContent>
+      <Bubble variant="muted" align="end"><BubbleContent>{message.steering?.find((entry) => entry.id === group.id)?.text}</BubbleContent></Bubble>
+      <MessageFooter>已接入</MessageFooter>
+    </MessageContent></Message>
+    : <ToolCallList key={`tools:${group.calls[0].call_id}`} calls={group.calls} pending={message.pending} awaitingResponse={message.pending && index === groups.length - 1} onOpenResearch={onOpenResearch} />)
+  const last = groups.at(-1)
+  // Only a confirmed SDK end_turn or a settled history turn can end the process.
+  // A tool result followed by more text may still be another progress update.
+  const settled = !message.pending || last?.type === 'text' && last.final
+  if (!settled || !groups.some((group) => group.type === 'tools')) return rendered
+  const answerIndex = last?.type === 'text' ? groups.length - 1 : groups.length
+  return <>{process(rendered.slice(0, answerIndex))}{rendered.slice(answerIndex)}</>
+}
+
+function Composer({
+  draft, onDraft, onSend, onCancel, sending, disabled, composerContext, composerPlaceholder = '继续追问，或补充你掌握的线索…',
+  notice, focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, onSteer,
+}: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'composerPlaceholder' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty' | 'onSteer'>) {
+  const [staged, setStaged] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const overLimit = Array.from(draft.trim()).length > 1000
+  const canSubmit = !disabled && !sendBlocked && !overLimit && (draft.trim().length > 0 || canSendEmpty)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (focusKey && !disabled) textarea.current?.focus() }, [focusKey, disabled])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!disabled && !overLimit && draft.trim()) onSend(draft)
+    if (!canSubmit) return
+    if (sending) {
+      if (onSteer && !staged && draft.trim()) { setStaged(draft.trim()); onDraft('') }
+    } else onSend(draft)
+  }
+
+  async function guide() {
+    if (!staged || !onSteer || submitting) return
+    setSubmitting(true)
+    try { if (await onSteer(staged)) setStaged('') } finally { setSubmitting(false) }
   }
 
   return <div className="composer-dock">
-    <form className="chat-width composer" onSubmit={submit}>
+    {notice && <div className="chat-width composer-notice">{notice}</div>}
+    {composerContext && <div className="chat-width">{composerContext}</div>}
+    {staged && <div className="chat-width steering-draft" aria-label="待发送的引导消息">
+      <span className="steering-draft-text">{staged}</span>
+      <span className="steering-status">未发送</span>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled || submitting} onClick={() => void guide()}>{submitting ? '提交中…' : sending ? '引导' : '发送'}</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={submitting || !!draft} onClick={() => { onDraft(staged); setStaged(''); textarea.current?.focus() }}>编辑</Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="删除待发送消息" disabled={submitting} onClick={() => setStaged('')}><X /></Button>
+    </div>}
+    <form className="chat-width composer" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
       <InputGroup className="composer-group">
         <InputGroupTextarea
+          ref={textarea}
           aria-label="经营问题"
           aria-invalid={overLimit || undefined}
           value={draft}
-          placeholder="继续追问，或补充你掌握的线索…"
+          placeholder={sending && onSteer ? '补充要求，按 Enter 暂存后点击「引导」发送…' : composerPlaceholder}
           rows={1}
           disabled={disabled}
           onChange={(event) => onDraft(event.target.value)}
@@ -141,11 +236,15 @@ function Composer({ draft, onDraft, onSend, onCancel, sending, disabled }: Pick<
             }
           }}
         />
-        <InputGroupAddon align="block-end" className="composer-actions">
-          <span className="keyboard-hint">Enter 发送 <span aria-hidden="true">·</span> Shift + Enter 换行</span>
+        {composerAttachments && <InputGroupAddon align="block-start" className="composer-attachments">{composerAttachments}</InputGroupAddon>}
+        <InputGroupAddon align="block-end" className="composer-actions" onClick={(event) => {
+          if (event.target === event.currentTarget) textarea.current?.focus()
+        }}>
+          {composerActions}
+          {sending && onSteer && <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!canSubmit || !draft.trim() || !!staged}>暂存引导</InputGroupButton>}
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
-          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" disabled={disabled || overLimit || !draft.trim()}>
+          </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" title="Enter 发送，Shift + Enter 换行" disabled={!canSubmit}>
             {sending ? <LoaderCircle size={19} className="spinner" aria-hidden="true" /> : <ArrowUp size={20} aria-hidden="true" />}
           </InputGroupButton>}
         </InputGroupAddon>

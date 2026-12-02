@@ -1,30 +1,45 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, utilityProcess, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { DataCommand, Reply, Request, WorkerValue } from './protocol.js'
+import type { ChatSnapshot } from './chat-contract.js'
+import type { AttachmentRecord } from './attachment-contract.js'
+import { attachmentCommandSchema } from './attachment-contract.js'
+import { cellValueSchema, chatSendOptionsSchema, dataContextSchema, rangeAddressSchema, sheetFiltersSchema } from './context-contract.js'
+import { taskCommandSchema } from './task-service.mjs'
+import { systemProxyEnvironment } from './network-environment.mjs'
+import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from './artifact-contract.js'
+import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
+import { isPlaywrightSource, sourceLabels } from './research-sources.js'
+import { openResearchBrowser } from './research-browser.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
 let window: BrowserWindow | undefined
 let worker: ReturnType<typeof utilityProcess.fork> | undefined
+let quitting = false
+let workerEnvironment: NodeJS.ProcessEnv | undefined
 const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject: (error: Error) => void }>()
 
 const id = z.string().min(1).max(128)
 const sheetRef = z.object({ fileId: id, sheetId: id })
-const rangeAddress = z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,6}(?::[A-Z]{1,3}[1-9]\d{0,6})?$/i)
-const contextSchema = sheetRef.extend({ range: rangeAddress.optional() }).optional()
+const rangeAddress = rangeAddressSchema
+const cellValue = cellValueSchema
+const sheetFilters = sheetFiltersSchema.optional()
 const sheetOptions = z.object({ sheetId: id, headerRow: z.number().int().min(1).max(1_048_576) })
 const dataRequest = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('saveSheet'), input: sheetRef.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/), edits: z.array(z.object({ row: z.number().int().positive(), columnId: z.string().regex(/^[A-Z]{1,3}$/), value: cellValue })).min(1).max(1000) }) }),
   z.object({ method: z.literal('pickWorkbook') }),
   z.object({ method: z.literal('listWorkbooks') }),
   z.object({ method: z.literal('previewSheet'), input: sheetOptions.extend({ previewId: id }) }),
   z.object({ method: z.literal('commitImport'), input: z.object({ previewId: id, sheets: z.array(sheetOptions).min(1).max(256) }) }),
   z.object({ method: z.literal('discardPreview'), input: z.object({ previewId: id }) }),
   z.object({ method: z.literal('readSheetPage'), input: sheetRef.extend({
-    offset: z.number().int().min(0).max(1_048_575), limit: z.number().int().min(1).max(200),
+    includeSummary: z.boolean().optional(), filters: sheetFilters, offset: z.number().int().min(0).max(1_048_575), limit: z.number().int().min(1).max(200),
   }) }),
   z.object({ method: z.literal('readRange'), input: sheetRef.extend({ range: rangeAddress }) }),
 ])
@@ -34,8 +49,17 @@ function startWorker() {
   const runner = utilityProcess.fork(resolve(root, 'desktop-dist/worker.mjs'), [profile], {
     cwd: profile,
     serviceName: '店知 Agent',
+    env: workerEnvironment,
   })
   runner.on('message', (reply: Reply) => {
+    if ('taskEvent' in reply) {
+      if (window && !window.isDestroyed()) window.webContents.send('task:event', reply.taskEvent)
+      return
+    }
+    if ('notification' in reply) {
+      showTaskNotification(runner, reply)
+      return
+    }
     if ('event' in reply) {
       if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event)
       return
@@ -52,6 +76,48 @@ function startWorker() {
     pending.clear()
   })
   return runner
+}
+
+async function resolveWorkerEnvironment() {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    const routes = await Promise.race([
+      Promise.all([
+        session.defaultSession.resolveProxy('https://api.anthropic.com/api/web/domain_info?domain=example.com'),
+        session.defaultSession.resolveProxy('https://example.com/'),
+        session.defaultSession.resolveProxy(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/'),
+      ]),
+      new Promise<undefined>((resolve) => { timeout = setTimeout(() => resolve(undefined), 3_000) }),
+    ])
+    if (routes) return { ...process.env, ...systemProxyEnvironment(process.env, { preflight: routes[0], publicWeb: routes[1], model: routes[2] }) }
+  } catch { /* An unavailable system proxy resolver does not prevent local features. */ }
+  finally { clearTimeout(timeout) }
+  return { ...process.env }
+}
+
+function showTaskNotification(runner: ReturnType<typeof utilityProcess.fork>, reply: Extract<Reply, { notificationId: string }>) {
+  let settled = false
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const finish = (error?: string) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timeout)
+    if (worker === runner) runner.postMessage({ action: 'notificationResult', id: reply.notificationId, error })
+  }
+  try {
+    if (!Notification.isSupported()) { finish('当前系统不支持桌面通知，请在定时任务中查看执行结果。'); return }
+    const notification = new Notification({ title: reply.notification.title, body: reply.notification.body })
+    notification.once('show', () => finish())
+    notification.once('failed', (_event, error) => finish(error || '系统未能显示桌面通知。'))
+    notification.on('click', () => {
+      if (!window || window.isDestroyed()) createWindow()
+      if (window?.isMinimized()) window.restore()
+      window?.show()
+      window?.focus()
+    })
+    timeout = setTimeout(() => finish('系统未确认通知显示，请在定时任务中查看执行结果。'), 8_000)
+    notification.show()
+  } catch (error) { finish(error instanceof Error ? error.message : '桌面通知发送失败。') }
 }
 
 function callWorker(request: Request) {
@@ -100,6 +166,72 @@ async function handleDataRequest(event: IpcMainInvokeEvent, input: unknown) {
   }
 }
 
+async function handleAttachmentRequest(event: IpcMainInvokeEvent, input: unknown) {
+  const owner = senderWindow(event)
+  const command = attachmentCommandSchema.parse(input)
+  if (command.method === 'save' || command.method === 'copyImage') {
+    const preview = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'preview', id: command.id } })
+    if (typeof preview !== 'string') throw new Error('图片已不可用，请重新添加。')
+    if (command.method === 'copyImage') { copyImage(preview); return }
+    const record = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'get', id: command.id } }) as AttachmentRecord
+    const picked = await dialog.showSaveDialog(owner, { title: '下载图片', defaultPath: basename(record.name) })
+    if (picked.canceled || !picked.filePath) return false
+    const data = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(preview)
+    if (!data) throw new Error('图片格式无效，无法下载。')
+    await writeFile(picked.filePath, Buffer.from(data[1], 'base64'))
+    return true
+  }
+  if (command.method !== 'pick') return callWorker({ id: randomUUID(), action: 'attachment', command })
+  const picked = await dialog.showOpenDialog(owner, {
+    title: '添加图片或 Excel', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: '图片与 Excel', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'xlsx'] }],
+  })
+  if (picked.canceled) return []
+  if (picked.filePaths.length > 12) throw new Error('每次最多添加 12 个附件。')
+  const records: AttachmentRecord[] = []
+  try {
+    // Read one bounded file at a time; a multi-selection never creates an unbounded IPC payload.
+    for (const path of picked.filePaths) {
+      const value = await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'addFile', path } })
+      records.push(value as AttachmentRecord)
+    }
+    return records
+  } catch (error) {
+    for (const record of records) await callWorker({ id: randomUUID(), action: 'attachment', command: { method: 'remove', id: record.id } }).catch(() => undefined)
+    throw error
+  }
+}
+
+function copyImage(dataUrl: string) {
+  const image = nativeImage.createFromDataURL(dataUrl)
+  if (image.isEmpty()) throw new Error('图片无法解码，未能复制。')
+  clipboard.writeImage(image)
+}
+
+async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) {
+  const owner = senderWindow(event)
+  const command = artifactCommandSchema.parse(input)
+  if (command.method === 'copyImage') {
+    const preview = await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'preview', id: command.id } }) as ArtifactPreview | null
+    if (!preview) throw new Error('图片已不可用，请重新生成。')
+    copyImage(preview.dataUrl)
+    return
+  }
+  if (!['open', 'reveal', 'save'].includes(command.method)) return callWorker({ id: randomUUID(), action: 'artifact', command })
+  if (!('id' in command)) throw new Error('产物编号无效。')
+  const resolved = await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'resolvePath', id: command.id } }) as { path: string; artifact: OutputArtifact }
+  if (command.method === 'reveal') { shell.showItemInFolder(resolved.path); return }
+  if (command.method === 'open') {
+    const error = await shell.openPath(resolved.path)
+    if (error) throw new Error('无法打开文件：' + error)
+    return
+  }
+  const picked = await dialog.showSaveDialog(owner, { title: resolved.artifact.kind === 'image' ? '下载图片' : '保存助手生成的文件', defaultPath: basename(resolved.artifact.name) })
+  if (picked.canceled || !picked.filePath) return false
+  await callWorker({ id: randomUUID(), action: 'artifact', command: { method: 'copyTo', id: command.id, path: picked.filePath } })
+  return true
+}
+
 function createWindow() {
   window = new BrowserWindow({
     title: '店知',
@@ -114,8 +246,11 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  const openLink = (url: string) => {
+    try { if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url) } catch { /* Invalid URLs are ignored. */ }
+  }
+  window.webContents.setWindowOpenHandler(({ url }) => { openLink(url); return { action: 'deny' } })
+  window.webContents.on('will-navigate', (event, url) => { event.preventDefault(); openLink(url) })
   window.on('closed', () => { window = undefined })
   void window.loadFile(page)
 }
@@ -127,16 +262,66 @@ if (!app.requestSingleInstanceLock()) {
     if (window?.isMinimized()) window.restore()
     window?.focus()
   })
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     const profile = app.getPath('userData')
     mkdirSync(profile, { recursive: true })
     for (const file of [resolve(profile, '.env'), ...(!app.isPackaged ? [resolve(root, '.env')] : [])]) {
       if (existsSync(file)) process.loadEnvFile(file)
     }
+    workerEnvironment = await resolveWorkerEnvironment()
     Menu.setApplicationMenu(null)
+    app.setAppUserModelId('com.shop-assistent.desktop')
     ipcMain.handle('data:request', handleDataRequest)
+    ipcMain.handle('attachment:request', handleAttachmentRequest)
+    ipcMain.handle('artifact:request', handleArtifactRequest)
+    ipcMain.handle('research:request', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'research', command: researchCommandSchema.parse(input) })
+    })
+    ipcMain.handle('research:browser', async (event, target: unknown) => {
+      senderWindow(event)
+      const input = typeof target === 'string' ? { page: target } : target
+      const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
+      if (isPlaywrightSource(source)) {
+        if (page === 'extension') throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
+        await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
+        return
+      }
+      // Setup pages must remain accessible even when the bridge needs an update.
+      await openResearchBrowser(app.getPath('userData'), page, source)
+    })
+    ipcMain.handle('task:request', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'task', command: taskCommandSchema.parse(input) })
+    })
+    ipcMain.handle('chat:pickWorkspace', async (event) => {
+      const owner = senderWindow(event)
+      const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
+      if (snapshot.current) throw new Error('对话开始后不能更改工作目录，请新建对话。')
+      const selected = snapshot.workspaces.find((item) => item.id === snapshot.draftWorkspaceId)
+      const picked = await dialog.showOpenDialog(owner, {
+        title: '选择新对话的工作文件夹', defaultPath: selected?.path,
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (picked.canceled || !picked.filePaths[0]) return null
+      return callWorker({ id: randomUUID(), action: 'addWorkspace', path: picked.filePaths[0] })
+    })
+    for (const action of ['selectWorkspace', 'openConversation'] as const) {
+      ipcMain.handle(`chat:${action}`, (event, targetId: unknown) => {
+        senderWindow(event)
+        const target = z.string().min(1).max(128).parse(targetId)
+        return callWorker(action === 'selectWorkspace'
+          ? { id: randomUUID(), action, workspaceId: target }
+          : { id: randomUUID(), action, conversationId: target })
+      })
+    }
+    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
+        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message) })
+    })
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
-      ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown) => {
+      ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {
         senderWindow(event)
         const id = randomUUID()
         if (action === 'history' || action === 'reset') return callWorker({ id, action })
@@ -144,14 +329,32 @@ if (!app.requestSingleInstanceLock()) {
         if (action === 'cancel') return callWorker({ id, action, runId })
         if (typeof message !== 'string') throw new Error('无效的消息')
         const text = message.trim()
-        if (!text || Array.from(text).length > 1000 || text.includes('\0')) throw new Error('问题长度应为 1 至 1000 字')
-        const context = contextSchema.safeParse(dataContext)
+        const options = chatSendOptionsSchema.optional().safeParse(sendOptions)
+        if (!options.success) throw new Error('引用或附件无效，请重新选择。')
+        if (Array.from(text).length > 1000 || text.includes('\0')) throw new Error('问题不能超过 1000 字。')
+        const context = dataContextSchema.optional().safeParse(dataContext)
         if (!context.success) throw new Error('数据选区无效。')
-        return callWorker({ id, action, runId, message: text, context: context.data })
+        if (!text && !context.data && !options.data?.references?.length && !options.data?.attachmentIds?.length) throw new Error('请填写问题或添加附件、数据引用。')
+        return callWorker({ id, action, runId, message: text || '请分析附上的图片、文件或数据。', context: context.data, options: options.data })
       })
     }
     createWindow()
+    // Restore scheduling even when the user never opens the task page.
+    void callWorker({ id: randomUUID(), action: 'history' }).catch((error) => {
+      console.error('本地服务启动失败：', error instanceof Error ? error.message : '未知错误')
+    })
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('before-quit', () => worker?.kill())
+  app.on('before-quit', (event) => {
+    if (!worker || quitting) return
+    event.preventDefault()
+    quitting = true
+    // Let the worker abort the SDK tree before terminating the worker itself.
+    const fallback = setTimeout(() => { worker?.kill(); app.quit() }, 10_000)
+    void callWorker({ id: randomUUID(), action: 'shutdown' }).catch(() => undefined).finally(() => {
+      clearTimeout(fallback)
+      worker?.kill()
+      app.quit()
+    })
+  })
 }

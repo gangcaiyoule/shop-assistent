@@ -1,43 +1,108 @@
-import { useMemo } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Info, MessageCircle, Table2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverAction, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { errorMessage } from '@/lib/errors'
 import type { ChartComparison, ChartPayload, Period, RangeRef } from '../../../../desktop/data-contract'
 import {
-  buildChartModel, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
+  buildChartModel, chartPanelModels, formatChange, formatPercentChange, formatValue, isFiniteNumber, periodDates, type ChartModel,
 } from './chart-model'
-import { ChartPlot } from './chart-plot'
+import { ChartPlot, type ChartSelectionAnchor } from './chart-plot'
+import { chartReference, chartReferenceTsv, type ChartSelection, type SeriesVisibility } from './chart-selection'
+import { ChartLegend } from './chart-legend'
+import type { ChartReference } from '../../../../desktop/context-contract'
 import './chart-workspace.css'
 
 export type ChartWorkspaceProps = {
   payload: ChartPayload | null
+  active?: boolean
+  isStale?: boolean
   sourceQuestion?: string
   resolveSource: (ref: RangeRef) => { fileName: string; sheetName: string } | undefined
   onLocateSource: (ref: RangeRef) => void
   onGoToData: () => void
+  headerActions?: ReactNode
+  onAskAssistant?: (reference: ChartReference) => void
+  charts?: { chart: ChartPayload; question?: string }[]
+  onChooseChart?: (chartId: string) => void
 }
+const allVisible: SeriesVisibility = {}
 
-function PlotCard({ model, comparison }: { model: ChartModel; comparison?: ChartComparison }) {
-  const first = model.categories[0]
-  const last = model.categories.at(-1)
-  let coordinates = `按${model.xLabel}查看`
-  if (model.dateAxis) coordinates = first === last ? first : `${first} 至 ${last}`
+function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssistant, visibility, onVisibilityChange, active }: {
+  model: ChartModel; comparison?: ChartComparison; selection: ChartSelection | null
+  onSelect: (selection: ChartSelection | null) => void; reference: ChartReference | null
+  onAskAssistant?: ChartWorkspaceProps['onAskAssistant']
+  visibility: SeriesVisibility; onVisibilityChange: (visibility: SeriesVisibility) => void
+  active: boolean
+}) {
+  const frame = useRef<HTMLDivElement>(null)
+  const [anchor, setAnchor] = useState<ChartSelectionAnchor | null>(null)
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null)
+  const ownSelection = selection && (!selection.panelId || selection.panelId === model.panelId)
+  const hasVisibleSeries = model.series.some((series) => visibility[series.index] !== false)
+  useEffect(() => { if (!active) { setActionsOpen(false); setHelpOpen(false) } }, [active])
+  useEffect(() => {
+    const scroll = frame.current?.closest('.dianzhi-chart-scroll')
+    const dismiss = () => setActionsOpen(false)
+    scroll?.addEventListener('scroll', dismiss, { passive: true })
+    return () => scroll?.removeEventListener('scroll', dismiss)
+  }, [])
+  function select(value: ChartSelection | null) {
+    setActionsOpen(Boolean(value)); setNotice(null); onSelect(value)
+  }
+  async function copySelection() {
+    if (!reference || copying) return
+    setCopying(true)
+    try {
+      await navigator.clipboard.writeText(chartReferenceTsv(reference))
+      setNotice({ text: `已复制 ${reference.rows.length} 行 × ${reference.columns.length} 列` })
+      setActionsOpen(false)
+    } catch (error) { setNotice({ text: errorMessage(error, '复制失败，请重试。'), error: true }) }
+    finally { setCopying(false) }
+  }
   return <figure className="dianzhi-chart-card dianzhi-chart-figure">
-    <div className="dianzhi-chart-figure-heading">
-      <div>
-        <h2>{model.yLabel}</h2>
-        <p>{coordinates}</p>
-      </div>
-      {model.series.length > 1 && <ul className="dianzhi-chart-legend" aria-label="图例">
-        {model.series.map((series, index) => <li key={index}>
-          <span aria-hidden="true" style={{ backgroundColor: series.color }} />
-          {series.name}
-        </li>)}
-      </ul>}
+    {model.panels.length > 1 && <h2 className="dianzhi-chart-panel-title">{model.panels.find((panel) => panel.id === model.panelId)?.title || model.yLabel}</h2>}
+    <div className="dianzhi-chart-tools">
+      <ChartLegend model={model} visibility={visibility} onChange={onVisibilityChange} />
+      <span className="dianzhi-chart-unit">{model.unit ? `单位：${model.unit}` : '单位见坐标轴'}</span>
     </div>
-    <ChartPlot model={model} comparison={comparison} />
+    {!hasVisibleSeries && <p className="chart-hidden-note" role="status">所有系列已隐藏，点击“显示全部”恢复。</p>}
+    <div className="dianzhi-chart-plot-frame" ref={frame}>
+      <ChartPlot model={model} comparison={comparison} selection={selection} onSelect={select} visibility={visibility}
+        onSelectionAnchorChange={(next) => setAnchor((previous) => previous?.x === next?.x && previous?.y === next?.y ? previous : next)} />
+      <Popover open={Boolean(active && actionsOpen && ownSelection && anchor && hasVisibleSeries)} onOpenChange={setActionsOpen}>
+        <PopoverAnchor virtualRef={{ current: { getBoundingClientRect: () => {
+          const bounds = frame.current?.getBoundingClientRect()
+          return new DOMRect((bounds?.left ?? 0) + (anchor?.x ?? 0), (bounds?.top ?? 0) + (anchor?.y ?? 0), 0, 0)
+        } } }} />
+        <PopoverContent layout="list" className="chart-selection-actions" role="toolbar" aria-orientation="vertical" aria-label="图表选区操作" side="top" align="end" sideOffset={12}
+          collisionBoundary={frame.current} collisionPadding={8}
+          onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={() => select(null)}
+          onInteractOutside={(event) => { if (frame.current?.contains(event.target as Node)) event.preventDefault() }}>
+          {onAskAssistant && <PopoverAction icon={<MessageCircle />} label="询问助手" disabled={!reference} onClick={() => {
+            if (reference) { onAskAssistant(reference); setActionsOpen(false) }
+          }} />}
+          <PopoverAction icon={<Copy />} label={copying ? '复制中…' : '复制'} disabled={!reference || copying} onClick={() => void copySelection()} />
+          <PopoverAction icon={<X />} label="清除选区" aria-label="清除图表选区" onClick={() => select(null)} />
+        </PopoverContent>
+      </Popover>
+    </div>
     <figcaption className="dianzhi-chart-caption">
-      <span><Info size={14} aria-hidden="true" />按{model.xLabel}展示{model.yLabel}</span>
-      {model.hasGaps && <span>缺少数值的位置留空</span>}
+      <span className="dianzhi-chart-status" role={notice?.error ? 'alert' : 'status'} data-error={notice?.error || undefined}>
+        {notice && !notice.error ? <Check size={14} aria-hidden="true" /> : <MousePointer2 size={14} aria-hidden="true" />}
+        <span>{notice?.text ?? (ownSelection ? reference?.label ?? '该选区没有可引用的可见数据，或已超过 2,000 条；请调整系列或缩小范围。' : model.hasGaps ? '缺少数值的位置留空，点击数据点或拖选区间' : '点击数据点或拖选区间')}</span>
+        {ownSelection && <Button type="button" variant="ghost" size="icon-xs" aria-label="取消图表选择" onClick={() => select(null)}><X /></Button>}
+      </span>
+      <Popover open={active && helpOpen} onOpenChange={setHelpOpen}><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-xs" aria-label="图表操作说明"><Info /></Button></PopoverTrigger>
+        <PopoverContent align="end" aria-label="图表操作说明"><PopoverHeader><PopoverTitle>选择图表数据</PopoverTitle></PopoverHeader>
+          <p>点击图例可隐藏或恢复系列；点击数据点或拖选区间后，可询问助手或复制数据。</p><p>方向键选择，Shift 扩选，Esc 取消选择。</p>
+        </PopoverContent></Popover>
     </figcaption>
   </figure>
 }
@@ -91,67 +156,97 @@ function ComparisonCard({ comparison, unit }: { comparison: ChartComparison; uni
   </section>
 }
 
-function SourceCard({ sources, metricLabel, resolveSource, onLocateSource }: {
+function SourcePopover({ sources, metricLabel, scope, resolveSource, onLocateSource, active }: {
+  scope?: string
   sources: RangeRef[]
   metricLabel?: string
   resolveSource: ChartWorkspaceProps['resolveSource']
   onLocateSource: ChartWorkspaceProps['onLocateSource']
+  active: boolean
 }) {
-  return <section className="dianzhi-chart-card dianzhi-chart-sidecard" aria-label="数据来源">
-    <h2>数据来源</h2>
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (!active) setOpen(false) }, [active])
+  return <Popover open={active && open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm"><FileSpreadsheet data-icon="inline-start" />数据来源<ChevronDown data-icon="inline-end" /></Button></PopoverTrigger>
+    <PopoverContent layout="list" className="dianzhi-chart-source-popover" align="end" aria-label="数据来源详情">
+    <PopoverHeader><PopoverTitle>数据来源</PopoverTitle>
+      <PopoverDescription>统计口径：{scope || '历史图表未记录筛选条件，请重新生成以确认范围。'}</PopoverDescription>
+    </PopoverHeader>
     {sources.length === 0 ? <p className="dianzhi-chart-source-empty">暂无可回查的数据范围。</p>
       : <ul className="dianzhi-chart-sources">
         {sources.map((ref, index) => {
           const source = resolveSource(ref)
           return <li key={index}>
-            <span className="dianzhi-chart-source-name"><FileSpreadsheet size={16} aria-hidden="true" /><strong>{source?.fileName || '原工作簿'}</strong></span>
-            <span className="dianzhi-chart-source-detail">{source?.sheetName ? `${source.sheetName} · ` : ''}{ref.range}</span>
-            {metricLabel && <span className="dianzhi-chart-source-detail">指标列：{metricLabel}</span>}
-            <Button type="button" variant="outline" className="dianzhi-chart-locate"
-              aria-label={sources.length > 1 ? `在原表中定位 ${source?.sheetName || ''} ${ref.range}` : undefined}
-              onClick={() => onLocateSource(ref)}>
-              <Table2 aria-hidden="true" />
-              <span>在原表中定位</span>
-              <ArrowRight aria-hidden="true" />
-            </Button>
+            <PopoverAction icon={<FileSpreadsheet />} label={source?.fileName || '原工作簿'} trailing={<ArrowRight />}
+              description={`${source?.sheetName ? source.sheetName + ' · ' : ''}${ref.range || '整张工作表'} · 在原表中定位`}
+              onClick={() => { setOpen(false); onLocateSource(ref) }} />
           </li>
         })}
       </ul>}
-  </section>
+    {metricLabel && <p className="dianzhi-chart-source-detail">指标：{metricLabel}</p>}
+    </PopoverContent>
+  </Popover>
 }
 
-export function ChartWorkspace({ payload, sourceQuestion, resolveSource, onLocateSource, onGoToData }: ChartWorkspaceProps) {
+export function ChartWorkspace({ payload: initialPayload, active = true, sourceQuestion: initialQuestion, isStale, resolveSource, onLocateSource, onGoToData, headerActions, onAskAssistant, charts = [], onChooseChart }: ChartWorkspaceProps) {
+  const chartSelectId = useId()
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  useEffect(() => { setChosenId(null) }, [initialPayload?.chartId])
+  const library = [...new Map([...charts, ...(initialPayload ? [{ chart: initialPayload, question: initialQuestion }] : [])].map((entry) => [entry.chart.chartId, entry])).values()]
+  const chosen = chosenId ? library.find((entry) => entry.chart.chartId === chosenId) : undefined
+  const payload = chosen?.chart ?? initialPayload ?? library.at(-1)?.chart ?? null
+  const sourceQuestion = chosen?.question ?? initialQuestion ?? library.at(-1)?.question
+  const [visibilityByChart, setVisibilityByChart] = useState<Record<string, SeriesVisibility>>({})
+  const visibility = payload ? visibilityByChart[payload.chartId] ?? allVisible : allVisible
+  const scroll = useRef<HTMLDivElement>(null)
+  useEffect(() => { scroll.current?.scrollTo({ top: 0 }) }, [payload?.chartId])
   const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
+  const [selected, setSelected] = useState<{ chartId: string; value: ChartSelection | null } | null>(null)
+  const selection = selected?.chartId === payload?.chartId ? selected?.value ?? null : null
+  const reference = useMemo(() => payload && model && typeof model !== 'string' && selection ? chartReference(payload, model, selection, visibility) : null, [payload, model, selection, visibility])
+  const chooseChart = (id: string) => { if (id) { setChosenId(id); onChooseChart?.(id) } }
+  const validModel = model && typeof model !== 'string' ? model : null
+  const coordinates = validModel ? validModel.dateAxis
+    ? `${validModel.categories[0]} 至 ${validModel.categories.at(-1)}` : `按${validModel.xLabel}汇总` : ''
   return <section className="dianzhi-chart-workspace" aria-label="分析图表">
-    <header className="dianzhi-chart-header"><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</header>
-    <div className="dianzhi-chart-scroll">
+    <header className="dianzhi-chart-header"><span><ChartNoAxesCombined size={18} aria-hidden="true" />分析图表</span><div className="dianzhi-chart-header-actions">{library.length > 0 && <span>会话图表 · {library.length} 张</span>}{headerActions}</div></header>
+    <div className="dianzhi-chart-scroll" ref={scroll}>
       {!payload
         ? <div className="dianzhi-chart-empty">
           <div className="dianzhi-chart-empty-icon"><ChartNoAxesCombined size={24} aria-hidden="true" /></div>
           <h1>还没有分析图表</h1>
-          <p>在经营数据中选一段表格，再请助手绘制图表。</p>
+          <p>这里展示可交互的图表。图片和文件在原聊天或任务记录中查看。你可以基于原表或图表底表，请助手生成交互图表。</p>
           <Button type="button" variant="outline" onClick={onGoToData}>前往经营数据<ArrowRight aria-hidden="true" /></Button>
         </div>
         : <div className="dianzhi-chart-content">
+          {library.length > 1 && (library.length <= 5 ? <ToggleGroup type="single" value={payload.chartId} onValueChange={chooseChart} size="sm" spacing={1}
+            className="dianzhi-chart-tabs" aria-label="切换会话图表">
+            {library.map(({ chart }) => <ToggleGroupItem key={chart.chartId} value={chart.chartId} title={chart.spec.title} aria-label={`查看图表：${chart.spec.title}`}>
+              {chart.spec.type === 'line' ? <ChartLine aria-hidden="true" /> : <ChartBar aria-hidden="true" />}<span className="truncate">{chart.spec.title}</span>
+            </ToggleGroupItem>)}
+          </ToggleGroup> : <div className="dianzhi-chart-library"><label htmlFor={chartSelectId}>切换会话图表</label><Select value={payload.chartId} onValueChange={chooseChart}><SelectTrigger id={chartSelectId} className="w-full"><SelectValue placeholder="选择图表" /></SelectTrigger><SelectContent><SelectGroup>{library.map(({ chart }, index) => <SelectItem key={chart.chartId} value={chart.chartId}>{index + 1}. {chart.spec.title}</SelectItem>)}</SelectGroup></SelectContent></Select></div>)}
+          {payload && <>
           <div className="dianzhi-chart-intro">
-            <h1>{model && typeof model !== 'string' ? model.title : payload.spec.title.trim() || '查询图表'}</h1>
-            {sourceQuestion && <p><MessageCircle size={15} aria-hidden="true" /><span>来自提问「{sourceQuestion}」</span></p>}
+            <div className="dianzhi-chart-title-group"><h1>{validModel ? validModel.title : payload.spec.title.trim() || '查询图表'}</h1>
+              {validModel && <p>{coordinates}<span aria-hidden="true">·</span>{validModel.yLabel}</p>}
+            </div>
+            <SourcePopover key={payload.chartId} sources={payload.result.sources} scope={payload.result.scope}
+              metricLabel={validModel?.yLabel} resolveSource={resolveSource} onLocateSource={onLocateSource} active={active} />
           </div>
+          {isStale && <p className="sheet-stale-notice" role="status">源数据已更新，当前图表为历史结果。请返回经营数据重新生成图表和分析。</p>}
           <div className="dianzhi-chart-grid">
-            {model && typeof model !== 'string' ? <PlotCard model={model} comparison={payload.comparison} />
+            {model && typeof model !== 'string' ? <div className="dianzhi-chart-panels">{chartPanelModels(model).map((panel) => <PlotCard key={`${payload.chartId}:${panel.panelId}`} model={panel} comparison={payload.comparison} selection={selection}
+              visibility={visibility} onVisibilityChange={(next) => setVisibilityByChart((previous) => ({ ...previous, [payload.chartId]: next }))}
+              onSelect={(value) => setSelected({ chartId: payload.chartId, value })} reference={reference} onAskAssistant={onAskAssistant} active={active} />)}</div>
               : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
                 <div className="dianzhi-chart-empty-icon"><CircleAlert size={23} aria-hidden="true" /></div>
                 <h2>无法显示图表</h2>
                 <p>{model || '暂时没有可绘制的数据。'}</p>
               </div>}
-            <aside className="dianzhi-chart-aside">
-              {payload.comparison && <ComparisonCard comparison={payload.comparison}
-                unit={payload.comparison.unit || (model && typeof model !== 'string' ? model.unit : '')} />}
-              <SourceCard sources={payload.result.sources}
-                metricLabel={payload.result.columns.find((column) => column.key === payload.spec.yKey)?.label}
-                resolveSource={resolveSource} onLocateSource={onLocateSource} />
-            </aside>
           </div>
+          {payload.comparison && <ComparisonCard comparison={payload.comparison} unit={payload.comparison.unit || validModel?.unit || ''} />}
+          {sourceQuestion && <p className="dianzhi-chart-question" title={sourceQuestion}><MessageCircle size={13} aria-hidden="true" /><span>来自提问：{sourceQuestion}</span></p>}
+          </>}
         </div>}
     </div>
   </section>

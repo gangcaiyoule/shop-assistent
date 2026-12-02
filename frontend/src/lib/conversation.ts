@@ -1,5 +1,8 @@
-import type { ToolCall } from '../../../desktop/protocol'
+import type { AssistantPart, ToolCall, SteeringMessage } from '../../../desktop/protocol'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
+import type { AttachmentRecord } from '../../../desktop/attachment-contract'
+import type { ChatSendOptions } from '../../../desktop/context-contract'
+import type { OutputArtifact } from '../../../desktop/artifact-contract'
 
 export type { ToolCall } from '../../../desktop/protocol'
 
@@ -12,4 +15,9 @@ export type ChatMessage = {
   pending?: boolean
   context?: DataContext
   charts?: ChartPayload[]
+  parts?: AssistantPart[]
+  options?: ChatSendOptions
+  attachments?: AttachmentRecord[]
+  artifacts?: OutputArtifact[]
+  steering?: SteeringMessage[]
 }
