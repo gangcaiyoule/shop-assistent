@@ -44,11 +44,13 @@ type DiagnosisChatProps = {
   canSendEmpty?: boolean
   renderMessageAttachments?: (message: ChatMessage) => ReactNode
   renderMessageArtifacts?: (message: ChatMessage) => ReactNode
+  renderChannelRecoveries?: (message: ChatMessage) => ReactNode
+  channelDock?: ReactNode
 }
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, composerPlaceholder, notice,
-  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, onOpenResearch, onSteer,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, renderChannelRecoveries, channelDock, onOpenResearch, onSteer,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -76,6 +78,7 @@ export function DiagnosisChat({
                   <ChatTurn message={message} question={question?.role === 'user' ? question.text : undefined} onRetry={retry} disabled={disabled} onOpenResearch={onOpenResearch}
                     attachments={renderMessageAttachments?.(message)}
                     artifacts={renderMessageArtifacts?.(message)}
+                    recoveries={renderChannelRecoveries?.(message)}
                     contextLabel={message.context && describeContext?.(message.context)}
                     onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, question?.role === 'user' ? question.text : undefined) : undefined} />
                 </MessageScrollerItem>
@@ -88,12 +91,13 @@ export function DiagnosisChat({
         </MessageScrollerButton>}
       </MessageScroller>
     </MessageScrollerProvider>
+    {channelDock && <div className="chat-width channel-dock-slot">{channelDock}</div>}
     <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} onSteer={onSteer} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
       focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
   </main></ToolTraceProvider>
 }
 
-function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, onOpenResearch }: {
+function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLabel, attachments, artifacts, recoveries, onOpenResearch }: {
   message: ChatMessage
   question?: string
   onRetry?: () => void
@@ -103,6 +107,7 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
   contextLabel?: string
   attachments?: ReactNode
   artifacts?: ReactNode
+  recoveries?: ReactNode
 }) {
   if (message.role === 'user') {
     return <Message align="end" className="question-message" role="group" aria-label="你的提问">
@@ -121,6 +126,7 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} onOpenResearch={onOpenResearch} />
+      {recoveries}
       {message.steering?.filter((entry) => entry.status !== 'received').map((entry) => <p key={entry.id} className="steering-status" role="status">
         {entry.status === 'queued' ? '等待接入' : '未接入'}：{entry.text}{entry.error && `（${entry.error}）`}
       </p>)}

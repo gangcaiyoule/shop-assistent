@@ -332,11 +332,12 @@ test('cancelling an in-flight request publishes no late result and releases the 
   assert.equal(next.sourceResults[0].items.length, 1)
 })
 
-test('login and evidence opening refuse an old shared daemon before browser commands can auto-restart it', async (t) => {
+test('login can open recovery Chrome without touching an old shared daemon; evidence still requires a live bridge', async (t) => {
   const { profile } = await fixture(t)
   let stale = false
   let browserCalls = 0
-  const service = createResearchService(profile, { searchInterval: 0, run: async (args) => {
+  let recoveryOpened = 0
+  const service = createResearchService(profile, { searchInterval: 0, openBrowser: async () => { recoveryOpened++ }, run: async (args) => {
     if (args[0] === 'profile') return { daemonRunning: true, daemonStale: stale, profiles: [{ contextId: 'owned-browser', connected: true }] }
     if (args[0] === 'browser') { browserCalls++; return {} }
     return noteRows()
@@ -344,7 +345,8 @@ test('login and evidence opening refuse an old shared daemon before browser comm
   const found = await service.execute(searchInput, signal())
   const refId = found.sourceResults[0].items[0].refId
   stale = true
-  await assert.rejects(service.command({ method: 'login' }), (error) => error.code === 'NEED_SETUP')
+  await service.command({ method: 'login' })
+  assert.equal(recoveryOpened, 1)
   await assert.rejects(service.command({ method: 'openReference', refId }), (error) => error.code === 'NEED_SETUP')
   assert.equal(browserCalls, 0)
 })

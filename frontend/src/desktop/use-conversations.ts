@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatEvent, DesktopAPI, DesktopChat } from '../../../desktop/protocol'
 import type { ChatSnapshot } from '../../../desktop/chat-contract'
+import type { ChannelRecovery, ChannelResponse } from '../../../desktop/channel-recovery.mjs'
 import { applyEvent as applyTurnEvent } from '../../../desktop/protocol'
 import type { DataContext } from '../../../desktop/data-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
@@ -12,8 +13,8 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 
 function messagesOf(snapshot: ChatSnapshot): ChatMessage[] {
   return (snapshot.current?.turns ?? []).flatMap<ChatMessage>((turn, index) => [
-    { id: `question-${snapshot.current!.id}-${index}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
-    { id: `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering },
+    { id: `question-${turn.runId ?? `${snapshot.current!.id}-${index}`}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
+    { id: turn.runId ?? `answer-${snapshot.current!.id}-${index}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering, channelRecoveries: turn.channelRecoveries },
   ])
 }
 function failure(error: unknown, fallback: string) {
@@ -72,7 +73,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
       run.accepted = true
       run.waitingAcceptance?.(true)
       run.waitingAcceptance = undefined
-      run.messages = run.messages.map(message => message.id === `question-${id}` ? { ...message, attachments: event.attachments, options: event.options ?? message.options } : message)
+      run.messages = run.messages.map(message => message.id === `question-${id}` ? { ...message, text: event.text ?? message.text, attachments: event.attachments, options: event.options ?? message.options } : message)
       if (currentRun() === run) {
         setDraft(current => current.trim() === run.submittedText.trim() ? '' : current)
         callbacksRef.current.onAccepted?.(id)
@@ -90,6 +91,11 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
         selected.current = next
         setSnapshot(next)
       }
+      publish(run)
+    } else if (event.type === 'channel_recovery') {
+      // The card may live on an earlier message of this run; otherwise it belongs to the current answer.
+      const holder = run.messages.find(message => message.channelRecoveries?.some(card => card.id === event.card.id))?.id ?? id
+      run.messages = run.messages.map(message => message.id === holder ? applyEvent(message, event) : message)
       publish(run)
     } else updateAnswer(id, message => applyEvent(message, event))
   }), [api])
@@ -113,7 +119,8 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     }
   }
 
-  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[], onAcceptance?: (accepted: boolean) => void) {
+  async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[],
+    onAcceptance?: (accepted: boolean) => void, transport?: (id: string) => Promise<void>) {
     const hasInputs = !!context || !!options?.references?.length || !!options?.attachmentIds?.length
     const text = message.trim() || (hasInputs ? '请分析附上的图片、文件或数据。' : '')
     if (!text || currentRun() || transition.current || restoring || historyError || !snapshot) { onAcceptance?.(false); return false }
@@ -128,7 +135,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     ]
     publish(run)
     let errorText: string | undefined
-    try { await api.send(id, text, context, options) } catch (error) {
+    try { await (transport ? transport(id) : api.send(id, text, context, options)) } catch (error) {
       errorText = failure(error, '执行失败')
       updateAnswer(id, (message) => ({ ...message, error: errorText }))
     } finally {
@@ -183,11 +190,32 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   const sending = Boolean(currentRun())
   const runningConversationIds = [...runs.current.values()].flatMap(run => run.conversationId ? [run.conversationId] : [])
 
+  async function respondChannel(card: ChannelRecovery, choice: ChannelResponse['choice'], note: string) {
+    if (!snapshot?.current) return false
+    const base = { conversationId: snapshot.current.id, cardId: card.id, responseId: crypto.randomUUID(), choice, note }
+    setActionError(null)
+    const run = currentRun()
+    try {
+      if (run) {
+        if (run.steeringBusy) return false
+        run.steeringBusy = true
+        try { await api.respondChannel({ ...base, mode: 'steer', runId: run.id }) } finally { run.steeringBusy = false }
+        return true
+      }
+      if (transition.current || restoring || historyError) return false
+      return await send('处理渠道回复并继续原任务。', undefined, undefined, undefined, undefined,
+        (runId) => api.respondChannel({ ...base, mode: 'followup', runId }))
+    } catch (error) {
+      setActionError(failure(error, '渠道回复未发送，请重试。'))
+      return false
+    }
+  }
+
   const workspace = snapshot?.workspaces.find((item) => item.id === (snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId))
   return {
     draft, setDraft, snapshot, workspace, messages, sending, runningConversationIds, restoring: restoring || [...runs.current.values()].some(run => !run.accepted), historyError, actionError,
     isDraft: !snapshot?.current && !messages.length && !sending,
-    send, cancel, steer,
+    send, cancel, steer, respondChannel,
     reset: () => control(() => api.reset(), true),
     open: (id: string) => control(() => api.openConversation(id), true),
     selectWorkspace: (id: string) => control(() => api.selectWorkspace(id)),
@@ -204,7 +232,8 @@ function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
     charts: [...(message.charts ?? [])],
     artifacts: [...(message.artifacts ?? [])],
     steering: message.steering?.map((entry) => ({ ...entry })),
+    channelRecoveries: message.channelRecoveries?.map((card) => structuredClone(card)),
   }
   applyTurnEvent(turn, event)
-  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering }
+  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering, channelRecoveries: turn.channelRecoveries }
 }

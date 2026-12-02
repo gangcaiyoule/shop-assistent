@@ -10,6 +10,8 @@ export type ResearchChannel = {
   kinds?: ('note' | 'product' | 'video')[]
   backend?: 'opencli' | 'playwright'
   message: string; profileId?: string; checkedAt?: string; lastSuccessAt?: string; retryAfter?: string
+  loginCheckedAt?: string
+  browserConnected?: boolean
 }
 export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean; connectionMessage?: string }
 export type ResearchItem = {
@@ -54,6 +56,7 @@ export const researchInputSchema = z.object({
 export type ResearchInput = z.infer<typeof researchInputSchema>
 export const researchCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('status') }),
+  z.object({ method: z.literal('check'), source: z.enum(connectedResearchSources) }),
   z.object({ method: z.literal('prepare'), source: z.enum(connectedResearchSources).optional() }),
   z.object({ method: z.literal('updateService') }),
   z.object({ method: z.literal('bind'), profileId: z.string().min(1).max(200), source: z.enum(connectedResearchSources).default('xiaohongshu') }),
@@ -65,6 +68,7 @@ export type ResearchCommand = z.infer<typeof researchCommandSchema>
 export type ResearchCommandInput = z.input<typeof researchCommandSchema>
 export type DesktopResearch = {
   status(): Promise<ResearchStatus>
+  check(source: ConnectedResearchSource): Promise<ResearchStatus>
   prepare(source?: ConnectedResearchSource): Promise<ResearchStatus>
   updateService(): Promise<ResearchStatus>
   bind(profileId: string, source?: ConnectedResearchSource): Promise<ResearchStatus>

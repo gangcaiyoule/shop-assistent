@@ -11,6 +11,7 @@ const api: DesktopAPI = {
   send: (runId, message, context, options) => ipcRenderer.invoke('chat:send', runId, message, context, options),
   cancel: (runId) => ipcRenderer.invoke('chat:cancel', runId),
   steer: (runId, messageId, message) => ipcRenderer.invoke('chat:steer', runId, messageId, message),
+  respondChannel: (input) => ipcRenderer.invoke('chat:channelResponse', input),
   onEvent(listener) {
     const receive = (_event: Electron.IpcRendererEvent, runId: string, event: ChatEvent) => listener(runId, event)
     ipcRenderer.on('chat:event', receive)
@@ -28,6 +29,7 @@ const api: DesktopAPI = {
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
+    check: (source) => ipcRenderer.invoke('research:request', { method: 'check', source }),
     prepare: (source) => ipcRenderer.invoke('research:request', { method: 'prepare', source }),
     updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),
     bind: (profileId, source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'bind', profileId, source }),

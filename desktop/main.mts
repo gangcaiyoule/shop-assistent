@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { channelResponseSchema } from './channel-recovery.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
@@ -282,11 +283,11 @@ if (!app.requestSingleInstanceLock()) {
       senderWindow(event)
       const input = typeof target === 'string' ? { page: target } : target
       const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
-      if (isPlaywrightSource(source)) {
-        if (page === 'extension') throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
+      if (page === 'login') {
         await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
         return
       }
+      if (isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
       // Setup pages must remain accessible even when the bridge needs an update.
       await openResearchBrowser(app.getPath('userData'), page, source)
     })
@@ -319,6 +320,10 @@ if (!app.requestSingleInstanceLock()) {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
         message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message) })
+    })
+    ipcMain.handle('chat:channelResponse', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'channelResponse', input: channelResponseSchema.parse(input) })
     })
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
       ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {

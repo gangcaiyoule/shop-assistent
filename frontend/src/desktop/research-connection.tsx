@@ -9,30 +9,31 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const stateLabels: Record<ResearchState, string> = {
-  not_configured: '待连接', unknown: '浏览器已连接，登录待确认', ready: '可用', needs_login: '需要登录',
+  not_configured: '待连接', unknown: '登录状态待检查', ready: '可用', needs_login: '需要登录',
   verification_required: '需要验证', rate_limited: '暂时限流', unavailable: '暂不可用',
 }
 
-export function ResearchConnection({ api, disabled }: { api?: DesktopResearch; disabled?: boolean }) {
+export function ResearchConnection({ api, disabled, source, label = '调研渠道' }: { api?: DesktopResearch; disabled?: boolean; source?: ConnectedResearchSource; label?: string }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   if (!api) return null
-  return <ResearchConnectionPopover api={api} open={open} onOpenChange={setOpen} anchorRef={trigger}>
-    <PopoverTrigger asChild><Button ref={trigger} type="button" variant="ghost" size="sm" className="research-trigger" aria-label="调研渠道" disabled={disabled}>
-      <Telescope data-icon="inline-start" />调研渠道<ChevronDown className="research-caret" />
+  return <ResearchConnectionPopover api={api} open={open} onOpenChange={setOpen} anchorRef={trigger} initialSource={source}>
+    <PopoverTrigger asChild><Button ref={trigger} type="button" variant="ghost" size="sm" className="research-trigger" aria-label={label} disabled={disabled}>
+      <Telescope data-icon="inline-start" />{label}<ChevronDown className="research-caret" />
     </Button></PopoverTrigger>
   </ResearchConnectionPopover>
 }
 
-export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, children }: {
+export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, children, initialSource }: {
   api: DesktopResearch
   open: boolean
   onOpenChange: (open: boolean) => void
   anchorRef: RefObject<HTMLButtonElement | null>
   children?: ReactNode
+  initialSource?: ConnectedResearchSource
 }) {
   const [status, setStatus] = useState<ResearchStatus | null>(null)
-  const [source, setSource] = useState<ConnectedResearchSource>('xiaohongshu')
+  const [source, setSource] = useState<ConnectedResearchSource>(initialSource ?? 'xiaohongshu')
   const [chosenProfiles, setChosenProfiles] = useState<Partial<Record<ConnectedResearchSource, string>>>({})
   const [pending, setPending] = useState<'detect' | 'action' | null>(null)
   const [error, setError] = useState<{ message: string; detectionTimeout: boolean } | null>(null)
@@ -56,7 +57,6 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
     busy.current = true
     setPending(kind)
     setError(null)
-    if (kind === 'detect') setStatus(null)
     try {
       const result = await operation()
       if (result) setStatus(result)
@@ -83,11 +83,11 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
   const channel = status?.channels.find((entry) => entry.source === source)
   const profiles = status?.profiles.filter((entry) => entry.connected) ?? []
   const bound = channel?.profileId
-  const boundOnline = directBrowser ? !!bound : profiles.some((entry) => entry.id === bound)
+  const boundOnline = channel?.browserConnected ?? (directBrowser ? !!bound : profiles.some((entry) => entry.id === bound))
   const detecting = pending === 'detect'
   const firstSetup = channel?.state === 'not_configured' && !bound && (directBrowser || !profiles.length)
-  const label = error ? (error.detectionTimeout ? '浏览器检测超时' : '操作未完成')
-    : detecting ? '正在检测' : stale ? '连接服务待更新' : directBrowser && channel?.state === 'unknown' ? '会话已保存，登录待确认' : channel ? stateLabels[channel.state] : '待检测'
+  const label = error ? (error.detectionTimeout ? '检测超时' : '操作未完成')
+    : detecting ? '正在检测' : stale ? '连接服务待更新' : bound && !boundOnline ? '浏览器未连接' : channel ? stateLabels[channel.state] : '待检测'
   const warning = Boolean(error || stale || ['needs_login', 'verification_required', 'rate_limited', 'unavailable'].includes(channel?.state ?? ''))
   const profile = profiles.find((entry) => entry.id === chosenProfiles[source])
     ?? profiles.find((entry) => entry.id === bound)
@@ -100,12 +100,12 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
         <SelectContent><SelectGroup>{profiles.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.label} · {entry.id.slice(-8)}</SelectItem>)}</SelectGroup></SelectContent>
       </Select>
     </Field>}
-    <PopoverAction icon={<Plug />} label="连接此浏览器" description={profile ? `${profile.label} · ${profile.id.slice(-8)}` : '请先选择浏览器'}
+    {profile && profile.id === bound ? <p className="research-note">当前浏览器：{profile.label}</p> : <PopoverAction icon={<Plug />} label={bound ? '更换浏览器' : '连接此浏览器'} description={profile ? profile.label : '请先选择浏览器'}
       disabled={!!pending || !profile || profile.id === bound} trailing={profile && profile.id === bound ? <Check /> : undefined}
-      onClick={() => { if (profile) void perform(() => api.bind(profile.id, source)) }} />
+      onClick={() => { if (profile) void perform(() => api.bind(profile.id, source)) }} />}
   </div>
   const openBrowser = <PopoverAction icon={<Monitor />} label="打开专用浏览器" description={`前往${sourceLabel}登录或完成验证`}
-    trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => directBrowser ? api.login(source) : api.openBrowser('login', source))} />
+    trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.login(source))} />
 
   return <Popover open={open} onOpenChange={onOpenChange}>
     <PopoverAnchor virtualRef={anchor} />
@@ -136,7 +136,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
             </Select>
             <span aria-hidden="true">·</span><span role="status" data-warning={warning || undefined}>{label}</span>
           </div>
-          <CollapsibleTrigger className="research-guide-trigger">首次连接指南</CollapsibleTrigger>
+          <CollapsibleTrigger className="research-guide-trigger">连接帮助</CollapsibleTrigger>
         </div>
         <CollapsibleContent>
           <p className="research-note">{directBrowser ? `打开${sourceLabel}专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。` : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
@@ -148,19 +148,21 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
       {stale && <PopoverAction icon={<RotateCw />} label="更新连接服务" disabled={!!pending}
         description="更新会短暂断开其他应用的浏览器连接，请等其他 OpenCLI 任务结束后操作" onClick={() => void perform(() => api.updateService())} />}
       {!error && channel && !stale && (bound || channel.state !== 'not_configured') && <p className="research-note">{channel.message}</p>}
+      {bound && <p className="research-note">{boundOnline ? '浏览器已连接' : directBrowser ? '会话已保存，浏览器尚未打开' : '原绑定浏览器未连接，请先打开原浏览器'}{channel?.lastSuccessAt && ` · 最近查询成功：${new Date(channel.lastSuccessAt).toLocaleString('zh-CN')}`}</p>}
       {!directBrowser && status?.connectionMessage && <p className="research-note">{status.connectionMessage}</p>}
       {channel?.retryAfter && <p className="research-note">请在 {new Date(channel.retryAfter).toLocaleString('zh-CN')} 后重试。</p>}
-      <PopoverAction icon={detecting ? <LoaderCircle className="animate-spin" /> : <RotateCw />} label="重新检测" disabled={!!pending}
-        description={detecting ? '正在检查专用浏览器连接' : '确认专用浏览器已打开，再试一次'}
-        onClick={() => void perform(() => api.prepare(source), 'detect')} />
-      {boundOnline ? <PopoverAction icon={<Monitor />} label="登录或处理验证" description={`在已连接的浏览器中打开${sourceLabel}`}
+      {bound && boundOnline && <PopoverAction icon={detecting ? <LoaderCircle className="animate-spin" /> : <RotateCw />} label="检查登录状态" disabled={!!pending}
+        description="在当前绑定的浏览器中检查平台登录，不执行调研"
+        onClick={() => void perform(() => api.check(source), 'detect')} />}
+      {(!bound || !boundOnline) && !directBrowser && <PopoverAction icon={<RotateCw />} label="刷新浏览器连接" disabled={!!pending}
+        description="刷新扩展连接，不检查平台登录" onClick={() => void perform(() => api.prepare(source), 'detect')} />}
+      {boundOnline ? <PopoverAction icon={<Monitor />} label={`打开${sourceLabel}登录`} description="使用当前绑定的浏览器完成登录或验证"
         trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.login(source))} /> : openBrowser}
       {!bound && picker}
       {bound && <Collapsible open={manageOpen} onOpenChange={setManageOpen}>
         <CollapsibleTrigger className="research-manage">管理连接<ChevronDown size={14} /></CollapsibleTrigger>
         <CollapsibleContent>
           {picker}
-          {boundOnline && !directBrowser && openBrowser}
           <PopoverAction icon={<Unplug />} label="断开渠道" description={`仅断开${sourceLabel}，保留浏览器登录资料`} disabled={!!pending} onClick={() => void perform(() => api.disconnect(source))} />
         </CollapsibleContent>
       </Collapsible>}

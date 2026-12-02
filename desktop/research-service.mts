@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { checkResearchAuth, type AuthState } from './research-auth.mjs'
+import { openResearchBrowser } from './research-browser.mjs'
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -42,7 +44,7 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime } = {}) {
   const runtime = createOpenCliRuntime(profile)
   const browser = options.browser ?? createResearchPlaywright(profile)
   const xianyuBrowser = options.xianyuBrowser ?? createResearchPlaywright(profile, { source: 'xianyu' })
@@ -77,6 +79,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
           const entry = record(entries[source])
           const channel = channelStates[source]
           if (typeof entry.profileId === 'string' && entry.profileId.length > 0 && entry.profileId.length <= 200) channel.profileId = entry.profileId
+          if (typeof entry.lastSuccessAt === 'string' && Number.isFinite(Date.parse(entry.lastSuccessAt))) channel.lastSuccessAt = entry.lastSuccessAt
           if (typeof entry.retryAfter === 'string' && Date.parse(entry.retryAfter) > now()) channel.retryAfter = entry.retryAfter
           if (channel.profileId) {
             channel.state = channel.retryAfter ? 'rate_limited' : 'unknown'
@@ -108,16 +111,21 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     for (const source of connectedResearchSources) {
       const channel = channelStates[source]
       if (isPlaywrightSource(source)) {
+        channel.browserConnected = browserFor(source).connected()
         if (!channel.profileId) Object.assign(channel, { state: 'not_configured', message: '打开' + sourceLabels[source] + '专用浏览器，由本人登录；会话保存在本机。' })
         else if (!browserFor(source).connected() && !['needs_login', 'verification_required', 'rate_limited'].includes(channel.state)) Object.assign(channel, { state: 'unknown', message: '已保存' + sourceLabels[source] + '连接；查询时会重开专用浏览器并确认会话。' })
       } else if (connection.daemonStale) {
+        channel.browserConnected = false
         Object.assign(channel, { state: 'not_configured', message: '浏览器连接服务需要更新。安装扩展和打开浏览器仍可继续，连接前请点击“更新连接服务”。' })
       } else if (!channel.profileId) {
+        channel.browserConnected = false
         Object.assign(channel, { state: 'not_configured', message: '请先选择并连接浏览器，再由本人登录' + sourceLabels[source] + '。' })
       } else if (!connection.profiles.some((entry) => entry.id === channel.profileId && entry.connected)) {
+        channel.browserConnected = false
         Object.assign(channel, { state: 'not_configured', message: '所选浏览器未连接，请打开专用浏览器并刷新。' })
-      } else if (channel.state === 'not_configured') {
-        Object.assign(channel, { state: channel.retryAfter && Date.parse(channel.retryAfter) > now() ? 'rate_limited' : 'unknown', message: '浏览器已连接，登录状态将在查询时确认。' })
+      } else {
+        channel.browserConnected = true
+        if (channel.state === 'not_configured') Object.assign(channel, { state: channel.retryAfter && Date.parse(channel.retryAfter) > now() ? 'rate_limited' : 'unknown', message: '浏览器已连接，登录状态可通过检查确认。' })
       }
     }
     return { ...connection, channels: channels() }
@@ -126,7 +134,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     await mkdir(join(profile, 'research'), { recursive: true })
     const temp = statePath + '.tmp'
     await writeFile(temp, JSON.stringify({ version: 2, channels: Object.fromEntries(connectedResearchSources.map((source) => [source, {
-      profileId: channelStates[source].profileId, retryAfter: channelStates[source].retryAfter,
+      profileId: channelStates[source].profileId, retryAfter: channelStates[source].retryAfter, lastSuccessAt: channelStates[source].lastSuccessAt,
     }])) }), { encoding: 'utf8', mode: 0o600 })
     await rename(temp, statePath)
   }
@@ -142,10 +150,36 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     const command = researchCommandSchema.parse(value)
     await load()
     if (command.method === 'status') return status()
-    if (pending || managing) throw new ResearchError('BUSY', '正在调研或更新连接，请等待完成后再更改连接。')
+    if (managing && pending === 0) throw new ResearchError('BUSY', '正在更改浏览器连接，请稍后检查。')
+    let release: (() => void) | undefined
+    if (command.method === 'check' || command.method === 'login') {
+      const previous = queue
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      queue = previous.then(() => gate)
+      pending++
+      await previous
+    } else if (pending || managing) throw new ResearchError('BUSY', '正在调研或更新连接，请等待完成后再更改连接。')
     managing = true
     try {
-      if (command.method === 'prepare') {
+      if (command.method === 'check') {
+        const channel = channelStates[command.source]
+        const binding = channel.profileId
+        if (channel.retryAfter && Date.parse(channel.retryAfter) > now()) return await status()
+        await requireConnection(command.source)
+        let state: AuthState
+        try { state = await checkResearchAuth(command.source, { run, profileId: binding!, ...(isPlaywrightSource(command.source) ? { browser: browserFor(command.source) } : {}) }) }
+        catch { state = 'unknown' }
+        if (channel.profileId !== binding) throw new ResearchError('NEED_SETUP', '浏览器连接已变更，请重新检查。')
+        const messages: Record<AuthState, string> = {
+          ready: '已确认登录，可继续查询；具体资料能否读取以查询结果为准。',
+          needs_login: '尚未登录，请在当前绑定的浏览器中完成登录。',
+          verification_required: '平台仍要求安全验证，请在当前浏览器中完成。',
+          rate_limited: '平台暂时限制访问，请稍后再试。',
+          unknown: '暂时无法确认登录状态，可以检查浏览器后重试，或尝试查询。',
+        }
+        Object.assign(channel, { state, message: messages[state], loginCheckedAt: new Date(now()).toISOString() })
+        if (state === 'rate_limited') { channel.retryAfter = new Date(now() + 60 * 60_000).toISOString(); await saveBinding() }
+      } else if (command.method === 'prepare') {
         if (isPlaywrightSource(command.source)) return await status()
         // Refresh reports a stale service as a recoverable status, not an IPC error.
         if (!(await profiles()).daemonStale) await (options.prepare ?? runtime.prepare)()
@@ -172,6 +206,18 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
           channel.profileId = command.source === 'xianyu' ? XIANYU_PROFILE_ID : SUNING_PROFILE_ID
           await saveBinding()
         } else {
+          const connection = await profiles().catch(() => undefined)
+          const online = !connection?.daemonStale && connection?.profiles.some((entry) => entry.id === channel.profileId && entry.connected)
+          if (!channel.profileId || !online) {
+            // Opening a recovery browser cannot require the broken bridge it repairs.
+            // Keep the old binding: a different extension profile requires explicit selection.
+            await (options.openBrowser ?? openResearchBrowser)(profile, 'login', command.source)
+            const current = await status()
+            const opened = current.channels.find((entry) => entry.source === command.source)!
+            opened.message = connection?.daemonStale ? '已打开专用浏览器。连接服务需要更新，请在连接设置中更新后刷新。'
+              : '已打开专用浏览器。请确认扩展已启用，再刷新浏览器连接；若原连接未恢复，在管理连接中选择并连接当前浏览器。'
+            return current
+          }
           await requireConnection(command.source)
           // Opens a page only on an explicit UI action; it does not type credentials or wait for login.
           await run(['browser', '--session', 'shop-research-login-' + command.source, '--window', 'foreground', 'open', researchLoginUrls[command.source]], { profileId: channel.profileId, source: command.source, timeout: 20_000 })
@@ -185,7 +231,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         else await run(['browser', '--session', 'shop-research-evidence-' + saved.source, '--window', 'foreground', 'open', saved.url], { profileId: saved.profileId, source: saved.source, timeout: 20_000 })
       }
       return await status()
-    } finally { managing = false }
+    } finally { managing = false; if (release) { pending--; release() } }
   }
   function failState(source: ConnectedResearchSource, error: ResearchError) {
     const channel = channelStates[source]
@@ -372,6 +418,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
           if (source !== 'bilibili' && (input.page !== undefined || input.language !== undefined || input.parentCommentId !== undefined || input.subtitleOffset !== undefined)) throw new ResearchError('BAD_INPUT', '分P、字幕语言和父评论参数仅用于B站。')
           const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
+          await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })
         } catch (error) {
           if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')

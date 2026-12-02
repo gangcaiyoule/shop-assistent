@@ -8,6 +8,7 @@ import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAtta
 import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
+import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
 
 export type ToolCall = {
   call_id: string
@@ -22,6 +23,7 @@ export type SteeringMessage = { id: string; text: string; status: 'queued' | 're
 export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
+  runId?: string
   question: string
   answer: string
   tools: ToolCall[]
@@ -34,6 +36,7 @@ export type Turn = {
   attachments?: AttachmentRecord[]
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
+  channelRecoveries?: ChannelRecovery[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -42,9 +45,10 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
   | { type: 'conversation_started'; conversation: ConversationSummary }
-  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions }
+  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions; text?: string }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
   | { type: 'steering'; message: SteeringMessage }
+  | { type: 'channel_recovery'; card: ChannelRecovery }
 
 export type DesktopChat = {
   history(): Promise<ChatSnapshot>
@@ -55,6 +59,7 @@ export type DesktopChat = {
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
   steer(runId: string, messageId: string, message: string): Promise<void>
+  respondChannel(input: ChannelResponse): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
@@ -81,6 +86,7 @@ export type Request = { id: string } & (
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
   | { action: 'steer'; runId: string; messageId: string; message: string }
+  | { action: 'channelResponse'; input: ChannelResponse }
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
@@ -99,6 +105,13 @@ export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'assistant_final') {
     const last = turn.parts?.at(-1)
     if (last?.type === 'text') last.final = true
+    return
+  }
+  if (event.type === 'channel_recovery') {
+    const cards = turn.channelRecoveries ??= []
+    const index = cards.findIndex((card) => card.id === event.card.id)
+    if (index < 0) cards.push(structuredClone(event.card))
+    else cards[index] = structuredClone(event.card)
     return
   }
   if (event.type === 'steering') {
