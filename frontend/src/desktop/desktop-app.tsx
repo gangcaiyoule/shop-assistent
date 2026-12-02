@@ -28,6 +28,7 @@ import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
 import { ResearchConnection } from './research-connection'
+import { ChannelLoginCard } from './channel-login-card'
 import { ChatComposerMenu } from './chat-composer-menu'
 import './desktop-shell.css'
 
@@ -357,6 +358,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
       return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
     },
+    renderChannelRecoveries: (message: typeof chat.messages[number]) => api.research && message.channelRecoveries?.map((card) =>
+      <ChannelLoginCard key={card.id} card={card} api={api.research!} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />),
   }
 
   const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">
