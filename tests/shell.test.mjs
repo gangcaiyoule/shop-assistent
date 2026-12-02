@@ -12,6 +12,29 @@ const assistant = (id, content, uuid = crypto.randomUUID()) => ({ type: 'assista
 const user = (id, result, failed = false) => ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: result, is_error: failed }] } })
 const stream = (event) => ({ type: 'stream_event', parent_tool_use_id: null, event })
 
+test('only confirmed SDK end_turn marks the answer final, including non-streaming responses', () => {
+  const turn = { question: '', answer: '', tools: [], finished: false }
+  const receive = createSdkEventHandler((event) => applyEvent(turn, event))
+  receive(assistant('progress', [{ type: 'text', text: '继续读取评论。' }]))
+  receive(stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }))
+  assert.equal(turn.parts[0].final, undefined)
+  receive(assistant('progress', [{ type: 'tool_use', id: 'lookup', name: 'Read', input: {} }]))
+  receive(user('lookup', 'evidence'))
+  receive(assistant('answer', [{ type: 'text', text: '证据支持以下结论。' }]))
+  receive(stream({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }))
+  assert.equal(turn.parts.at(-1).final, true)
+  assert.equal(turn.parts[0].final, undefined)
+  const saved = JSON.parse(JSON.stringify(turn))
+  assert.equal(saved.parts.at(-1).final, true)
+
+  const fallback = { question: '', answer: '', tools: [], finished: false }
+  createSdkEventHandler((event) => applyEvent(fallback, event))({
+    ...assistant('complete', [{ type: 'text', text: '完成' }]),
+    message: { id: 'complete', content: [{ type: 'text', text: '完成' }], stop_reason: 'end_turn' },
+  })
+  assert.equal(fallback.parts[0].final, true)
+})
+
 test('SDK text, shell, failure, retry and final answer preserve order without duplicate streamed text', () => {
   const turn = { question: '', answer: '', tools: [], finished: false }
   const receive = createSdkEventHandler((event) => applyEvent(turn, event))

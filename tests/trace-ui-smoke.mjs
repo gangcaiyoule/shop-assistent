@@ -60,7 +60,10 @@ try {
       tools: [{ call_id: 'task-failed', tool: 'Read', input: { file_path: 'C:/fixtures/missing.csv' }, ok: false, result: 'TASK_ERROR_DETAIL' }] }
     const emit = (event) => {
       const turn = active.turn
-      if (event.type === 'assistant_delta') {
+      if (event.type === 'assistant_final') {
+        const last = turn.parts.at(-1)
+        if (last?.type === 'text') last.final = true
+      } else if (event.type === 'assistant_delta') {
         turn.answer += event.text
         const last = turn.parts.at(-1)
         if (last?.type === 'text') last.text += event.text
@@ -122,6 +125,9 @@ try {
   const result = async (id, tool, input, value, ok = true) => emit({ type: 'tool_result', call_id: id, tool, input, result: value, ok })
   const noOverflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
 
+  const processToggle = () => page.locator('[data-process] > [data-slot="trace-collapsible-trigger"]')
+  await expanded(processToggle().first(), false)
+  await processToggle().first().click()
   await expanded(groupToggle('legacy-done'), false)
   await groupToggle('legacy-done').click()
   await rowToggle('legacy-incomplete').waitFor()
@@ -234,8 +240,29 @@ try {
   await result('chart-1', 'Bash', chartInput, 'CHART_CREATED')
   await groupToggle('chart-1').getByText('正在整理结果', { exact: true }).waitFor()
   await emit({ type: 'assistant_delta', text: '\n\n图表已生成，统计范围为上传工作簿中的全部记录。' })
+  assert.equal(await page.locator('[data-process]').count(), 1, 'progress text must not prematurely collapse the active turn')
+  await emit({ type: 'assistant_final' })
+  await expanded(processToggle().last(), false)
+  await group('read-1').waitFor({ state: 'hidden' })
+  assert.ok(await viewport.evaluate((node) => node.scrollTop) <= 5, 'automatic process collapse must preserve a reader at earlier content')
+  await page.getByText('图表已生成，统计范围为上传工作簿中的全部记录。', { exact: true }).waitFor()
+  await processToggle().last().scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(output, 'process-collapsed.png') })
+  await processToggle().last().focus()
+  await page.keyboard.press('Enter')
+  await groupToggle('read-1').waitFor()
+  // Keyboard focus intentionally scrolls the disclosure into view. Return to the
+  // earlier history before checking that the completion refresh preserves it.
+  await viewport.evaluate(async (node) => {
+    await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {})))
+    node.scrollTo({ top: 0, behavior: 'instant' })
+  })
+  await page.mouse.move(viewportBox.x + 20, viewportBox.y + 30)
+  await page.mouse.wheel(0, -2000)
+  await page.waitForFunction(() => document.querySelector('.diagnosis-viewport').scrollTop <= 1)
   await page.evaluate(() => window.traceFixture.finish())
   await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
+  await expanded(processToggle().last(), true)
   await expanded(groupToggle('read-1'), true)
   await expanded(rowToggle('read-1'), true)
   await expanded(rowToggle('closed-failure'), false)
@@ -269,6 +296,8 @@ try {
   await groupToggle('cancelled-call').waitFor()
   await page.getByRole('button', { name: '停止回复', exact: true }).click()
   await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
+  await expanded(processToggle().last(), false)
+  await processToggle().last().click()
   await expanded(groupToggle('cancelled-call'), false)
   assert.equal(await group('cancelled-call').locator('[data-status="running"]').count(), 0)
   console.log('PASS: cancellation settles the group without opening its error output')

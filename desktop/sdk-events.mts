@@ -44,6 +44,8 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
       } else if (part.type === 'content_block_delta' && part.delta.type === 'text_delta') {
         streamedText += part.delta.text
         text(part.delta.text)
+      } else if (part.type === 'message_delta' && part.delta.stop_reason === 'end_turn') {
+        emit({ type: 'assistant_final' })
       }
     } else if (event.type === 'assistant') {
       if (seen.has(event.uuid)) return
@@ -63,6 +65,7 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
           emit({ type: 'tool_start', ...call })
         }
       }
+      if (event.message.stop_reason === 'end_turn') emit({ type: 'assistant_final' })
     } else if (event.type === 'user' && Array.isArray(event.message.content)) {
       const results = event.message.content.filter((block) => block.type === 'tool_result')
       for (const block of results) {
