@@ -29,6 +29,7 @@ const api: DesktopAPI = {
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
+    cancelConnection: (source) => ipcRenderer.invoke('research:request', { method: 'cancelConnection', source }),
     check: (source) => ipcRenderer.invoke('research:request', { method: 'check', source }),
     prepare: (source) => ipcRenderer.invoke('research:request', { method: 'prepare', source }),
     updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),

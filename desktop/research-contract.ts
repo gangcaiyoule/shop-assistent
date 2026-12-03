@@ -8,12 +8,15 @@ export type ResearchProfile = { id: string; label: string; connected: boolean }
 export type ResearchChannel = {
   source: ResearchSource; label: string; implemented: boolean; actions: string[]; state: ResearchState
   kinds?: ('note' | 'product' | 'video')[]
-  backend?: 'opencli' | 'playwright'
+  backend?: 'opencli' | 'playwright' | 'mcp'
   message: string; profileId?: string; checkedAt?: string; lastSuccessAt?: string; retryAfter?: string
   loginCheckedAt?: string
   browserConnected?: boolean
+  loginQrCode?: string
+  loginQrExpiresAt?: string
+  connectionPhase?: string
 }
-export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean; connectionMessage?: string }
+export type ResearchStatus = { channels: ResearchChannel[]; profiles: ResearchProfile[]; daemonRunning: boolean; daemonStale?: boolean; connectionMessage?: string; referenceUrl?: string }
 export type ResearchItem = {
   refId: string; source: ResearchSource; kind: 'note' | 'product' | 'video' | 'comment' | 'subtitle'; title?: string; url: string
   text?: string; author?: string; publishedAt?: string; likes?: string | number
@@ -56,6 +59,7 @@ export const researchInputSchema = z.object({
 export type ResearchInput = z.infer<typeof researchInputSchema>
 export const researchCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('status') }),
+  z.object({ method: z.literal('cancelConnection'), source: z.literal('xiaohongshu') }),
   z.object({ method: z.literal('check'), source: z.enum(connectedResearchSources) }),
   z.object({ method: z.literal('prepare'), source: z.enum(connectedResearchSources).optional() }),
   z.object({ method: z.literal('updateService') }),
@@ -68,6 +72,7 @@ export type ResearchCommand = z.infer<typeof researchCommandSchema>
 export type ResearchCommandInput = z.input<typeof researchCommandSchema>
 export type DesktopResearch = {
   status(): Promise<ResearchStatus>
+  cancelConnection(source: 'xiaohongshu'): Promise<ResearchStatus>
   check(source: ConnectedResearchSource): Promise<ResearchStatus>
   prepare(source?: ConnectedResearchSource): Promise<ResearchStatus>
   updateService(): Promise<ResearchStatus>

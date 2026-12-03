@@ -1,0 +1,7 @@
+Dianzhi includes a modified build of xpzouying/xiaohongshu-mcp v2.8.0,
+source commit 795641f9ef051d8514b0ded54caf5a1658ce01b2 (Apache-2.0).
+
+Build version: v2.8.0-dianzhi.1
+The vendored headless_browser v0.4.0 launcher is modified to disable leakless.
+The upstream dependency's MIT license is in headless-browser.LICENSE.
+The modification and reproducible build instructions are included here.
