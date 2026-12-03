@@ -3,6 +3,17 @@ import type { ChatEvent, DesktopAPI } from './protocol.js'
 import type { TaskEvent } from './task-contract.js'
 
 const api: DesktopAPI = {
+  frame: {
+    minimize: () => ipcRenderer.invoke('frame:request', { method: 'minimize' }),
+    toggleMaximize: () => ipcRenderer.invoke('frame:request', { method: 'toggleMaximize' }),
+    close: () => ipcRenderer.invoke('frame:request', { method: 'close' }),
+    state: () => ipcRenderer.invoke('frame:request', { method: 'state' }),
+    onState(listener) {
+      const receive = (_event: Electron.IpcRendererEvent, state: { maximized: boolean }) => listener(state)
+      ipcRenderer.on('frame:state', receive)
+      return () => ipcRenderer.removeListener('frame:state', receive)
+    },
+  },
   history: () => ipcRenderer.invoke('chat:history'),
   reset: () => ipcRenderer.invoke('chat:reset'),
   pickWorkspace: () => ipcRenderer.invoke('chat:pickWorkspace'),

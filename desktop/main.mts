@@ -235,11 +235,16 @@ async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) 
 
 function createWindow() {
   window = new BrowserWindow({
-    title: '店知',
+    title: 'Lantern',
     width: 1440,
     height: 900,
     minWidth: 640,
     minHeight: 500,
+    // The renderer draws its own title bar, so the frame and the native
+    // caption are both off. Resize borders and snap still come from thickFrame.
+    frame: false,
+    backgroundColor: '#ffffff',
+    show: true,
     webPreferences: {
       preload: resolve(root, 'desktop-dist/preload.cjs'),
       contextIsolation: true,
@@ -247,6 +252,14 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
+  const publishFrameState = () => {
+    if (!window || window.isDestroyed()) return
+    window.webContents.send('frame:state', { maximized: window.isMaximized() })
+  }
+  window.on('maximize', publishFrameState)
+  window.on('unmaximize', publishFrameState)
+  window.on('enter-full-screen', publishFrameState)
+  window.on('leave-full-screen', publishFrameState)
   const openLink = (url: string) => {
     try { if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url) } catch { /* Invalid URLs are ignored. */ }
   }
@@ -275,6 +288,15 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('data:request', handleDataRequest)
     ipcMain.handle('attachment:request', handleAttachmentRequest)
     ipcMain.handle('artifact:request', handleArtifactRequest)
+    ipcMain.handle('frame:request', (event, input: unknown) => {
+      senderWindow(event)
+      const { method } = z.object({ method: z.enum(['state', 'minimize', 'toggleMaximize', 'close']) }).strict().parse(input)
+      if (!window || window.isDestroyed()) return { maximized: false }
+      if (method === 'minimize') window.minimize()
+      else if (method === 'toggleMaximize') { if (window.isMaximized()) window.unmaximize(); else window.maximize() }
+      else if (method === 'close') window.close()
+      return { maximized: window.isMaximized() }
+    })
     ipcMain.handle('research:request', async (event, input: unknown) => {
       senderWindow(event)
       const command = researchCommandSchema.parse(input)

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, MessageCircle, Square, X } from '@/components/icons'
+import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, Square, X } from '@/components/icons'
 import { AssistantMarkdown } from './assistant-markdown'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
-import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
+import { Message, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
@@ -121,8 +121,8 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
 
   return <Message className="assistant-message">
     <div className="assistant-byline">
-      <MessageAvatar className="assistant-avatar"><MessageCircle size={17} aria-hidden="true" /></MessageAvatar>
-      <MessageHeader>店知助手</MessageHeader>
+      <span className="assistant-seal" aria-hidden="true" />
+      <MessageHeader>Lantern 诊断</MessageHeader>
     </div>
     <MessageContent className="assistant-content">
       <AssistantParts message={message} onOpenResearch={onOpenResearch} />
@@ -216,7 +216,6 @@ function Composer({
 
   return <div className="composer-dock">
     {notice && <div className="chat-width composer-notice">{notice}</div>}
-    {composerContext && <div className="chat-width">{composerContext}</div>}
     {staged && <div className="chat-width steering-draft" aria-label="待发送的引导消息">
       <span className="steering-draft-text">{staged}</span>
       <span className="steering-status">未发送</span>
@@ -247,6 +246,7 @@ function Composer({
           if (event.target === event.currentTarget) textarea.current?.focus()
         }}>
           {composerActions}
+          {composerContext}
           {sending && onSteer && <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!canSubmit || !draft.trim() || !!staged}>暂存引导</InputGroupButton>}
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
