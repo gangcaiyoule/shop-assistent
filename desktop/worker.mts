@@ -338,49 +338,58 @@ async function respondChannel(raw: ChannelResponse) {
       if (running && active.get(input.runId) === running && conversation.turns.at(-1) === turn) running.emit?.({ type: 'channel_recovery', card })
       else reply({ runId: input.runId, event: { type: 'channel_recovery', card: structuredClone(card) } })
     }
-    if (input.choice === 'check') {
-      try {
-        const status = await research.command({ method: 'check', source: card.source })
-        const channel = status.channels.find((channel) => channel.source === card.source)!
-        card.state = channel.state; card.message = channel.message
-      } catch (error) {
-        const channel = (await research.status()).channels.find((channel) => channel.source === card.source)
-        card.state = channel?.state === 'not_configured' ? 'not_configured' : 'unknown'
-        card.message = error instanceof Error ? error.message : '检查未完成，请重试。'
-      }
-    } else if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过此渠道。' }
+    // Submission consumes the prompt; authentication is a separate result.
+    // Publish before the browser probe so its queue never keeps the old card open.
+    card.responseId = input.responseId
+    card.submitted = true
+    let deliveryAccepted = false
     publish()
-    // The run may have finished while the browser check was waiting in its queue.
-    if (input.mode === 'steer' && (active.get(input.runId) !== running || running!.controller.signal.aborted)) {
+    try {
       await conversations.save(conversation)
-      throw new Error('检查已完成，但原任务已结束。请再次点击发送以继续。')
-    }
-    if ((await conversations.snapshot()).current?.id !== input.conversationId) throw new Error('当前对话已改变，请回到原对话发送。')
-    const message = channelResponseText(card, input.choice, input.note)
-    const resolved = input.choice === 'skip' || (input.choice === 'check' && card.state === 'ready')
-    if (input.mode === 'steer') {
-      running!.steering.submit(input.responseId, message)
-      card.responseId = input.responseId
-      card.submitted = resolved
-      publish()
-      await conversations.save(conversation)
-    } else {
-      // A deliberate send is required even for a stopped/completed task; no background restart.
-      card.responseId = input.responseId
-      card.submitted = resolved
-      publish()
-      await conversations.save(conversation)
-      if (respondingChannel === responseToken) respondingChannel = undefined
-      try {
-        await send({ id: randomUUID(), action: 'send', runId: input.runId, message,
-          options: { webEnabled: conversation.turns.at(-1)?.options?.webEnabled !== false } })
-      } catch (error) {
-        if (!(await conversations.snapshot()).current?.turns.some((entry) => entry.question === message)) {
-          card.submitted = false
-          await conversations.save(conversation)
+      if (input.choice === 'check') {
+        try {
+          const status = await research.command({ method: 'check', source: card.source })
+          const channel = status.channels.find((channel) => channel.source === card.source)!
+          card.state = channel.state; card.message = channel.message
+        } catch (error) {
+          const channel = (await research.status()).channels.find((channel) => channel.source === card.source)
+          card.state = channel?.state === 'not_configured' ? 'not_configured' : 'unknown'
+          card.message = error instanceof Error ? error.message : '检查未完成，请重试。'
         }
-        throw error
+      } else if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过此渠道。' }
+      publish()
+      // The run may have finished while the browser check was waiting in its queue.
+      if (input.mode === 'steer' && (active.get(input.runId) !== running || running!.controller.signal.aborted)) {
+        throw new Error('检查已完成，但原任务已结束。请再次点击发送以继续。')
       }
+      if ((await conversations.snapshot()).current?.id !== input.conversationId) throw new Error('当前对话已改变，请回到原对话发送。')
+      const message = channelResponseText(card, input.choice, input.note)
+      if (input.mode === 'steer') {
+        running!.steering.submit(input.responseId, message)
+        deliveryAccepted = true
+        await conversations.save(conversation)
+      } else {
+        // A deliberate send is required even for a stopped/completed task; no background restart.
+        await conversations.save(conversation)
+        if (respondingChannel === responseToken) respondingChannel = undefined
+        try {
+          await send({ id: randomUUID(), action: 'send', runId: input.runId, message,
+            options: { webEnabled: conversation.turns.at(-1)?.options?.webEnabled !== false } })
+          deliveryAccepted = true
+        } catch (error) {
+          deliveryAccepted = !!(await conversations.snapshot()).current?.turns.some((entry) => entry.runId === input.runId)
+          throw error
+        }
+      }
+    } catch (error) {
+      // Restore only an undelivered reply, never a failed login check or accepted AI turn.
+      if (!deliveryAccepted) {
+        card.submitted = false
+        card.responseId = undefined
+        publish()
+        await conversations.save(conversation)
+      }
+      throw error
     }
   } finally { if (respondingChannel === responseToken) respondingChannel = undefined }
 }

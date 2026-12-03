@@ -5,7 +5,7 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
-    "test:channel-ux": "tsc -p desktop/tsconfig.json && node --test tests/channel-ux.test.mjs",
+    "test:channel-ux": "tsc -p desktop/tsconfig.json && node --test tests/channel-ux.test.mjs tests/channel-response.test.mjs",
     "test:channel-ux:ui": "node tests/channel-ux-ui-smoke.mjs",
     "test:steering": "tsc -p desktop/tsconfig.json && node --test tests/steering.test.mjs",
     "test:steering:ui": "node tests/steering-ui-smoke.mjs",

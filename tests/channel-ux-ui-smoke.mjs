@@ -33,7 +33,7 @@ try {
     const listeners = new Set()
     let active
     const emit = (id, event) => { for (const listener of listeners) listener(id, structuredClone(event)) }
-    window.channelFixture = { checks: [], logins: [], replies: [], fail: false,
+    window.channelFixture = { checks: [], logins: [], replies: [], fail: false, holdCheck: false, checkState: 'ready',
       finish() { active.turn.finished = true; active.resolve(); active = undefined },
       fresh() {
         const card = { id: crypto.randomUUID(), source: 'xianyu', state: 'needs_login', message: '请登录', request: { action: 'search', query: '咖啡机' } }
@@ -57,7 +57,10 @@ try {
         if (window.channelFixture.fail) throw new Error('模拟回复失败')
         window.channelFixture.replies.push(input)
         const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((entry) => entry.id === input.cardId)
-        if (input.choice === 'check') { card.state = 'ready'; card.message = '已确认登录，可继续查询。' }
+        card.submitted = true
+        emit(input.runId, { type: 'channel_recovery', card })
+        if (window.channelFixture.holdCheck) await new Promise((resolve) => { window.channelFixture.releaseCheck = resolve })
+        if (input.choice === 'check') { card.state = window.channelFixture.checkState; card.message = '检查结果：' + card.state }
         if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过。' }
         card.submitted = true
         emit(input.runId, { type: 'channel_recovery', card })
@@ -145,6 +148,22 @@ try {
   await page.getByRole('button', { name: '停止回复' }).click()
   await page.setViewportSize({ width: 700, height: 800 })
   await page.screenshot({ path: join(output, 'narrow.png') })
+  assert.deepEqual(errors, [])
+
+  // Accepting a reply removes its card before a slow/unsuccessful login check completes.
+  await page.reload()
+  await dock.waitFor()
+  await page.evaluate(() => { window.channelFixture.holdCheck = true; window.channelFixture.checkState = 'needs_login' })
+  await dock.getByRole('tabpanel', { name: 'B站登录卡片' }).getByRole('button', { name: '发送', exact: true }).click()
+  await page.getByText('已回复，助手继续处理', { exact: false }).waitFor()
+  assert.equal(await dock.getByRole('tabpanel', { name: 'B站登录卡片' }).count(), 0)
+  assert.equal(await dock.getByRole('tabpanel', { name: '京东登录卡片' }).count(), 1, 'other pending cards remain available')
+  await page.evaluate(() => window.channelFixture.releaseCheck())
+  await page.getByRole('button', { name: '停止回复' }).waitFor()
+  assert.equal(await dock.getByRole('tabpanel', { name: 'B站登录卡片' }).count(), 0, 'failed login does not restore a consumed prompt')
+  await page.getByRole('button', { name: '停止回复' }).click()
+  await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
+  assert.equal(await dock.getByRole('tabpanel', { name: 'B站登录卡片' }).count(), 0, 'history refresh keeps the submitted card closed')
   assert.deepEqual(errors, [])
 
   // Exercise the exact compiled reader against controlled pages, without real accounts or network.

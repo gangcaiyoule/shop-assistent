@@ -33,7 +33,7 @@ function loginLabel(state: ChannelRecovery['state'], label: string) {
 function summary(state: ChannelRecovery['state']) {
   if (state === 'skipped') return '已跳过，先看其他来源'
   if (state === 'ready') return '已确认登录，助手继续原任务'
-  return '已回复，助手继续处理其他来源'
+  return '已回复，助手继续处理'
 }
 
 /**
