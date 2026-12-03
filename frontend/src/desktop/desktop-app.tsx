@@ -458,7 +458,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           </div>}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
           composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
-            onWebChange={setWebEnabled} disabled={composerToolsDisabled} />}
+            onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />}
           welcome={<Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon"><Store aria-hidden="true" /></EmptyMedia>

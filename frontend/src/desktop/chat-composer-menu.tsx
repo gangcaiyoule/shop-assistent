@@ -6,19 +6,20 @@ import { InputGroupButton } from '@/components/ui/input-group'
 import { ChatAttachmentPicker, type ChatAttachments } from '@/components/workspace/chat-attachments'
 import { ResearchConnectionPopover } from './research-connection'
 
-export function ChatComposerMenu({ attachments, research, webEnabled, onWebChange, disabled }: {
+export function ChatComposerMenu({ attachments, research, webEnabled, onWebChange, disabled, toolsDisabled = disabled }: {
   attachments: ChatAttachments
   research?: DesktopResearch
   webEnabled: boolean
   onWebChange: (enabled: boolean) => void
   disabled: boolean
+  toolsDisabled?: boolean
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const openingResearch = useRef(false)
   const [researchOpen, setResearchOpen] = useState(false)
 
   return <>
-    <ChatAttachmentPicker attachments={attachments} disabled={disabled}>
+    <ChatAttachmentPicker attachments={attachments} disabled={toolsDisabled}>
       {(pick) => <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <InputGroupButton ref={trigger} variant="outline" size="icon-sm" className="composer-menu-trigger"
@@ -32,8 +33,8 @@ export function ChatComposerMenu({ attachments, research, webEnabled, onWebChang
           }
         }}>
           <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={pick}><Paperclip aria-hidden="true" />添加图片或 Excel 附件</DropdownMenuItem>
-            <DropdownMenuCheckboxItem checked={webEnabled} onCheckedChange={onWebChange} onSelect={(event) => event.preventDefault()}>
+            <DropdownMenuItem disabled={toolsDisabled} onSelect={pick}><Paperclip aria-hidden="true" />添加图片或 Excel 附件</DropdownMenuItem>
+            <DropdownMenuCheckboxItem disabled={toolsDisabled} checked={webEnabled} onCheckedChange={onWebChange} onSelect={(event) => event.preventDefault()}>
               <Globe aria-hidden="true" />联网搜索
             </DropdownMenuCheckboxItem>
             {research && <DropdownMenuItem onSelect={() => {
