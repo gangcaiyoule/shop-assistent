@@ -297,9 +297,15 @@ if (!app.requestSingleInstanceLock()) {
       else if (method === 'close') window.close()
       return { maximized: window.isMaximized() }
     })
-    ipcMain.handle('research:request', (event, input: unknown) => {
+    ipcMain.handle('research:request', async (event, input: unknown) => {
       senderWindow(event)
-      return callWorker({ id: randomUUID(), action: 'research', command: researchCommandSchema.parse(input) })
+      const command = researchCommandSchema.parse(input)
+      const result = await callWorker({ id: randomUUID(), action: 'research', command })
+      if (command.method === 'openReference' && result && typeof result === 'object' && 'referenceUrl' in result && typeof result.referenceUrl === 'string') {
+        const url = new URL(result.referenceUrl)
+        if (url.origin === 'https://www.xiaohongshu.com' && /^\/explore\/[a-zA-Z0-9_-]+$/.test(url.pathname) && !url.search) await shell.openExternal(url.href)
+      }
+      return result
     })
     ipcMain.handle('research:browser', async (event, target: unknown) => {
       senderWindow(event)
@@ -309,7 +315,7 @@ if (!app.requestSingleInstanceLock()) {
         await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
         return
       }
-      if (isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
+      if (source === 'xiaohongshu' || isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
       // Setup pages must remain accessible even when the bridge needs an update.
       await openResearchBrowser(app.getPath('userData'), page, source)
     })

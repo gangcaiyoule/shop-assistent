@@ -149,7 +149,7 @@ test('network off, unsupported kind/action and invalid filters do not send platf
 
 test('binding, login and reference invalidation are scoped to Bilibili', async (t) => {
   const { service, calls } = await fixture(t)
-  await service.command({ method: 'bind', source: 'xiaohongshu', profileId: 'browser-b' })
+  await service.command({ method: 'bind', source: 'jd', profileId: 'browser-b' })
   const found = await service.execute(input, signal())
   const refId = found.sourceResults[0].items[0].refId
   await service.command({ method: 'openReference', refId })
@@ -159,7 +159,7 @@ test('binding, login and reference invalidation are scoped to Bilibili', async (
   await service.command({ method: 'disconnect', source: 'bilibili' })
   await assert.rejects(service.command({ method: 'openReference', refId }), { code: 'NOT_FOUND' })
   const states = (await service.execute({ action: 'sources' }, signal())).channels
-  assert.equal(states.find(c => c.source === 'xiaohongshu').profileId, 'browser-b')
+  assert.equal(states.find(c => c.source === 'jd').profileId, 'browser-b')
   assert.equal(states.find(c => c.source === 'bilibili').profileId, undefined)
 })
 
