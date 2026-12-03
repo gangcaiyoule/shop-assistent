@@ -8,7 +8,7 @@
 .generated-image-trigger > span { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--foreground); background: var(--background); font-size: 12px; }
 .generated-image-trigger > span svg { width: 13px; height: 13px; }
 .generated-artifact-image figcaption { max-width: 100%; color: var(--muted-foreground); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.generated-artifact-image figcaption strong { font-weight: 550; overflow-wrap: anywhere; }
+.generated-artifact-image figcaption strong { font-weight: 500; overflow-wrap: anywhere; }
 .generated-artifact-image figcaption > span, .generated-artifact-notice { font-size: 12px; color: var(--muted-foreground); }
 .generated-artifact-viewer[data-slot="sheet-content"] { width: min(940px, 96vw); max-width: 96vw; gap: 0; }
 .generated-artifact-viewer [data-slot="sheet-header"] { padding: 22px 48px 18px 22px; border-bottom: 1px solid var(--border); }

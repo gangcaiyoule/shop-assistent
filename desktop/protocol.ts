@@ -63,7 +63,17 @@ export type DesktopChat = {
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
+export type FrameState = { maximized: boolean }
+
+export type DesktopFrame = {
+  minimize(): Promise<FrameState>
+  toggleMaximize(): Promise<FrameState>
+  close(): Promise<FrameState>
+  state(): Promise<FrameState>
+  onState(listener: (state: FrameState) => void): () => void
+}
+
+export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }

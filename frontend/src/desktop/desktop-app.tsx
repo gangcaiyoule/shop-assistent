@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from '@/components/icons'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, PanelRightClose, PanelRightOpen, SquarePen, X } from '@/components/icons'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import type { OutputArtifact } from '../../../desktop/artifact-contract'
 import type { TaskRun } from '../../../desktop/task-contract'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { appendReference, type ContextReference } from '../../../desktop/context-contract'
@@ -20,8 +19,10 @@ import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
+import heroWordmark from '@/assets/lantern-wordmark-hero.png'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
+import { DesktopTitlebar } from './desktop-titlebar'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
 import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
@@ -39,7 +40,7 @@ const pages = [
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
   { id: 'tasks', label: '定时任务', Icon: CalendarClock },
 ] as const
-const starterQuestions = ['这周哪些商品卖少了？', '帮我整理本周经营周报']
+const starterQuestions = ['这周哪些商品卖少了', '小红书渠道为什么掉了', '整理本周经营周报']
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
 const assistantPanelId = 'desktop-assistant-panel'
@@ -56,7 +57,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const routingTaskChart = useRef(false)
   const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
-  const navigationDefault = windowWidth <= 960 ? 190 : 208
+  const navigationDefault = windowWidth <= 960 ? 200 : 232
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
   const assistant = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', 360)
@@ -371,9 +372,9 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       : undefined,
   }
 
-  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">
+  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="Lantern 诊断">
     <div className="desktop-assistant-heading">
-      <div><h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
+      <div><h2><MessageCircle size={17} aria-hidden="true" />Lantern 诊断</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
       <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
     </div>
     <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
@@ -386,13 +387,21 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
   </section>
 
-  return <ResizablePanelGroup className="desktop-shell" style={{ height: '100dvh' }}
+  // Module pages draw their own header, so the title bar only names the conversation.
+  const documentTitle = page === 'chat' ? chat.snapshot?.current?.title ?? '新对话' : ''
+
+  return <div className="desktop-app">
+  <DesktopTitlebar api={api} title={documentTitle} navigationHidden={navigationHidden}
+    onToggleNavigation={() => setNavigationHidden((hidden) => !hidden)}
+    assistantOpen={assistantOpen}
+    onToggleAssistant={() => { setAssistantOpen((open) => !open); setFocusKey((value) => value + 1) }} />
+  <ResizablePanelGroup className="desktop-shell" style={{ flex: 1, minHeight: 0 }}
     resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={navigation.saveWidth}>
     {!navigationHidden && <><ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
       groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
       <SidebarProvider className="h-full min-h-0" style={{ '--sidebar-width': '100%' } as CSSProperties}>
         <Sidebar collapsible="none" className="desktop-sidebar">
-          <SidebarHeader className="desktop-brand-header"><Brand /><Button type="button" variant="ghost" size="icon-sm" aria-label="收起侧栏" onClick={() => setNavigationHidden(true)}><PanelLeftClose /></Button></SidebarHeader>
+          <SidebarHeader className="desktop-brand-header"><Brand /></SidebarHeader>
           <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
             <SquarePen data-icon="inline-start" />新对话<kbd>Ctrl N</kbd>
           </Button>
@@ -436,36 +445,25 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     </ResizablePanel>
     <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick /></>}
     <ResizablePanel className="desktop-pane" style={{ overflow: 'hidden' }}>
-      {navigationHidden && page !== 'chat' && <div className="desktop-collapsed-navigation"><Button type="button" variant="ghost" size="sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen data-icon="inline-start" />展开侧栏</Button></div>}
       <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
-        <header className="workspace-header">
-          <div className="desktop-chat-heading">
-            {navigationHidden && <Button type="button" variant="ghost" size="icon-sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen /></Button>}
-            <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
-          </div>
-        </header>
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
-          composerContext={workspacePickerProps && <div className="desktop-composer-context">
-            <WorkspacePicker {...workspacePickerProps} compact />
-            {!chatProps.disabled && chat.messages.length === 0 && <div className="desktop-suggestions" role="group" aria-label="示例问题">
-              {starterQuestions.map((question) => <Button key={question} type="button" variant="ghost" size="sm" onClick={() => {
-                chat.setDraft(question)
-                setFocusKey((value) => value + 1)
-              }}>{question}</Button>)}
-            </div>}
-          </div>}
+          composerContext={workspacePickerProps && <div className="composer-context"><WorkspacePicker {...workspacePickerProps} compact /></div>}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
           composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
             onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />}
-          welcome={<Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon"><Store aria-hidden="true" /></EmptyMedia>
-              <EmptyTitle role="heading" aria-level={2}>今天想了解店里的什么情况？</EmptyTitle>
-              <EmptyDescription>我可以帮你看销量、找原因、整理经营周报。</EmptyDescription>
-            </EmptyHeader>
-          </Empty>}
+          welcome={<div className="chat-hero">
+            <img className="chat-hero-mark" src={heroWordmark} alt="Lantern" width={204} height={72} />
+            <h2>今天，店里怎么样？</h2>
+            <p>我能看销量、找原因、整理经营周报，每个结论都会指出依据。</p>
+            {!chatProps.disabled && <div className="chat-starters" role="group" aria-label="示例问题">
+              {starterQuestions.map((question) => <button key={question} type="button" className="chat-starter" onClick={() => {
+                chat.setDraft(question)
+                setFocusKey((value) => value + 1)
+              }}>{question}</button>)}
+            </div>}
+          </div>}
         />
       </div>}
       <div className="desktop-module" hidden={page !== 'data'}><DataWorkspace key={dataEpoch} data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
@@ -494,11 +492,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       </ResizablePanelGroup>
       <Sheet open={dockVisible && assistantOverlay} onOpenChange={setAssistantOpen}>
         <SheetContent className="desktop-assistant-sheet" showCloseButton={false} aria-describedby="desktop-assistant-description">
-          <SheetTitle className="sr-only">店知助手</SheetTitle>
+          <SheetTitle className="sr-only">Lantern 诊断</SheetTitle>
           <SheetDescription id="desktop-assistant-description" className="sr-only">分析已引用的数据，或直接输入经营问题。</SheetDescription>
           {assistantContent}
         </SheetContent>
       </Sheet>
     </ResizablePanel>
   </ResizablePanelGroup>
+  </div>
 }
