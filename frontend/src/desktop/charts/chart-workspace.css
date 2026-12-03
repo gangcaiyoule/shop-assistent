@@ -17,7 +17,7 @@
   padding: 0 28px;
   border-bottom: 1px solid var(--border);
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .dianzhi-chart-header > span { display: flex; align-items: center; gap: 9px; }
 .dianzhi-chart-header svg { color: var(--ink-soft); }
@@ -44,7 +44,7 @@
 .dianzhi-chart-intro > [data-slot="button"] { flex: none; }
 .dianzhi-chart-grid, .dianzhi-chart-panels { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .dianzhi-chart-card { min-width: 0; margin: 0; border: 0; border-radius: 0; background: var(--background); }
-.dianzhi-chart-panel-title { font-size: 15px; font-weight: 650; line-height: 1.5; margin-bottom: 10px; overflow-wrap: anywhere; }
+.dianzhi-chart-panel-title { font-size: 15px; font-weight: 600; line-height: 1.5; margin-bottom: 10px; overflow-wrap: anywhere; }
 .dianzhi-chart-tools { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; }
 .dianzhi-chart-unit { color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
 
@@ -82,12 +82,12 @@
 .dianzhi-chart-source-detail, .dianzhi-chart-source-empty { padding: 4px 9px; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .dianzhi-chart-sidecard { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px 24px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
-.dianzhi-chart-sidecard h2 { grid-column: 1 / -1; font-size: 14px; font-weight: 650; }
+.dianzhi-chart-sidecard h2 { grid-column: 1 / -1; font-size: 14px; font-weight: 600; }
 .dianzhi-chart-period-row, .dianzhi-chart-delta { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
-.dianzhi-chart-period-row strong, .dianzhi-chart-delta strong { color: var(--foreground); font-size: 13px; font-weight: 650; }
+.dianzhi-chart-period-row strong, .dianzhi-chart-delta strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
 .dianzhi-chart-period-track { height: 6px; margin-top: 6px; overflow: hidden; border-radius: 6px; background: var(--muted); }
 .dianzhi-chart-period-track div { height: 100%; border-radius: inherit; background: var(--muted-foreground); }
-.dianzhi-chart-period-track div.is-current { background: var(--send-blue); }
+.dianzhi-chart-period-track div.is-current { background: var(--foreground); }
 .dianzhi-chart-coverage, .dianzhi-chart-comparison-note { margin-top: 4px; color: var(--muted-foreground); font-size: 11px; }
 .dianzhi-chart-delta { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
 .dianzhi-chart-delta strong { display: inline-flex; align-items: center; gap: 4px; }
@@ -97,7 +97,7 @@
 
 .dianzhi-chart-empty { display: grid; justify-items: center; align-content: center; gap: 9px; min-height: min(420px, 65vh); padding: 24px; text-align: center; }
 .dianzhi-chart-empty-icon { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; margin-bottom: 2px; border-radius: 12px; background: var(--muted); color: var(--ink-soft); }
-.dianzhi-chart-empty h1, .dianzhi-chart-empty h2 { font-size: 18px; font-weight: 650; }
+.dianzhi-chart-empty h1, .dianzhi-chart-empty h2 { font-size: 18px; font-weight: 600; }
 .dianzhi-chart-empty p { max-width: 330px; color: var(--muted-foreground); font-size: 13px; }
 .dianzhi-chart-empty button { margin-top: 5px; }
 .dianzhi-chart-invalid { min-height: min(300px, 62vh); }
