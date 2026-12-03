@@ -1,0 +1,15 @@
+Compatibility patch for xpzouying/headless_browser v0.4.0
+Applied through a Go build overlay to the vendored copy only.
+
+--- a/headless_browser.go
++++ b/headless_browser.go
+@@
+-	l := launcher.New().
++	l := launcher.New().Leakless(false).
+ 		Headless(cfg.Headless).
+
+Reason: upstream leakless v0.9.0 locks TCP 127.0.0.1:2978 in an infinite
+retry loop. Windows can reserve that port (for example the 2881-2980 range),
+preventing every browser operation. Dianzhi already owns the MCP process and
+terminates its full process tree on cancellation, disconnect and app shutdown.
+No changes to Windows port exclusions or browser fingerprints are required.

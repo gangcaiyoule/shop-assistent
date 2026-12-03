@@ -9,6 +9,9 @@ files:
   - desktop-dist/**
   - frontend/dist/**
   - package.json
+extraResources:
+  - from: resources/xiaohongshu
+    to: xiaohongshu
 win:
   target: nsis
   signAndEditExecutable: false

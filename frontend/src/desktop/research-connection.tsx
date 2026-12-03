@@ -78,7 +78,18 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
   }, [api, open, perform])
 
   const sourceLabel = sourceLabels[source]
-  const directBrowser = isPlaywrightSource(source)
+  const xhsMcp = source === 'xiaohongshu'
+  useEffect(() => {
+    if (!open || !xhsMcp || pending !== 'action') return
+    let stopped = false, inFlight = false
+    const timer = setInterval(() => {
+      if (inFlight) return
+      inFlight = true
+      void api.status().then(result => { if (!stopped) setStatus(result) }).catch(() => undefined).finally(() => { inFlight = false })
+    }, 1000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [api, open, pending, xhsMcp])
+  const directBrowser = isPlaywrightSource(source) || xhsMcp
   const stale = !directBrowser && status?.daemonStale
   const channel = status?.channels.find((entry) => entry.source === source)
   const profiles = status?.profiles.filter((entry) => entry.connected) ?? []
@@ -87,7 +98,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
   const detecting = pending === 'detect'
   const firstSetup = channel?.state === 'not_configured' && !bound && (directBrowser || !profiles.length)
   const label = error ? (error.detectionTimeout ? '检测超时' : '操作未完成')
-    : detecting ? '正在检测' : stale ? '连接服务待更新' : bound && !boundOnline ? '浏览器未连接' : channel ? stateLabels[channel.state] : '待检测'
+    : detecting ? '正在检测' : pending && xhsMcp ? '正在处理小红书连接…' : stale ? '连接服务待更新' : bound && !boundOnline ? (xhsMcp ? '服务待启动' : '浏览器未连接') : channel ? stateLabels[channel.state] : '待检测'
   const warning = Boolean(error || stale || ['needs_login', 'verification_required', 'rate_limited', 'unavailable'].includes(channel?.state ?? ''))
   const profile = profiles.find((entry) => entry.id === chosenProfiles[source])
     ?? profiles.find((entry) => entry.id === bound)
@@ -104,7 +115,7 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
       disabled={!!pending || !profile || profile.id === bound} trailing={profile && profile.id === bound ? <Check /> : undefined}
       onClick={() => { if (profile) void perform(() => api.bind(profile.id, source)) }} />}
   </div>
-  const openBrowser = <PopoverAction icon={<Monitor />} label="打开专用浏览器" description={`前往${sourceLabel}登录或完成验证`}
+  const openBrowser = <PopoverAction icon={<Monitor />} label={xhsMcp ? '连接并扫码登录' : '打开专用浏览器'} description={xhsMcp ? '启动小红书服务并获取二维码，首次运行需要下载浏览器' : `前往${sourceLabel}登录或完成验证`}
     trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.login(source))} />
 
   return <Popover open={open} onOpenChange={onOpenChange}>
@@ -139,24 +150,34 @@ export function ResearchConnectionPopover({ api, open, onOpenChange, anchorRef, 
           <CollapsibleTrigger className="research-guide-trigger">连接帮助</CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          <p className="research-note">{directBrowser ? `打开${sourceLabel}专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。` : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
-          <p className="research-note">{source === 'bilibili' ? '开启联网后，可以搜索B站视频、读取简介、评论样本和可用字幕。字幕不代表画面理解，评论不代表全部观众。' : source === 'xiaohongshu' ? '开启联网后，可以查询小红书上的探店笔记和评论。' : source === 'xianyu' ? '开启联网后，可以搜索闲鱼商品并读取详情。二手标价需结合成色、型号、运费和自提条件核对；暂不支持评价或留言。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
+          <p className="research-note">{xhsMcp ? '小红书使用独立 MCP 服务，无需浏览器扩展。点击连接后，用小红书 App 扫码；登录资料保存在本机。首次下载专用浏览器可能需要几分钟。' : directBrowser ? `打开${sourceLabel}专用 Chrome，由本人登录后回到店知查询。会话保存在本机，后续自动复用；过期后需要重新登录。` : `在专用 Chrome 安装 OpenCLI 扩展，由本人登录${sourceLabel}，再回到店知检测连接。各渠道分别绑定，登录资料保存在本机浏览器。`}</p>
+          <p className="research-note">{source === 'bilibili' ? '开启联网后，可以搜索B站视频、读取简介、评论样本和可用字幕。字幕不代表画面理解，评论不代表全部观众。' : xhsMcp ? '开启联网后，可以调研笔记、发布图文或视频、回复评论。对外操作按你明确授权的任务执行，过程会在对话中显示。' : source === 'xianyu' ? '开启联网后，可以搜索闲鱼商品并读取详情。二手标价需结合成色、型号、运费和自提条件核对；暂不支持评价或留言。' : `开启联网后，可以查询${sourceLabel}商品、规格和评价。展示价需结合规格、优惠和配送条件核对，评价仅为网页已加载样本。`}</p>
           {!directBrowser && <PopoverAction icon={<ExternalLink />} label="安装浏览器扩展" disabled={!!pending} onClick={() => void perform(() => api.openBrowser('extension', source))} />}
         </CollapsibleContent>
       </Collapsible>
       {error && !error.detectionTimeout && <p className="research-note" role="alert">{error.message}</p>}
+      {pending === 'action' && xhsMcp && <>
+        <p className="research-note" role="status">{channel?.message || '正在准备小红书连接…'}</p>
+        <PopoverAction icon={<Unplug />} label="取消连接" description="停止本次连接，可稍后重新连接" onClick={() => {
+          void api.cancelConnection('xiaohongshu').then(setStatus).catch(failure => setError({ message: failure instanceof Error ? failure.message : '取消失败，请重试。', detectionTimeout: false }))
+        }} />
+      </>}
+      {xhsMcp && channel?.loginQrCode && <div className="flex flex-col items-center gap-2" role="group" aria-label="小红书扫码登录">
+        <img src={channel.loginQrCode} alt="使用小红书 App 扫码登录" width={192} height={192} className="max-w-full rounded-md" />
+        <p className="research-note">用小红书 App 扫码后，点击检查登录状态。{channel.loginQrExpiresAt && ` 二维码约在 ${new Date(channel.loginQrExpiresAt).toLocaleTimeString('zh-CN')} 失效。`}</p>
+      </div>}
       {stale && <PopoverAction icon={<RotateCw />} label="更新连接服务" disabled={!!pending}
         description="更新会短暂断开其他应用的浏览器连接，请等其他 OpenCLI 任务结束后操作" onClick={() => void perform(() => api.updateService())} />}
       {!error && channel && !stale && (bound || channel.state !== 'not_configured') && <p className="research-note">{channel.message}</p>}
-      {bound && <p className="research-note">{boundOnline ? '浏览器已连接' : directBrowser ? '会话已保存，浏览器尚未打开' : '原绑定浏览器未连接，请先打开原浏览器'}{channel?.lastSuccessAt && ` · 最近查询成功：${new Date(channel.lastSuccessAt).toLocaleString('zh-CN')}`}</p>}
+      {bound && <p className="research-note">{xhsMcp ? (boundOnline ? '小红书 MCP 已连接' : '会话已保存，操作时启动服务') : boundOnline ? '浏览器已连接' : directBrowser ? '会话已保存，浏览器尚未打开' : '原绑定浏览器未连接，请先打开原浏览器'}{channel?.lastSuccessAt && ` · 最近查询成功：${new Date(channel.lastSuccessAt).toLocaleString('zh-CN')}`}</p>}
       {!directBrowser && status?.connectionMessage && <p className="research-note">{status.connectionMessage}</p>}
       {channel?.retryAfter && <p className="research-note">请在 {new Date(channel.retryAfter).toLocaleString('zh-CN')} 后重试。</p>}
-      {bound && boundOnline && <PopoverAction icon={detecting ? <LoaderCircle className="animate-spin" /> : <RotateCw />} label="检查登录状态" disabled={!!pending}
+      {bound && (boundOnline || xhsMcp) && <PopoverAction icon={detecting ? <LoaderCircle className="animate-spin" /> : <RotateCw />} label="检查登录状态" disabled={!!pending}
         description="在当前绑定的浏览器中检查平台登录，不执行调研"
         onClick={() => void perform(() => api.check(source), 'detect')} />}
       {(!bound || !boundOnline) && !directBrowser && <PopoverAction icon={<RotateCw />} label="刷新浏览器连接" disabled={!!pending}
         description="刷新扩展连接，不检查平台登录" onClick={() => void perform(() => api.prepare(source), 'detect')} />}
-      {boundOnline ? <PopoverAction icon={<Monitor />} label={`打开${sourceLabel}登录`} description="使用当前绑定的浏览器完成登录或验证"
+      {boundOnline ? <PopoverAction icon={<Monitor />} label={xhsMcp ? '重新获取登录二维码' : `打开${sourceLabel}登录`} description={xhsMcp ? '本人扫码登录，不读取其他浏览器账号' : '使用当前绑定的浏览器完成登录或验证'}
         trailing={<ArrowUpRight />} disabled={!!pending} onClick={() => void perform(() => api.login(source))} /> : openBrowser}
       {!bound && picker}
       {bound && <Collapsible open={manageOpen} onOpenChange={setManageOpen}>

@@ -7,6 +7,7 @@ import { createResearchService } from '../desktop-dist/research-service.mjs'
 import { createResearchTool } from '../desktop-dist/research-tools.mjs'
 import { ResearchError } from '../desktop-dist/research-runtime.mjs'
 import { channelResponseText } from '../desktop-dist/channel-recovery.mjs'
+import { fakeXhs, xhsFeeds } from './xhs-fixture.mjs'
 import { applyEvent } from '../desktop-dist/protocol.js'
 
 const search = { action: 'search', sources: ['xiaohongshu'], kind: 'note', query: '咖啡机' }
@@ -29,20 +30,20 @@ test('opening a saved but offline browser bypasses the broken bridge and preserv
     },
     openBrowser: async (...args) => { opened.push(args) },
   })
-  await service.command({ method: 'bind', source: 'xiaohongshu', profileId: 'old-browser' })
+  await service.command({ method: 'bind', source: 'jd', profileId: 'old-browser' })
   online = false
-  const result = await service.command({ method: 'login', source: 'xiaohongshu' })
+  const result = await service.command({ method: 'login', source: 'jd' })
   assert.equal(opened.length, 1)
-  assert.equal(result.channels.find((channel) => channel.source === 'xiaohongshu').profileId, 'old-browser')
-  assert.match(result.channels.find((channel) => channel.source === 'xiaohongshu').message, /已打开专用浏览器/)
+  assert.equal(result.channels.find((channel) => channel.source === 'jd').profileId, 'old-browser')
+  assert.match(result.channels.find((channel) => channel.source === 'jd').message, /已打开专用浏览器/)
   assert.equal(browserCalls.length, 0)
   stale = true
-  await service.command({ method: 'login', source: 'xiaohongshu' })
+  await service.command({ method: 'login', source: 'jd' })
   metadataBroken = true
-  await service.command({ method: 'login', source: 'xiaohongshu' })
+  await service.command({ method: 'login', source: 'jd' })
   assert.equal(opened.length, 3, 'stale or unreachable bridge must not prevent opening Chrome')
   metadataBroken = false; stale = false; online = true
-  await service.command({ method: 'login', source: 'xiaohongshu' })
+  await service.command({ method: 'login', source: 'jd' })
   assert.equal(opened.length, 3, 'online binding opens through that browser, not a different profile')
   assert.equal(browserCalls[0].options.profileId, 'old-browser')
 })
@@ -55,14 +56,15 @@ async function fixture(t, responder) {
     if (args[0] === 'profile') return { daemonRunning: true, profiles: [{ contextId: 'bound-browser', connected: true }] }
     return responder(args, options)
   }
-  const service = createResearchService(profile, { run, prepare: async () => {}, searchInterval: 0 })
-  await service.command({ method: 'bind', profileId: 'bound-browser' })
-  return { service, calls, profile, run }
+  const xhs = fakeXhs(async (name,args,signal) => { await responder(['xiaohongshu', name, args.keyword], {signal}); return xhsFeeds() }, {check: async () => { const result = await run(['browser', 'eval'], {profileId:'bound-browser'}); return result === 'ready' ? 'ready' : 'unknown' }})
+  const service = createResearchService(profile, { run, xhs, prepare: async () => {}, searchInterval: 0 })
+  await service.status()
+  return { service, calls, profile, run, xhs }
 }
 
 test('a real auth check clears the stale login gate and uses only the bound browser', async (t) => {
   let loggedIn = false
-  const { service, calls, profile, run } = await fixture(t, async (args) => {
+  const { service, calls, profile, run, xhs } = await fixture(t, async (args) => {
     if (args.includes('eval')) return 'ready'
     if (args[0] === 'browser') return {}
     if (!loggedIn) throw new ResearchError('NEED_LOGIN', '需要登录')
@@ -75,8 +77,8 @@ test('a real auth check clears the stale login gate and uses only the bound brow
   assert.equal(status.channels.find((channel) => channel.source === 'xiaohongshu').state, 'ready')
   assert.equal((await service.execute(search, signal())).status, 'success')
   assert.ok(calls.filter((call) => call.args[0] === 'browser').every((call) => call.options.profileId === 'bound-browser'))
-  assert.ok(calls.some((call) => call.args.includes('close')))
-  const restarted = createResearchService(profile, { run })
+  assert.ok(calls.some((call) => call.args.includes('eval')))
+  const restarted = createResearchService(profile, { run, xhs })
   const saved = (await restarted.status()).channels.find((channel) => channel.source === 'xiaohongshu')
   assert.ok(saved.lastSuccessAt)
   assert.equal(saved.state, 'unknown', 'last success is history, not proof of current authentication')

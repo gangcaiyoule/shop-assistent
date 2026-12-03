@@ -10,6 +10,11 @@ import type { ResearchResult } from '../../../../desktop/research-contract'
 import { Button } from '@/components/ui/button'
 
 const toolNames: Record<string, string> = {
+  mcp__xiaohongshu__publish_content: '提交小红书图文', mcp__xiaohongshu__publish_with_video: '提交小红书视频',
+  mcp__xiaohongshu__post_comment_to_feed: '发送小红书评论', mcp__xiaohongshu__reply_comment_in_feed: '回复小红书评论',
+  mcp__xiaohongshu__reply_notification: '回复小红书通知', mcp__xiaohongshu__list_notifications: '读取小红书通知',
+  mcp__xiaohongshu__get_creator_stats: '读取小红书运营数据', mcp__xiaohongshu__get_note_stats: '读取小红书笔记数据',
+  mcp__xiaohongshu__get_my_profile: '读取小红书账号信息', mcp__xiaohongshu__check_login_status: '检查小红书登录',
   calculate: '本地计算', // Existing saved conversations can contain this retired tool.
   describe_workbook: '查看工作簿', read_range: '读取原表选区', query_table: '查询和汇总',
   compare_periods: '对比周期', create_chart: '生成图表',
@@ -89,7 +94,7 @@ function completedSummary(calls: ToolCall[]) {
   }
   const counts = new Map<string, number>()
   for (const call of calls) {
-    const action = categories[call.tool] ?? '调用工具'
+    const action = categories[call.tool] ?? (call.tool.startsWith('mcp__xiaohongshu__') ? '操作小红书' : '调用工具')
     counts.set(action, (counts.get(action) ?? 0) + 1)
   }
   const labels = [...counts].slice(0, 3).map(([action, count]) => action === '执行命令'
