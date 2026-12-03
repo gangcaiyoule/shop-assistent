@@ -17,6 +17,7 @@ import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from
 import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
 import { isPlaywrightSource, sourceLabels } from './research-sources.js'
 import { openResearchBrowser } from './research-browser.mjs'
+import { storeCommandSchema } from './xianyu-store-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -278,6 +279,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('research:request', (event, input: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'research', command: researchCommandSchema.parse(input) })
+    })
+    ipcMain.handle('xianyu-store:request', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'xianyuStore', command: storeCommandSchema.parse(input) })
     })
     ipcMain.handle('research:browser', async (event, target: unknown) => {
       senderWindow(event)

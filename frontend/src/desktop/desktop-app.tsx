@@ -27,6 +27,7 @@ import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
 import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
+import { XianyuWorkspace } from './xianyu/xianyu-workspace'
 import { ResearchConnection } from './research-connection'
 import { ChannelDock, ChannelTrace } from './channel-login-card'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
@@ -38,6 +39,7 @@ const pages = [
   { id: 'data', label: '经营数据', Icon: Grid2X2 },
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
   { id: 'tasks', label: '定时任务', Icon: CalendarClock },
+  { id: 'xianyu', label: '闲鱼托管', Icon: Store },
 ] as const
 const starterQuestions = ['这周哪些商品卖少了？', '帮我整理本周经营周报']
 type Page = typeof pages[number]['id']
@@ -399,7 +401,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
           <SidebarGroup className="p-0">
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
-                {pages.filter(({ id }) => id !== 'tasks' || api.tasks).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
+                {pages.filter(({ id }) => (id !== 'tasks' || api.tasks) && (id !== 'xianyu' || api.xianyuStore)).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
                   <SidebarMenuButton type="button" data-page={id} isActive={page === id} aria-current={page === id ? 'page' : undefined}
                     onClick={() => changePage(id)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
@@ -481,6 +483,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         }))}
         charts={charts} onChooseChart={(id) => { const entry = charts.find(({ chart }) => chart.chartId === id); if (entry) setOpenedChart(entry) }}
         resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={(reference) => void askChart(reference)} /></div>
+      {api.xianyuStore && <div className="desktop-module" hidden={page !== 'xianyu'}><XianyuWorkspace api={api.xianyuStore} active={page === 'xianyu'} headerActions={assistantToggle} /></div>}
       {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
         workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
         headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} artifactApi={api.artifacts} onOpenChart={openTaskChart} /></div>}

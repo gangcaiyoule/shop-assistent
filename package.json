@@ -5,6 +5,10 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
+    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs",
+    "test:xianyu-store:ui": "node tests/xianyu-store-desktop-smoke.mjs",
+    "test:xianyu-store:send-ui": "node tests/xianyu-store-send-ui.mjs",
+    "test:xianyu-store:send-integration": "node tests/xianyu-store-send-integration.mjs",
     "test:channel-ux": "tsc -p desktop/tsconfig.json && node --test tests/channel-ux.test.mjs",
     "test:channel-ux:ui": "node tests/channel-ux-ui-smoke.mjs",
     "test:steering": "tsc -p desktop/tsconfig.json && node --test tests/steering.test.mjs",
