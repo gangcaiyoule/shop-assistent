@@ -267,9 +267,6 @@
   border-radius: 18px;
   background: var(--muted);
 }
-.desktop-chat-layout .composer-group:has(textarea:focus-visible) {
-  box-shadow: 0 0 0 2px var(--foreground), 0 0 0 6px var(--brand-accent-soft);
-}
 .desktop-chat-layout .composer-group > textarea { min-height: 56px; padding: 13px 15px 4px; }
 .desktop-chat-layout .composer-dock { padding-block-end: 24px; }
 .desktop-chat-layout .composer-actions { padding: 0 10px 10px 11px; gap: 4px; }
