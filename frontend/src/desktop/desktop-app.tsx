@@ -390,7 +390,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   // Module pages draw their own header, so the title bar only names the conversation.
   const documentTitle = page === 'chat' ? chat.snapshot?.current?.title ?? '新对话' : ''
 
-  return <div className="desktop-app">
+  return <div className="desktop-app" data-navigation={navigationHidden ? 'hidden' : 'visible'}>
   <DesktopTitlebar api={api} title={documentTitle} navigationHidden={navigationHidden}
     onToggleNavigation={() => setNavigationHidden((hidden) => !hidden)}
     assistantOpen={assistantOpen}

@@ -51,6 +51,9 @@
   --background: #fff;
   --foreground: oklch(0.21 0.008 45);
   --secondary: oklch(0.981 0.0022 45);
+  /* Shell canvas behind the title bar and the navigation column. The content
+     pane is a white card cut out of it, so it reuses the sidebar surface. */
+  --shell: var(--secondary);
   --muted: oklch(0.965 0.0028 45);
   --muted-foreground: #6b6764;
   --ink-soft: #4a4745;
