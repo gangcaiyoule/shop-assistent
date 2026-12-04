@@ -1,9 +1,12 @@
 /* ---------- window chrome ---------- */
+/* The title bar and the navigation column share one canvas; the content pane
+   is a white card laid on top of it. */
 .desktop-app {
   display: flex;
   flex-direction: column;
   height: 100dvh;
   min-height: 0;
+  background: var(--shell);
 }
 
 .titlebar {
@@ -11,8 +14,6 @@
   flex: none;
   align-items: center;
   height: 38px;
-  border-bottom: 1px solid var(--border);
-  background: var(--background);
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -73,8 +74,12 @@
   flex-direction: column;
   min-height: 0;
   padding: 18px 12px 12px;
-  background: var(--secondary);
+  /* The column sits directly on the shell canvas. */
+  background: transparent;
 }
+
+/* The splitter is invisible at rest: the content card's own border draws the seam. */
+.desktop-resize-handle { background: transparent; }
 
 .desktop-resize-handle:is(:hover, :focus-visible, [data-separator="active"], [data-separator="hover"]) {
   background: var(--ink-soft);
@@ -171,7 +176,27 @@
 }
 
 /* ---------- panes ---------- */
-.desktop-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+/* The white card: square where it meets the window edges, rounded where the
+   shell canvas wraps around it. */
+.desktop-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-top-left-radius: 12px;
+  background: var(--background);
+}
+
+/* Without the navigation column the card starts at the window edge, so there
+   is no canvas corner left to curve into. */
+.desktop-app[data-navigation="hidden"] .desktop-pane {
+  border-left: 0;
+  border-top-left-radius: 0;
+}
+
 .desktop-content-panels { flex: 1; min-height: 0; }
 .desktop-module-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .desktop-module-pane > :is(.desktop-module, .desktop-chat-layout) { flex: 1; min-height: 0; }
