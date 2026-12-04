@@ -20,9 +20,7 @@ import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWr
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
 import { createResearchPlaywright } from './research-playwright.mjs'
-import { createXianyuWebSocketAdapter } from './xianyu-store-websocket.mjs'
-import { createStoreDecider } from './xianyu-store-agent.mjs'
-import { createStoreService } from './store-service.mjs'
+import { createGudongRuntime } from './gudong-runtime.mjs'
 import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -36,14 +34,8 @@ const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
 const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
-const xianyuStoreLogin = createResearchPlaywright(join(profile, 'store-runtime'), { source: 'xianyu' })
-const research = createResearchService(profile, { xianyuBrowser, xianyuCooldown: () => xianyuStore.cooldown() })
-const xianyuStore = createStoreService(profile, { adapter: createXianyuWebSocketAdapter(xianyuStoreLogin),
-  decide: createStoreDecider({ workspace: profile, configDir, env: process.env }),
-  platformCooldown: async () => (await research.channelState('xianyu')).retryAfter,
-  onHandoff(c) {
-    reply({ notificationId: randomUUID(), notification: { title: '闲鱼会话需要你接手', body: c.name + '：' + (c.reason ?? '请查看闲鱼托管。'), taskId: 'xianyu-store', runId: c.key } })
-  } })
+const research = createResearchService(profile, { xianyuBrowser })
+const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
 const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
 // Serialize changes to the selected conversation only through request acceptance,
@@ -412,7 +404,6 @@ parent.on('message', async ({ data }: { data: Request }) => {
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
       await Promise.all([xianyuStore.dispose(), ...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       await research.dispose()
-      await xianyuStoreLogin.dispose()
       reply({ id: data.id })
       return
     }

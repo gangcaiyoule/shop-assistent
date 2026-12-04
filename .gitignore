@@ -12,3 +12,6 @@ design-preview/
 /output/
 .idea/
 /docs/
+/.gudong-venv/
+**/__pycache__/
+*.pyc

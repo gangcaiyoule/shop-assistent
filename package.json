@@ -5,11 +5,6 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
-    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs tests/xianyu-store-websocket.test.mjs tests/store-sellers.test.mjs",
-    "test:xianyu-store:sellers-ui": "npm run desktop:build && node tests/store-sellers-ui.mjs",
-    "test:xianyu-store:ui": "node tests/xianyu-store-desktop-smoke.mjs",
-    "test:xianyu-store:send-ui": "node tests/xianyu-store-send-ui.mjs",
-    "test:xianyu-store:send-integration": "node tests/xianyu-store-send-integration.mjs",
     "test:channel-ux": "tsc -p desktop/tsconfig.json && node --test tests/channel-ux.test.mjs",
     "test:channel-ux:ui": "node tests/channel-ux-ui-smoke.mjs",
     "test:steering": "tsc -p desktop/tsconfig.json && node --test tests/steering.test.mjs",
@@ -26,7 +21,10 @@
     "test:sheet": "tsc -p desktop/tsconfig.json && node --test tests/sheet.test.mjs",
     "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
     "desktop:start": "npm run desktop:build && electron .",
-    "desktop:pack": "npm run desktop:build && electron-builder --win --x64"
+    "desktop:pack": "npm run desktop:build && electron-builder --win --x64",
+    "gudong:setup": "node scripts/setup-gudong.mjs",
+    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/gudong-runtime.test.mjs",
+    "test:xianyu-store:ui": "npm run desktop:build && node tests/gudong-desktop-smoke.mjs"
   },
   "keywords": [],
   "author": "",
@@ -36,15 +34,12 @@
     "@jackwener/opencli": "2.0.3",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",
-    "msgpackr": "1.11.8",
     "playwright-core": "1.65.1",
     "saxes": "5.0.1",
-    "ws": "8.18.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "@types/ws": "8.18.1",
     "electron": "42.11.18",
     "electron-builder": "26.18.0",
     "typescript": "6.0.3"

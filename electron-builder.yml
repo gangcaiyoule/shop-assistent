@@ -9,6 +9,10 @@ files:
   - desktop-dist/**
   - frontend/dist/**
   - package.json
+  - vendor/gudong-xianyu/**
+  - integrations/gudong/**
+  - scripts/setup-gudong.mjs
+  - THIRD_PARTY_NOTICES.md
 win:
   target: nsis
   signAndEditExecutable: false
