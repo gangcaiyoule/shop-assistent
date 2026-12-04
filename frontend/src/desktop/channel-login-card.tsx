@@ -33,7 +33,7 @@ function loginLabel(state: ChannelRecovery['state'], label: string) {
 function summary(state: ChannelRecovery['state']) {
   if (state === 'skipped') return '已跳过，先看其他来源'
   if (state === 'ready') return '已确认登录，助手继续原任务'
-  return '已回复，助手继续处理其他来源'
+  return '已回复，助手继续处理'
 }
 
 /**
@@ -116,6 +116,7 @@ function ChannelReply({ card, api, onRespond, disabled, choice, onChoice, note, 
   const [opening, setOpening] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  const [loginQrCode, setLoginQrCode] = useState<string>()
   const busy = useRef(false)
   const mounted = useRef(true)
   const noteId = useId()
@@ -126,7 +127,10 @@ function ChannelReply({ card, api, onRespond, disabled, choice, onChoice, note, 
     if (busy.current || disabled) return
     busy.current = true
     setOpening(true); setError('')
-    try { await api.login(card.source) }
+    try {
+      const result = await api.login(card.source)
+      if (mounted.current && card.source === 'xiaohongshu') setLoginQrCode(result.channels.find(channel => channel.source === 'xiaohongshu')?.loginQrCode)
+    }
     catch (failure) { if (mounted.current) setError(cleanError(failure)) }
     finally { busy.current = false; if (mounted.current) setOpening(false) }
   }
@@ -148,6 +152,10 @@ function ChannelReply({ card, api, onRespond, disabled, choice, onChoice, note, 
           {opening ? '正在打开…' : loginLabel(card.state, label)}<ArrowUpRight aria-hidden="true" />
         </button>}
     </p>
+    {card.source === 'xiaohongshu' && loginQrCode && <div className="flex items-center gap-3" role="group" aria-label="小红书扫码登录">
+      <img src={loginQrCode} alt="使用小红书 App 扫码登录" width={144} height={144} className="max-w-full rounded-md" />
+      <p className="research-note">请用小红书 App 扫码。完成后选择“我已登录”并发送；二维码失效可重新打开登录。</p>
+    </div>}
     <div className="channel-options" role="radiogroup" aria-label="选择渠道回复">
       <button type="button" role="radio" aria-checked={choice === 'check'} className="channel-option" disabled={locked} onClick={() => onChoice('check')}>
         <span className="channel-option-num" aria-hidden="true">1</span>我已登录，重新检查并继续

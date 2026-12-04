@@ -95,7 +95,7 @@ export default function WorkflowCanvas({ calls, pending, question, onOpenResearc
           <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
           <FitPanel />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={node => object(node.data.item).state === 'running' ? 'var(--send-blue)' : 'var(--muted-foreground)'} />
+          <MiniMap pannable zoomable nodeColor={node => object(node.data.item).state === 'running' ? 'var(--brand-accent)' : 'var(--muted-foreground)'} />
         </ReactFlow>
       </div>
       {selected && <WorkflowDetail key={selected.id} node={selected} related={graph.nodes.filter(n => n.kind === 'call' && n.channel === selected.channel)}

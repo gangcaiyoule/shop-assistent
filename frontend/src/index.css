@@ -10,7 +10,7 @@
   /* Shared native scrollbar appearance; utility classes can still hide it. */
   *, ::before, ::after {
     scrollbar-width: thin;
-    scrollbar-color: #d4d4d4 transparent;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 15%, transparent) transparent;
   }
 }
 
@@ -45,23 +45,30 @@
 
 :root {
   color-scheme: light;
-  font-family: "Geist", Inter, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* Noto Sans SC is the target face; it degrades to PingFang / YaHei on machines without it. */
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-synthesis: none;
   --background: #fff;
-  --foreground: #171717;
-  --secondary: #fafafa;
-  --muted: #f2f2f2;
-  --muted-foreground: #656565;
-  --ink-soft: #525252;
-  --border: #e5e5e5;
-  --ring: #8a8a8a;
-  --primary: #171717;
+  --foreground: oklch(0.21 0.008 45);
+  --secondary: oklch(0.981 0.0022 45);
+  /* Shell canvas behind the title bar and the navigation column. The content
+     pane is a white card cut out of it, so it reuses the sidebar surface. */
+  --shell: var(--secondary);
+  --muted: oklch(0.965 0.0028 45);
+  --muted-foreground: #6b6764;
+  --ink-soft: #4a4745;
+  --border: oklch(0.925 0.004 45);
+  --border-soft: oklch(0.955 0.003 45);
+  --ring: #8f8a86;
+  --primary: oklch(0.21 0.008 45);
   --primary-foreground: #fff;
   --destructive: #a3211b;
   --caution-foreground: #95501f;
   --positive-foreground: #1f7a4d;
-  --send-blue: #1447e6;
-  --radius: 0.625rem;
+  /* Brand accent. Only ever an attention mark: send, running state, negative deltas. */
+  --brand-accent: oklch(0.55 0.175 32);
+  --brand-accent-soft: oklch(0.55 0.175 32 / 0.10);
+  --radius: 8px;
   --layer-menu: 60;
   color: var(--foreground);
   background: var(--background);
@@ -120,7 +127,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 
 .workspace-sidebar .shop-brand { margin-inline: 10px; }
 
-.shop-mark, .welcome-icon, .assistant-message .assistant-avatar {
+.shop-mark, .welcome-icon {
   display: grid;
   flex: none;
   place-items: center;
@@ -173,7 +180,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .scene-button[aria-pressed="true"] {
   background: #ebebeb;
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .scene-button:disabled { opacity: .65; }
@@ -221,7 +228,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
   align-items: center;
   gap: 9px;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .workspace-title svg { color: var(--ink-soft); }
@@ -258,7 +265,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .sales-panel h2, .stockout-panel h2 {
   line-height: 24px;
   font-size: 16px;
-  font-weight: 670;
+  font-weight: 700;
 }
 
 .sales-period, .previous-period, .stockout-description {
@@ -303,7 +310,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
   border-radius: 999px;
   background: var(--muted);
   font-size: 13px;
-  font-weight: 620;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -315,7 +322,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 21px;
-  font-weight: 630;
+  font-weight: 600;
 }
 
 .sales-chart { width: 100%; height: 149px; }
@@ -473,14 +480,14 @@ button:disabled, select:disabled { cursor: not-allowed; }
 }
 
 .assistant-message { display: block; }
-.assistant-byline { display: flex; align-items: center; gap: 9px; }
+.assistant-byline { display: flex; align-items: center; gap: 7px; }
 
-.assistant-message .assistant-avatar {
-  width: 20px;
-  height: 20px;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink-soft);
+.assistant-seal {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand-accent);
 }
 
 .assistant-byline [data-slot="message-header"] {
@@ -543,7 +550,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .assistant-table-scroll th {
   background: var(--muted);
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .assistant-table-scroll tbody tr:last-child td { border-bottom: 0; }
@@ -552,12 +559,12 @@ button:disabled, select:disabled { cursor: not-allowed; }
   color: var(--foreground);
   font-size: 16px;
   line-height: 1.45;
-  font-weight: 690;
+  font-weight: 700;
 }
 
 .assistant-text > :is(h1, h2, h3):first-child { font-size: 23px; }
 .assistant-text > :is(h1, h2, h3, h4):not(:first-child) { margin-top: 20px; }
-.assistant-text strong { color: var(--foreground); font-weight: 650; }
+.assistant-text strong { color: var(--foreground); font-weight: 600; }
 
 .assistant-text :is(ul, ol) { padding-inline-start: 1.4em; }
 .assistant-text ul { list-style: disc; }
@@ -611,7 +618,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .recheck-action {
   justify-content: flex-start;
   padding-inline: 0;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ink-soft);
 }
 
@@ -632,16 +639,14 @@ button:disabled, select:disabled { cursor: not-allowed; }
 
 .composer-group {
   display: flex;
-  min-height: 92px;
+  min-height: 104px;
   flex-direction: column;
   align-items: stretch;
   border: 0;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--muted);
   box-shadow: none;
 }
-
-.composer-group:has(textarea:focus-visible) { box-shadow: 0 0 0 2px #b5b5b5; }
 
 .composer-group > textarea {
   flex: none;
@@ -746,7 +751,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
   .compact-overview-heading h1 {
     font-size: 22px;
     line-height: 1.35;
-    font-weight: 690;
+    font-weight: 700;
     text-wrap: balance;
   }
 
@@ -791,7 +796,6 @@ button:disabled, select:disabled { cursor: not-allowed; }
   .assistant-message .assistant-content { margin-inline-start: 0; width: 100%; margin-top: 14px; }
   .assistant-text { font-size: 14px; }
   .assistant-text > :is(h1, h2, h3):first-child { font-size: 20px; }
-  .assistant-message .assistant-avatar { width: 29px; min-width: 29px; height: 29px; }
   .recheck-row { margin-inline-start: 0; margin-top: -10px; }
 
   .stockout-panel-compact { border: 0; margin: 0; padding: 2px 0 13px; }

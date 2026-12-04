@@ -236,11 +236,16 @@ async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) 
 
 function createWindow() {
   window = new BrowserWindow({
-    title: '店知',
+    title: 'Lantern',
     width: 1440,
     height: 900,
     minWidth: 640,
     minHeight: 500,
+    // The renderer draws its own title bar, so the frame and the native
+    // caption are both off. Resize borders and snap still come from thickFrame.
+    frame: false,
+    backgroundColor: '#ffffff',
+    show: true,
     webPreferences: {
       preload: resolve(root, 'desktop-dist/preload.cjs'),
       contextIsolation: true,
@@ -248,6 +253,14 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
+  const publishFrameState = () => {
+    if (!window || window.isDestroyed()) return
+    window.webContents.send('frame:state', { maximized: window.isMaximized() })
+  }
+  window.on('maximize', publishFrameState)
+  window.on('unmaximize', publishFrameState)
+  window.on('enter-full-screen', publishFrameState)
+  window.on('leave-full-screen', publishFrameState)
   const openLink = (url: string) => {
     try { if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url) } catch { /* Invalid URLs are ignored. */ }
   }
@@ -276,9 +289,24 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('data:request', handleDataRequest)
     ipcMain.handle('attachment:request', handleAttachmentRequest)
     ipcMain.handle('artifact:request', handleArtifactRequest)
-    ipcMain.handle('research:request', (event, input: unknown) => {
+    ipcMain.handle('frame:request', (event, input: unknown) => {
       senderWindow(event)
-      return callWorker({ id: randomUUID(), action: 'research', command: researchCommandSchema.parse(input) })
+      const { method } = z.object({ method: z.enum(['state', 'minimize', 'toggleMaximize', 'close']) }).strict().parse(input)
+      if (!window || window.isDestroyed()) return { maximized: false }
+      if (method === 'minimize') window.minimize()
+      else if (method === 'toggleMaximize') { if (window.isMaximized()) window.unmaximize(); else window.maximize() }
+      else if (method === 'close') window.close()
+      return { maximized: window.isMaximized() }
+    })
+    ipcMain.handle('research:request', async (event, input: unknown) => {
+      senderWindow(event)
+      const command = researchCommandSchema.parse(input)
+      const result = await callWorker({ id: randomUUID(), action: 'research', command })
+      if (command.method === 'openReference' && result && typeof result === 'object' && 'referenceUrl' in result && typeof result.referenceUrl === 'string') {
+        const url = new URL(result.referenceUrl)
+        if (url.origin === 'https://www.xiaohongshu.com' && /^\/explore\/[a-zA-Z0-9_-]+$/.test(url.pathname) && !url.search) await shell.openExternal(url.href)
+      }
+      return result
     })
     ipcMain.handle('xianyu-store:request', async (event, input: unknown) => {
       senderWindow(event)
@@ -301,7 +329,7 @@ if (!app.requestSingleInstanceLock()) {
         await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
         return
       }
-      if (isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
+      if (source === 'xiaohongshu' || isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
       // Setup pages must remain accessible even when the bridge needs an update.
       await openResearchBrowser(app.getPath('userData'), page, source)
     })

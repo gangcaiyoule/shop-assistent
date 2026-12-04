@@ -5,5 +5,5 @@ export const sourceLabels: Record<ResearchSource, string> = { taobao: '淘宝', 
 export const connectedResearchSources = ['xiaohongshu', 'jd', 'suning', 'xianyu', 'bilibili'] as const
 export type ConnectedResearchSource = typeof connectedResearchSources[number]
 export const researchLoginUrls: Record<ConnectedResearchSource, string> = { xiaohongshu: 'https://www.xiaohongshu.com/explore', jd: 'https://www.jd.com', suning: 'https://www.suning.com/', xianyu: 'https://www.goofish.com/', bilibili: 'https://www.bilibili.com/' }
-export const researchBackends: Record<ConnectedResearchSource, 'opencli' | 'playwright'> = { xiaohongshu: 'opencli', jd: 'opencli', suning: 'playwright', xianyu: 'playwright', bilibili: 'opencli' }
+export const researchBackends: Record<ConnectedResearchSource, 'opencli' | 'playwright' | 'mcp'> = { xiaohongshu: 'mcp', jd: 'opencli', suning: 'playwright', xianyu: 'playwright', bilibili: 'opencli' }
 export const isPlaywrightSource = (source?: ConnectedResearchSource) => !!source && researchBackends[source] === 'playwright'

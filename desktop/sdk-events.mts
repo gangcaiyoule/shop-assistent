@@ -3,6 +3,18 @@ import type { ChatEvent, ToolCall } from './protocol.js'
 
 const MAX_RESULT_CHARS = 64_000
 
+/** Only the trace copy is redacted. The model still receives the real MCP result. */
+export function safeXhsTrace(value: unknown): unknown {
+  if (typeof value === 'string') {
+    try { return JSON.stringify(safeXhsTrace(JSON.parse(value))) } catch { /* Plain text. */ }
+    return value.replace(/([?&]xsec_token=)[^\s&"<>]+/gi, '$1[已隐藏]')
+      .replace(/("(?:xsec_token|xsecToken|authorization|cookie|cookies)"\s*:\s*)"[^"]*"/gi, '$1"[已隐藏]"')
+  }
+  if (Array.isArray(value)) return value.map(safeXhsTrace)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, /^(xsec_?token|authorization|cookies?)$/i.test(key) ? '[已隐藏]' : safeXhsTrace(entry)]))
+  return value
+}
+
 function bounded(value: unknown): unknown {
   // SDK Read may return image blocks. Keep the model's pixels out of text history;
   // user-visible images are published explicitly with show_image instead.
@@ -60,7 +72,7 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
             text(block.text)
           }
         } else if (block.type === 'tool_use' && !block.name.startsWith('mcp__desktop__') && !calls.has(block.id)) {
-          const call = { call_id: block.id, tool: block.name, input: block.input }
+          const call = { call_id: block.id, tool: block.name, input: block.name.startsWith('mcp__xiaohongshu__') ? safeXhsTrace(block.input) : block.input }
           calls.set(block.id, call)
           emit({ type: 'tool_start', ...call })
         }
@@ -76,7 +88,8 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
         // Native web tools can yield while still running; their final result arrives later.
         if (results.length === 1 && event.tool_use_result && typeof event.tool_use_result === 'object'
           && 'detachedToolCall' in event.tool_use_result && event.tool_use_result.detachedToolCall === true) continue
-        call.result = bounded(results.length === 1 && event.tool_use_result !== undefined ? event.tool_use_result : block.content ?? '')
+        const result = results.length === 1 && event.tool_use_result !== undefined ? event.tool_use_result : block.content ?? ''
+        call.result = bounded(call.tool.startsWith('mcp__xiaohongshu__') ? safeXhsTrace(result) : result)
         call.ok = !block.is_error
         emit({ type: 'tool_result', ...call })
       }

@@ -13,6 +13,8 @@ import { createResearchPlaywright, SUNING_PROFILE_ID, XIANYU_PROFILE_ID, type Re
 import { suningProductUrl, researchSuning, type SuningDecide } from './research-suning.mjs'
 
 import { xianyuProductUrl, researchXianyu, type XianyuDecide } from './research-xianyu.mjs'
+import { createXhsRuntime, XHS_PROFILE, type XhsRuntime } from './xiaohongshu-runtime.mjs'
+import { researchXiaohongshu } from './research-xiaohongshu.mjs'
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const valueText = (value: unknown, limit = 1000) => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, limit) : ''
@@ -44,8 +46,9 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xianyuCooldown?: () => Promise<string | undefined> } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xianyuCooldown?: () => Promise<string | undefined>; xhs?: XhsRuntime } = {}) {
   const runtime = createOpenCliRuntime(profile)
+  const xhs = options.xhs ?? createXhsRuntime(profile)
   const browser = options.browser ?? createResearchPlaywright(profile)
   const xianyuBrowser = options.xianyuBrowser ?? createResearchPlaywright(profile, { source: 'xianyu' })
   const browserFor = (source: ConnectedResearchSource) => source === 'xianyu' ? xianyuBrowser : browser
@@ -79,6 +82,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
           const entry = record(entries[source])
           const channel = channelStates[source]
           if (typeof entry.profileId === 'string' && entry.profileId.length > 0 && entry.profileId.length <= 200) channel.profileId = entry.profileId
+          if (source === 'xiaohongshu') channel.profileId = undefined // OpenCLI bindings cannot authenticate the new MCP session.
           if (typeof entry.lastSuccessAt === 'string' && Number.isFinite(Date.parse(entry.lastSuccessAt))) channel.lastSuccessAt = entry.lastSuccessAt
           if (typeof entry.retryAfter === 'string' && Date.parse(entry.retryAfter) > now()) channel.retryAfter = entry.retryAfter
           if (channel.profileId) {
@@ -110,7 +114,20 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     catch { connection = { daemonRunning: false, daemonStale: false, profiles: [], connectionMessage: 'OpenCLI 浏览器连接暂不可用，苏宁和闲鱼使用独立连接。' } }
     for (const source of connectedResearchSources) {
       const channel = channelStates[source]
-      if (isPlaywrightSource(source)) {
+      if (source === 'xiaohongshu') {
+        const state = await xhs.status()
+        channel.profileId = state.enabled ? XHS_PROFILE : undefined
+        channel.browserConnected = state.connected
+        channel.loginQrCode = state.loginQrCode
+        channel.loginQrExpiresAt = state.loginQrExpiresAt
+        channel.connectionPhase = state.connectionPhase
+        if (state.connectionPhase && state.connectionPhase !== 'idle') channel.message = state.message
+        if (state.retryAfter) channel.retryAfter = state.retryAfter
+        if (!state.enabled) Object.assign(channel, { state: 'not_configured', message: state.message })
+        else if (channel.retryAfter && Date.parse(channel.retryAfter) > now()) Object.assign(channel, { state: 'rate_limited', message: '小红书仍在限流冷却期，请稍后再试。' })
+        else if (channel.state === 'not_configured' || (!state.connected && channel.state === 'ready')) Object.assign(channel, { state: 'unknown', message: state.message })
+        continue
+      } else if (isPlaywrightSource(source)) {
         channel.browserConnected = browserFor(source).connected()
         if (!channel.profileId) Object.assign(channel, { state: 'not_configured', message: '打开' + sourceLabels[source] + '专用浏览器，由本人登录；会话保存在本机。' })
         else if (!browserFor(source).connected() && !['needs_login', 'verification_required', 'rate_limited'].includes(channel.state)) Object.assign(channel, { state: 'unknown', message: '已保存' + sourceLabels[source] + '连接；查询时会重开专用浏览器并确认会话。' })
@@ -139,6 +156,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     await rename(temp, statePath)
   }
   async function requireConnection(source: ConnectedResearchSource) {
+    if (source === 'xiaohongshu') {
+      if (!(await xhs.status()).enabled) throw new ResearchError('NEED_SETUP', '请先连接小红书 MCP 并扫码登录。')
+      return
+    }
     const binding = channelStates[source].profileId
     if (!binding) throw new ResearchError('NEED_SETUP', '请先选择并连接浏览器。')
     if (isPlaywrightSource(source)) return
@@ -150,6 +171,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     const command = researchCommandSchema.parse(value)
     await load()
     if (command.method === 'status') return status()
+    if (command.method === 'cancelConnection') {
+      await xhs.cancelConnection()
+      return status()
+    }
     if (managing && pending === 0) throw new ResearchError('BUSY', '正在更改浏览器连接，请稍后检查。')
     let release: (() => void) | undefined
     if (command.method === 'check' || command.method === 'login') {
@@ -167,7 +192,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         if (channel.retryAfter && Date.parse(channel.retryAfter) > now()) return await status()
         await requireConnection(command.source)
         let state: AuthState
-        try { state = await checkResearchAuth(command.source, { run, profileId: binding!, ...(isPlaywrightSource(command.source) ? { browser: browserFor(command.source) } : {}) }) }
+        try { state = command.source === 'xiaohongshu' ? await xhs.check() : await checkResearchAuth(command.source, { run, profileId: binding!, ...(isPlaywrightSource(command.source) ? { browser: browserFor(command.source) } : {}) }) }
         catch { state = 'unknown' }
         if (channel.profileId !== binding) throw new ResearchError('NEED_SETUP', '浏览器连接已变更，请重新检查。')
         const messages: Record<AuthState, string> = {
@@ -180,12 +205,14 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         Object.assign(channel, { state, message: messages[state], loginCheckedAt: new Date(now()).toISOString() })
         if (state === 'rate_limited') { channel.retryAfter = new Date(now() + 60 * 60_000).toISOString(); await saveBinding() }
       } else if (command.method === 'prepare') {
+        if (command.source === 'xiaohongshu') { await xhs.connect(); return await status() }
         if (isPlaywrightSource(command.source)) return await status()
         // Refresh reports a stale service as a recoverable status, not an IPC error.
         if (!(await profiles()).daemonStale) await (options.prepare ?? runtime.prepare)()
       } else if (command.method === 'updateService') {
         await updateOpenCliService(run, options.prepare ?? runtime.prepare)
       } else if (command.method === 'bind') {
+        if (command.source === 'xiaohongshu') throw new ResearchError('BAD_INPUT', '小红书使用独立 MCP，请直接连接并扫码登录。')
         if (isPlaywrightSource(command.source)) throw new ResearchError('BAD_INPUT', sourceLabels[command.source] + '不需要选择 OpenCLI 浏览器，请直接打开专用浏览器登录。')
         const channel = channelStates[command.source]
         const current = await profiles()
@@ -198,10 +225,17 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         clearRefs(command.source)
         Object.assign(channel, { profileId: undefined, state: 'not_configured', message: '已断开' + channel.label + '渠道，浏览器登录资料仍保留。', lastSuccessAt: undefined })
         if (isPlaywrightSource(command.source)) await browserFor(command.source).disconnect()
+        if (command.source === 'xiaohongshu') await xhs.disconnect()
         await saveBinding()
       } else if (command.method === 'login') {
         const channel = channelStates[command.source]
-        if (isPlaywrightSource(command.source)) {
+        if (command.source === 'xiaohongshu') {
+          await xhs.login()
+          channel.profileId = XHS_PROFILE
+          Object.assign(channel, { state: 'unknown', message: (await xhs.status()).message })
+          await saveBinding()
+          return await status()
+        } else if (isPlaywrightSource(command.source)) {
           await browserFor(command.source).openLogin()
           channel.profileId = command.source === 'xianyu' ? XIANYU_PROFILE_ID : SUNING_PROFILE_ID
           await saveBinding()
@@ -227,7 +261,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         const saved = refs.get(command.refId)
         if (!saved || saved.profileId !== channelStates[saved.source].profileId) throw new ResearchError('NOT_FOUND', '此来源引用已过期，请重新搜索后打开。')
         await requireConnection(saved.source)
-        if (isPlaywrightSource(saved.source)) await browserFor(saved.source).openLogin(saved.source === 'xianyu' ? xianyuProductUrl(saved.url) : suningProductUrl(saved.url))
+        if (saved.source === 'xiaohongshu') {
+          // Open the public source in the user's default browser; keep the signed access parameter local.
+          return { ...await status(), referenceUrl: publicNoteUrl(saved.url) }
+        } else if (isPlaywrightSource(saved.source)) await browserFor(saved.source).openLogin(saved.source === 'xianyu' ? xianyuProductUrl(saved.url) : suningProductUrl(saved.url))
         else await run(['browser', '--session', 'shop-research-evidence-' + saved.source, '--window', 'foreground', 'open', saved.url], { profileId: saved.profileId, source: saved.source, timeout: 20_000 })
       }
       return await status()
@@ -243,11 +280,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   }
   function clearRefs(source: ConnectedResearchSource) {
     for (const [id, saved] of refs) if (saved.source === source) refs.delete(id)
+    if (source === 'xiaohongshu') xhs.clearReferences()
   }
   function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product' | 'video') {
     const refId = randomUUID()
     while (refs.size >= 300) refs.delete(refs.keys().next().value!)
     refs.set(refId, { url, profileId: channelStates[source].profileId!, source, kind })
+    if (source === 'xiaohongshu') xhs.rememberReference(refId, url)
     return refId
   }
   function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product' | 'video', target?: string) {
@@ -267,61 +306,17 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   }
   async function xiaohongshu(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     const channel = channelStates.xiaohongshu
-    const binding = channel.profileId
-    if (!binding) throw new ResearchError('NEED_SETUP', '小红书尚未连接浏览器。', '请在“调研渠道”中连接小红书。')
-    if (input.kind !== 'note') throw new ResearchError('UNSUPPORTED', '小红书渠道当前支持笔记搜索、正文和笔记评论。')
+    const state = await xhs.status()
+    if (!state.enabled) throw new ResearchError('NEED_SETUP', '请在小红书连接中启动 MCP 并本人扫码登录。')
+    channel.profileId = XHS_PROFILE
+    if (input.kind !== 'note') throw new ResearchError('UNSUPPORTED', '小红书渠道支持笔记搜索、正文和评论。')
     if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', '小红书仍在限流冷却期，请稍后再试。')
-    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请先在浏览器中完成验证，再通过登录入口恢复查询。')
-    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先通过调研渠道打开小红书，由本人登录后再查询。')
-    await requireConnection('xiaohongshu')
-    let target: string | undefined
-    let args: string[]
-    const requestedLimit = input.action === 'search' ? Math.min(input.limit ?? 5, 20) : input.limit ?? 20
-    if (input.action === 'search') {
-      if (!input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
-      await delay(Math.max(0, nextXhsSearch - now()), undefined, { signal })
-      nextXhsSearch = now() + (options.searchInterval ?? 10_000)
-      args = ['xiaohongshu', 'search', input.query, '--limit', String(requestedLimit)]
-      if (input.sort) args.push('--sort', input.sort)
-      if (input.publishTime) args.push('--publish-time', input.publishTime)
-    } else {
-      target = resolveTarget('xiaohongshu', 'note', input.target)
-      args = input.action === 'read' ? ['xiaohongshu', 'note', target] : ['xiaohongshu', 'comments', target, '--limit', String(requestedLimit), '--with-replies', String(input.withReplies ?? true)]
-    }
-    args.push('--window', 'background', '--site-session', 'ephemeral', '--keep-tab', 'false')
-    const response = await run(args, { profileId: binding, signal, timeout: input.action === 'comments' ? 80_000 : 60_000 })
-    signal.throwIfAborted()
-    if (!Array.isArray(response)) throw new ResearchError('UPSTREAM_BROKEN', '小红书数据结构发生变化，未取得可核验结果。')
-    if (input.action === 'read') {
-      const fields = Object.fromEntries(response.map((entry) => { const row = record(entry); return [valueText(row.field), row.value] }))
-      const fullText = fields['content'] ?? fields['正文'] ?? fields['描述'] ?? fields['desc'] ?? fields['description']
-      const text = valueText(fullText, 16_000)
-      const title = valueText(fields['标题'] ?? fields['title'], 200)
-      if (!text && !title) throw new ResearchError('UPSTREAM_BROKEN', '没有读到笔记正文，请核对页面。')
-      return { items: [{ refId: ref('xiaohongshu', target!, 'note'), source: 'xiaohongshu', kind: 'note', url: publicNoteUrl(target!), title, text, author: valueText(fields['作者'] ?? fields['author'], 100) || undefined, truncated: typeof fullText === 'string' && fullText.length > 16_000 }],
-        scope: 'note_text', completeness: 'partial', returnedCount: 1, warnings: ['仅读取文字；未解析图片或视频。'] }
-    }
-    const items: ResearchItem[] = []
-    for (const entry of response) {
-      const row = record(entry)
-      if (input.action === 'search') {
-        const title = valueText(row.title, 200)
-        if (!title || typeof row.url !== 'string') continue
-        let url: string
-        try { url = noteUrl(row.url) } catch { continue }
-        items.push({ refId: ref('xiaohongshu', url, 'note'), source: 'xiaohongshu', kind: 'note', title, url: publicNoteUrl(url), author: valueText(row.author, 100) || undefined, publishedAt: valueText(row.published_at, 100) || undefined, likes: valueText(row.likes, 40) || undefined })
-      } else {
-        const text = valueText(row.text, 800)
-        if (!text) continue
-        items.push({ refId: ref('xiaohongshu', target!, 'note'), source: 'xiaohongshu', kind: 'comment', url: publicNoteUrl(target!), text,
-          author: valueText(row.author, 100) || undefined, publishedAt: valueText(row.time, 100) || undefined, likes: valueText(row.likes, 40) || undefined,
-          isReply: row.is_reply === true, replyTo: valueText(row.reply_to, 100) || undefined, truncated: typeof row.text === 'string' && row.text.length > 800 })
-      }
-      if (items.length >= (input.action === 'search' ? requestedLimit : 100)) break
-    }
-    if (response.length && !items.length) throw new ResearchError('UPSTREAM_BROKEN', '页面返回了结果，但无法读取有效笔记或评论，请检查页面结构。')
-    return { items, scope: input.action === 'search' ? 'search_results' : 'loaded_comments', completeness: 'partial', requestedLimit, returnedCount: items.length,
-      warnings: input.action === 'comments' ? ['仅返回已加载的顶级评论及部分回复，不能视为全部评论；时间为页面显示文字。'] : ['搜索样本不代表全站或本地总体；缺失的日期与地点未补猜。'] }
+    if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请先在小红书专用浏览器中完成验证，再检查登录状态。')
+    if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先本人扫码登录小红书，再检查登录状态。')
+    const target = input.action === 'search' ? undefined : resolveTarget('xiaohongshu', 'note', input.target)
+    await delay(Math.max(0, nextXhsSearch - now()), undefined, { signal })
+    nextXhsSearch = now() + (options.searchInterval ?? 10_000)
+    return researchXiaohongshu(input, { runtime: xhs, signal, target, ref: (url) => ref('xiaohongshu', url, 'note') })
   }
   async function jd(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '京东渠道支持商品搜索、商品详情和商品评价。')
@@ -442,8 +437,8 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       release()
     }
   }
-  return { status, command, execute,
+  return { status, command, execute, xhs,
     async channelState(source: ConnectedResearchSource) { await load(); return { ...channelStates[source] } },
-    dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose()]) } }
+    dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose(), xhs.dispose()]) } }
 }
 export type ResearchService = ReturnType<typeof createResearchService>

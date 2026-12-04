@@ -13,6 +13,9 @@ files:
   - integrations/gudong/**
   - scripts/setup-gudong.mjs
   - THIRD_PARTY_NOTICES.md
+extraResources:
+  - from: resources/xiaohongshu
+    to: xiaohongshu
 win:
   target: nsis
   signAndEditExecutable: false
