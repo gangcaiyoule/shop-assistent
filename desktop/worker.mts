@@ -20,9 +20,9 @@ import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWr
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
 import { createResearchPlaywright } from './research-playwright.mjs'
-import { createStoreBrowser } from './xianyu-store-browser.mjs'
+import { createXianyuWebSocketAdapter } from './xianyu-store-websocket.mjs'
 import { createStoreDecider } from './xianyu-store-agent.mjs'
-import { createStoreService } from './xianyu-store-service.mjs'
+import { createStoreService } from './store-service.mjs'
 import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -36,8 +36,9 @@ const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
 const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
+const xianyuStoreLogin = createResearchPlaywright(join(profile, 'store-runtime'), { source: 'xianyu' })
 const research = createResearchService(profile, { xianyuBrowser, xianyuCooldown: () => xianyuStore.cooldown() })
-const xianyuStore = createStoreService(profile, { browser: createStoreBrowser(xianyuBrowser),
+const xianyuStore = createStoreService(profile, { adapter: createXianyuWebSocketAdapter(xianyuStoreLogin),
   decide: createStoreDecider({ workspace: profile, configDir, env: process.env }),
   platformCooldown: async () => (await research.channelState('xianyu')).retryAfter,
   onHandoff(c) {
@@ -411,6 +412,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
       await Promise.all([xianyuStore.dispose(), ...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       await research.dispose()
+      await xianyuStoreLogin.dispose()
       reply({ id: data.id })
       return
     }

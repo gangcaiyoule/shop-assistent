@@ -4,9 +4,8 @@ import type { ResearchBrowserRuntime } from './research-playwright.mjs'
 import { ResearchError } from './research-runtime.mjs'
 import type { StoreDiagnostic, StoreMessage, StoreThread, StorePayment } from './xianyu-store-contract.js'
 
-export class StoreBrowserError extends Error {
-  constructor(public code: 'login' | 'verification' | 'rate_limited' | 'structure' | 'changed', message: string, public diagnostic?: StoreDiagnostic) { super(message) }
-}
+import { StorePlatformError as StoreBrowserError } from './store-platform.mjs'
+export { StorePlatformError as StoreBrowserError } from './store-platform.mjs'
 type PageSnapshot = {
   gate: 'ok' | 'login' | 'verification' | 'rate_limited' | 'structure'; account: string;
   conversations: { key: string; name: string; unread: boolean; active: boolean }[];

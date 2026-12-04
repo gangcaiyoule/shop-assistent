@@ -197,3 +197,21 @@ test('read-only inspection imports recognized conversation without model calls o
   assert.equal(s.state, 'stopped'); assert.equal(s.conversations[0].name, f.data.name)
   assert.equal(s.diagnostic.skipped, 1); assert.equal(f.decisions(), 0); assert.equal(f.data.sent.length, 0)
 })
+
+test('inspection refreshes old numeric names and sorts by actual message time, not check time or reversed insertion', async t => {
+  const f = await fixture(t)
+  let name = '200'
+  const oldTime = '2026-11-01T00:00:00.000Z', newTime = '2026-12-04T05:00:00.000Z'
+  f.browser.inspect = async () => ({ gate: 'ok', account: f.data.account,
+    conversations: [{ key: 'new', name, unread: true }, { key: 'old', name: '旧会话', unread: false }, { key: 'empty', name: '空会话', unread: false }],
+    threads: [{ key: 'new', messages: [{ ...buyer('new', '你好'), time: newTime }] }, { key: 'old', messages: [{ ...buyer('old'), time: oldTime }] }, { key: 'empty', messages: [] }], messages: [] })
+  await f.service.command({ method: 'inspect' }); name = 'x***4'
+  const s = await f.service.command({ method: 'inspect' })
+  assert.deepEqual(s.conversations.map(c => c.key), ['new', 'old', 'empty'])
+  assert.equal(s.conversations[0].name, 'x***4'); assert.equal(s.conversations[0].updatedAt, newTime)
+  assert.equal(s.conversations[0].messages[0].text, '你好')
+  f.browser.inspect = async () => ({ gate: 'structure', diagnostic: { checks: [{ label: '拉取会话列表', ok: false, detail: '响应码 400' }] } })
+  const failed = await f.service.command({ method: 'inspect' })
+  assert.match(failed.message, /本次未更新会话/); assert.equal(failed.conversations[0].name, 'x***4')
+  assert.equal(f.decisions(), 0); assert.equal(f.data.sent.length, 0)
+})

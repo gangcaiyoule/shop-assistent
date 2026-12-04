@@ -5,7 +5,7 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
-    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs",
+    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs tests/xianyu-store-websocket.test.mjs",
     "test:xianyu-store:ui": "node tests/xianyu-store-desktop-smoke.mjs",
     "test:xianyu-store:send-ui": "node tests/xianyu-store-send-ui.mjs",
     "test:xianyu-store:send-integration": "node tests/xianyu-store-send-integration.mjs",
@@ -35,12 +35,15 @@
     "@jackwener/opencli": "2.0.3",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",
+    "msgpackr": "1.11.8",
     "playwright-core": "1.65.1",
     "saxes": "5.0.1",
+    "ws": "8.18.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "@types/ws": "8.18.1",
     "electron": "42.11.18",
     "electron-builder": "26.18.0",
     "typescript": "6.0.3"
