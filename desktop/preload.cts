@@ -50,6 +50,7 @@ const api: DesktopAPI = {
     openReference: (refId) => ipcRenderer.invoke('research:request', { method: 'openReference', refId }),
     openBrowser: (page, source = 'xiaohongshu') => ipcRenderer.invoke('research:browser', { page, source }),
   },
+  xianyuStore: { command: (input) => ipcRenderer.invoke('xianyu-store:request', input) },
   attachments: {
     save: (id) => ipcRenderer.invoke('attachment:request', { method: 'save', id }),
     copyImage: (id) => ipcRenderer.invoke('attachment:request', { method: 'copyImage', id }),

@@ -19,6 +19,8 @@ import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
+import { createResearchPlaywright } from './research-playwright.mjs'
+import { createGudongRuntime } from './gudong-runtime.mjs'
 import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -31,7 +33,9 @@ const configDir = join(profile, 'agent-profile')
 const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
-const research = createResearchService(profile)
+const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
+const research = createResearchService(profile, { xianyuBrowser })
+const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
 const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
 // Serialize changes to the selected conversation only through request acceptance,
@@ -407,7 +411,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       const running = [...active.values()]
       for (const run of running) run.controller.abort(new Error('应用已关闭。'))
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
-      await Promise.all([...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await Promise.all([xianyuStore.dispose(), ...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       await research.dispose()
       reply({ id: data.id })
       return
@@ -421,6 +425,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
       case 'research': reply({ id: data.id, value: await research.command(researchCommandSchema.parse(data.command)) }); return
+      case 'xianyuStore': reply({ id: data.id, value: await xianyuStore.command(data.command) }); return
       case 'history':
         reply({ id: data.id, value: await selectOperation(async () => {
           if (!active.size) await recoverCurrentArtifacts()

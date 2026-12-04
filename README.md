@@ -2,6 +2,8 @@
 
 ## Windows 桌面版
 
+「闲鱼托管」使用固定版本的 [GuDong2003/xianyu-auto-reply-fix](https://github.com/GuDong2003/xianyu-auto-reply-fix) 本地后端与原生管理界面，统一负责账号、消息、AI 回复、订单与自动发货。店知管理服务的准备、启动、停止和工作台会话，不再运行原来的闲鱼托管执行器。首次使用请在工作区准备服务，或运行 `npm run gudong:setup`；具体配置、许可证和验证说明见 [接入说明](integrations/gudong/README.md)。
+
 桌面版在本机解析 Excel、保存会话和运行表格工具，并通过配置的模型网关获取助手回复。
 
 开发运行需要 Node.js 22.12+ 和 pnpm。在仓库根目录执行：

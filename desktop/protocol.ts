@@ -9,6 +9,7 @@ import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
 import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
+import type { DesktopXianyuStore, GudongCommand, GudongStatus } from './gudong-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -73,7 +74,7 @@ export type DesktopFrame = {
   onState(listener: (state: FrameState) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
+export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch; xianyuStore?: DesktopXianyuStore }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -86,7 +87,7 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus | GudongStatus
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
@@ -102,6 +103,7 @@ export type Request = { id: string } & (
   | { action: 'task'; command: TaskCommand }
   | { action: 'artifact'; command: ArtifactCommand }
   | { action: 'research'; command: ResearchCommand }
+  | { action: 'xianyuStore'; command: GudongCommand }
   | { action: 'notificationResult'; error?: string }
 )
 

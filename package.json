@@ -22,6 +22,9 @@
     "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
     "desktop:start": "npm run desktop:build && electron .",
     "desktop:pack": "npm run xhs:install && npm run desktop:build && electron-builder --win --x64",
+    "gudong:setup": "node scripts/setup-gudong.mjs",
+    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/gudong-runtime.test.mjs",
+    "test:xianyu-store:ui": "npm run desktop:build && node tests/gudong-desktop-smoke.mjs",
     "xhs:install": "tsc -p desktop/tsconfig.json && node scripts/install-xhs.mjs",
     "test:xhs": "tsc -p desktop/tsconfig.json && node --test tests/xiaohongshu.test.mjs",
     "test:xhs:smoke": "tsc -p desktop/tsconfig.json && node scripts/xhs-smoke.mjs"

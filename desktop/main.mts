@@ -17,6 +17,7 @@ import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from
 import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
 import { isPlaywrightSource, sourceLabels } from './research-sources.js'
 import { openResearchBrowser } from './research-browser.mjs'
+import { gudongCommandSchema } from './gudong-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -304,6 +305,19 @@ if (!app.requestSingleInstanceLock()) {
       if (command.method === 'openReference' && result && typeof result === 'object' && 'referenceUrl' in result && typeof result.referenceUrl === 'string') {
         const url = new URL(result.referenceUrl)
         if (url.origin === 'https://www.xiaohongshu.com' && /^\/explore\/[a-zA-Z0-9_-]+$/.test(url.pathname) && !url.search) await shell.openExternal(url.href)
+      }
+      return result
+    })
+    ipcMain.handle('xianyu-store:request', async (event, input: unknown) => {
+      senderWindow(event)
+      const command = gudongCommandSchema.parse(input)
+      const result = await callWorker({ id: randomUUID(), action: 'xianyuStore', command }) as import('./gudong-contract.js').GudongStatus
+      if (command.method === 'openBrowser' && result.sessionUrl) {
+        const url = new URL(result.sessionUrl)
+        if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/dianzhi/enter') throw new Error('闲鱼本地工作台地址无效。')
+        await shell.openExternal(url.href)
+        const { sessionUrl: _sessionUrl, ...status } = result
+        return status
       }
       return result
     })

@@ -46,7 +46,7 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xhs?: XhsRuntime } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xianyuCooldown?: () => Promise<string | undefined>; xhs?: XhsRuntime } = {}) {
   const runtime = createOpenCliRuntime(profile)
   const xhs = options.xhs ?? createXhsRuntime(profile)
   const browser = options.browser ?? createResearchPlaywright(profile)
@@ -358,6 +358,11 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
     const target = input.action === 'search' ? undefined : resolveTarget('xianyu', 'product', input.target)
     const channel = channelStates.xianyu
+    const externalCooldown = await options.xianyuCooldown?.()
+    if (externalCooldown && Date.parse(externalCooldown) > now()) {
+      if (!channel.retryAfter || Date.parse(externalCooldown) > Date.parse(channel.retryAfter)) channel.retryAfter = externalCooldown
+      throw new ResearchError('RATE_LIMITED', '闲鱼托管仍在限流冷却期，暂不执行闲鱼调研。')
+    }
     await requireConnection('xianyu')
     if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', '闲鱼仍在限流冷却期，请稍后再试。')
     if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请在调研渠道打开闲鱼，由本人处理验证。')
@@ -432,6 +437,8 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       release()
     }
   }
-  return { status, command, execute, xhs, dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose(), xhs.dispose()]) } }
+  return { status, command, execute, xhs,
+    async channelState(source: ConnectedResearchSource) { await load(); return { ...channelStates[source] } },
+    dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose(), xhs.dispose()]) } }
 }
 export type ResearchService = ReturnType<typeof createResearchService>

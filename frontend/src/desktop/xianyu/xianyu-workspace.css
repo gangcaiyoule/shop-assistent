@@ -1,0 +1,15 @@
+.xianyu-workspace{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--background);color:var(--foreground)}
+.xianyu-heading{flex:none;padding:22px 26px 16px;border-bottom:1px solid var(--border)}
+.xianyu-title-row,.xianyu-title,.xianyu-toolbar,.xianyu-actions,.xianyu-footer,.xianyu-footer>span{display:flex;align-items:center;gap:12px}
+.xianyu-title-row,.xianyu-toolbar,.xianyu-footer{justify-content:space-between}
+.xianyu-heading h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.4px}
+.xianyu-heading>p{margin:6px 0 0;color:var(--muted-foreground);font-size:12px}
+.xianyu-toolbar{margin-top:18px;flex-wrap:wrap;gap:14px}
+.xianyu-service-message{flex:1;min-width:200px;color:var(--muted-foreground);font-size:12px;line-height:1.6}
+.xianyu-actions{flex-wrap:wrap;gap:8px}
+.xianyu-engine-frame{display:block;flex:1;width:100%;min-height:0;border:0;background:var(--background)}
+.xianyu-feedback{padding:12px 22px 0;flex:none}
+.xianyu-loading{padding:26px;display:flex;flex:1;flex-direction:column;gap:18px}
+.xianyu-footer{flex:none;flex-wrap:wrap;gap:8px;padding:10px 22px;border-top:1px solid var(--border);color:var(--muted-foreground);font-size:11px}
+.xianyu-footer>span{gap:6px}.xianyu-footer svg{width:14px;height:14px}.xianyu-footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:700px){.xianyu-heading{padding:18px 16px 14px}.xianyu-actions{width:100%}.xianyu-footer{padding-inline:16px}.xianyu-title-row{align-items:flex-start}}
