@@ -39,8 +39,26 @@ export function XianyuWorkspace({ api, active, headerActions }: { api: DesktopXi
   const [bindings, setBindings] = useState<Record<string, string>>({})
   const [config, setConfig] = useState<StoreConfig | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [copyRules, setCopyRules] = useState(false)
+  const accountRef = useRef<string | null>(null)
+  const candidateRef = useRef<string | undefined>(undefined)
+  const formCache = useRef(new Map<string, { config: StoreConfig | null; dirty: boolean; drafts: Record<string, string>; bindings: Record<string, string>; selected: string | null }>())
+  const currentForm = useRef({ config, dirty, drafts, bindings, selected })
+  currentForm.current = { config, dirty, drafts, bindings, selected }
   const busyRef = useRef(false), mounted = useRef(true), epoch = useRef(0)
-  const accept = useCallback((result: StoreStatus) => { setStatus(result); setConfig(c => c ?? result.config); setSelected(key => key && result.conversations.some(c => c.key === key) ? key : result.conversations[0]?.key ?? null) }, [])
+  const accept = useCallback((result: StoreStatus) => {
+    if (candidateRef.current !== result.sellerCandidate?.account) { setCopyRules(false); candidateRef.current = result.sellerCandidate?.account }
+    const nextAccount = result.account ?? ''
+    if (accountRef.current !== nextAccount) {
+      if (accountRef.current !== null) formCache.current.set(accountRef.current, currentForm.current)
+      const cached = formCache.current.get(nextAccount)
+      setConfig(cached?.config ?? result.config); setDirty(cached?.dirty ?? false)
+      setDrafts(cached?.drafts ?? {}); setBindings(cached?.bindings ?? {})
+      setSelected(cached?.selected && result.conversations.some(c => c.key === cached.selected) ? cached.selected : result.conversations[0]?.key ?? null)
+      setCopyRules(false); accountRef.current = nextAccount
+    } else { setConfig(c => c ?? result.config); setSelected(key => key && result.conversations.some(c => c.key === key) ? key : result.conversations[0]?.key ?? null) }
+    setStatus(result)
+  }, [])
   const reload = useCallback(async () => {
     if (busyRef.current) return
     const token = ++epoch.current
@@ -67,13 +85,26 @@ export function XianyuWorkspace({ api, active, headerActions }: { api: DesktopXi
     if (!parsed.success) { setError(parsed.error.issues.map(i => { const index = typeof i.path[1] === 'number' ? `商品 ${i.path[1] + 1}：` : ''; return index + i.message }).slice(0, 3).join('；')); return }
     if (await command({ method: 'save', config: parsed.data }, '商品规则已保存，后续新回复将使用这些规则。')) { setDirty(false); setConfig(parsed.data) }
   }
+  async function switchSeller() {
+    const candidate = status?.sellerCandidate
+    if (!candidate) return
+    let copied: StoreConfig | undefined
+    if (copyRules && !candidate.hasSavedData) {
+      const parsed = storeConfigSchema.safeParse(config)
+      if (!parsed.success) { setError('当前商品规则尚未填写完整，请完善规则或取消复制后切换。'); return }
+      copied = parsed.data
+    }
+    const result = await command({ method: 'switchSeller', account: candidate.account, ...(copied ? { config: copied } : {}) })
+    if (result?.account === candidate.account && !result.sellerCandidate) { setNotice(result.message); setDiagnosticOpen(true); setView('rules') }
+  }
   return <section className="xianyu-workspace" aria-label="闲鱼托管">
     <header className="xianyu-heading">
       <div className="xianyu-title-row"><div><div className="xianyu-inline"><h1>闲鱼托管</h1>{status && <Badge variant={status.state === 'blocked' ? 'destructive' : status.state === 'running' ? 'default' : 'outline'}>{stateLabels[status.state]}</Badge>}</div><p>按你的经营规则，接待顾客、回答咨询、跟进购买意向。</p></div>{headerActions}</div>
-      <div className="xianyu-account-row"><span className="xianyu-store-icon"><Store aria-hidden="true" /></span><div className="xianyu-account"><h2>{status?.account ?? '连接你的闲鱼店铺'}</h2><p>{status?.connected ? '闲鱼消息连接已建立 · 实时接收顾客消息' : '托管使用独立登录资料 · 首次需本人扫码'}</p></div><div className="xianyu-inline xianyu-account-actions"><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'inspect' }, '只读检查完成，未调用 AI、未发送回复。')}>检查连接（不回复）</Button><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'openBrowser' })}><ExternalLink data-icon="inline-start" />{status?.connected ? '查看浏览器' : '打开浏览器登录'}</Button><Button disabled={(busy && !running) || !status || (!running && (dirty || !status.config.products.some(p => p.enabled)))} onClick={() => void command({ method: running ? 'stop' : 'start' })}>{busy ? <LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : running ? <PauseCircle data-icon="inline-start" /> : <Play data-icon="inline-start" />}{running ? '暂停托管' : '开启托管'}</Button></div></div>
+      <div className="xianyu-account-row"><span className="xianyu-store-icon"><Store aria-hidden="true" /></span><div className="xianyu-account"><h2>{status?.accountName ? `${status.accountName} · ${status.account}` : status?.account ?? '连接你的闲鱼店铺'}</h2><p>{status?.connected ? '闲鱼消息连接已建立 · 实时接收顾客消息' : '托管使用独立登录资料 · 首次需本人扫码'}</p></div><div className="xianyu-inline xianyu-account-actions"><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'detectSeller' })}>识别 / 切换卖家</Button><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'inspect' }, undefined)}>检查连接（不回复）</Button><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'openBrowser' })}><ExternalLink data-icon="inline-start" />{status?.connected ? '查看浏览器' : '打开浏览器登录'}</Button><Button disabled={(busy && !running) || !status || (!running && (dirty || !!status.sellerCandidate || !status.config.products.some(p => p.enabled)))} onClick={() => void command({ method: running ? 'stop' : 'start' })}>{busy ? <LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : running ? <PauseCircle data-icon="inline-start" /> : <Play data-icon="inline-start" />}{running ? '暂停托管' : '开启托管'}</Button></div></div>
       <ToggleGroup type="single" value={view} onValueChange={value => { if (value) setView(value) }} spacing={2} aria-label="闲鱼托管页面" className="xianyu-pages"><ToggleGroupItem value="inbox">接待会话 {status && <Badge variant="secondary">{status.conversations.length}</Badge>}</ToggleGroupItem><ToggleGroupItem value="rules">商品与规则{dirty && ' · 未保存'}</ToggleGroupItem><ToggleGroupItem value="history">执行记录</ToggleGroupItem></ToggleGroup>
     </header>
     <div className="xianyu-feedback" aria-live="polite">{error && <Alert variant="destructive"><CircleAlert /><AlertTitle>操作未完成</AlertTitle><AlertDescription>{error}<Button variant="link" size="sm" onClick={() => void reload()}>重新检查</Button></AlertDescription></Alert>}{notice && <p role="status">{notice}</p>}{status?.state === 'blocked' && <Alert><CircleAlert /><AlertTitle>托管已停止</AlertTitle><AlertDescription>{status.message}{status.retryAfter && ` 冷却截止：${time(status.retryAfter)}`}<Button variant="link" size="sm" disabled={busy} onClick={() => void command({ method: 'openBrowser' })}>打开浏览器处理</Button></AlertDescription></Alert>}</div>
+    {status?.sellerCandidate && <div className="xianyu-seller-switch"><Alert><Store /><AlertTitle>检测到其他卖家账号</AlertTitle><AlertDescription><p>当前托管卖家：{status.accountName ?? status.account ?? '尚未绑定'}{status.accountName && `（${status.account}）`}</p><p>浏览器登录卖家：{status.sellerCandidate.name ?? status.sellerCandidate.account}{status.sellerCandidate.name && `（${status.sellerCandidate.account}）`}</p><p>{status.sellerCandidate.hasSavedData ? '此卖家已有独立资料。切换后恢复该卖家的商品规则、会话和交付记录。' : '此卖家将使用独立资料。原卖家的会话、规则和订单交付记录会保留。'}</p>{!status.sellerCandidate.hasSavedData && <FieldGroup><Field orientation="horizontal"><Checkbox id="xy-copy-seller-rules" checked={copyRules} disabled={busy} onCheckedChange={value => setCopyRules(value === true)} /><FieldLabel htmlFor="xy-copy-seller-rules">复制当前表单中的商品规则到新卖家</FieldLabel></Field><FieldDescription>仅复制规则，复制的商品默认关闭；请核对新卖家的商品 ID 后再开启。未保存的表单也可复制。</FieldDescription></FieldGroup>}<p>确认后仅检查连接，托管保持暂停。专用浏览器保持登录卖家号，买家测试请使用其他浏览器或手机。</p><div className="xianyu-inline"><Button disabled={busy} onClick={() => void switchSeller()}>确认切换到此卖家</Button><Button variant="outline" disabled={busy} onClick={() => void command({ method: 'detectSeller' })}>重新识别</Button></div></AlertDescription></Alert></div>}
     {status?.diagnostic && <Collapsible className="xianyu-diagnostic" open={diagnosticOpen} onOpenChange={setDiagnosticOpen}><CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>{diagnosticOpen ? '收起连接检查结果' : '展开连接检查结果'}</CollapsibleTrigger><CollapsibleContent><Alert><AlertTitle>连接检查结果（不回复）</AlertTitle><AlertDescription><ul>{status.diagnostic.checks.map(check => <li key={check.label}>{check.ok ? '✓' : '待处理'} {check.label}：{check.detail}</li>)}</ul></AlertDescription></Alert></CollapsibleContent></Collapsible>}
     {!status ? <div className="xianyu-loading"><Skeleton className="h-8 w-56" /><Skeleton className="h-28 w-full" />{error && <Button variant="outline" onClick={() => void reload()}>重新加载</Button>}</div> : <>
       {view === 'inbox' && <div className="xianyu-inbox">

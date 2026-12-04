@@ -33,5 +33,6 @@ export interface StorePlatformAdapter {
   connected(): boolean
   open(): Promise<void>
   inspect?(signal: AbortSignal): Promise<StoreSnapshot>
+  identify?(signal: AbortSignal): Promise<{ account: string; name?: string }>
   session(signal: AbortSignal, task: (session: StorePlatformSession) => Promise<void>): Promise<void>
 }

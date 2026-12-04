@@ -60,6 +60,7 @@ async function fixture(t, options = {}) {
   const page = {
     goto: async () => {}, bringToFront: async () => {}, isClosed: () => false,
     evaluate: async () => 'test browser',
+    locator: () => ({ first: () => ({ innerText: async () => '测试卖家' }) }),
     context: () => ({ cookies: async () => [{ name: 'unb', value: '100' }, { name: '_m_h5_tk', value: 'secret_123' }],
       request: { post: async url => { calls++; return { json: async () => ({ ret: ['SUCCESS::调用成功'], data: url.includes('login.token') ? { accessToken: 'not-a-real-token' } : { ...paid, ...options.order } }), dispose: async () => {} } } } }),
   }

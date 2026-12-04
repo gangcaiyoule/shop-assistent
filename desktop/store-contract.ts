@@ -31,6 +31,8 @@ export type StoreStatus = {
   connected: boolean; account?: string; lastCheckedAt?: string; retryAfter?: string;
   config: StoreConfig; conversations: StoreConversation[]; records: StoreRecord[];
   diagnostic?: StoreDiagnostic;
+  accountName?: string;
+  sellerCandidate?: { account: string; name?: string; hasSavedData: boolean };
 }
 export type StoreDiagnostic = { at: string; checks: { label: string; ok: boolean; detail: string }[]; skipped: number; rejected: number; messageCount: number }
 export const storeCommandSchema = z.discriminatedUnion('method', [
@@ -38,6 +40,8 @@ export const storeCommandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('save'), config: storeConfigSchema }).strict(),
   z.object({ method: z.literal('openBrowser') }).strict(),
   z.object({ method: z.literal('inspect') }).strict(),
+  z.object({ method: z.literal('detectSeller') }).strict(),
+  z.object({ method: z.literal('switchSeller'), account: z.string().regex(/^\d{1,30}$/), config: storeConfigSchema.optional() }).strict(),
   z.object({ method: z.literal('start') }).strict(),
   z.object({ method: z.literal('stop') }).strict(),
   z.object({ method: z.literal('takeover'), key: z.string().min(1).max(128), human: z.boolean() }).strict(),

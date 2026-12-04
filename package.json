@@ -5,7 +5,8 @@
   "private": true,
   "main": "desktop-dist/main.mjs",
   "scripts": {
-    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs tests/xianyu-store-websocket.test.mjs",
+    "test:xianyu-store": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/xianyu-store.test.mjs tests/xianyu-store-browser.test.mjs tests/xianyu-store-websocket.test.mjs tests/store-sellers.test.mjs",
+    "test:xianyu-store:sellers-ui": "npm run desktop:build && node tests/store-sellers-ui.mjs",
     "test:xianyu-store:ui": "node tests/xianyu-store-desktop-smoke.mjs",
     "test:xianyu-store:send-ui": "node tests/xianyu-store-send-ui.mjs",
     "test:xianyu-store:send-integration": "node tests/xianyu-store-send-integration.mjs",

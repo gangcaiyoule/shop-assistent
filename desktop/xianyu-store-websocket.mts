@@ -274,6 +274,20 @@ export function createXianyuWebSocketAdapter(runtime: ResearchBrowserRuntime, op
   }
   return {
     platform: 'xianyu', transport: 'websocket', connected: () => connected,
+    async identify(signal) {
+      return runtime.withPage(signal, async page => {
+        await page.goto(IM_PAGE, { waitUntil: 'domcontentloaded' })
+        const cookies = await page.context().cookies('https://www.goofish.com')
+        const account = numericId(cookies.find(c => c.name === 'unb')?.value)
+        if (!account) throw new StorePlatformError('login', '请先在专用浏览器登录卖家账号。')
+        const name = await page.locator('[class*="user-order-container--"] [class*="nick--"]').first().innerText({ timeout: 3000 }).catch(() => '')
+        // Verify the cookie again after reading the display name, so a login
+        // transition cannot silently select an earlier account.
+        const current = numericId((await page.context().cookies('https://www.goofish.com')).find(c => c.name === 'unb')?.value)
+        if (current !== account) throw new StorePlatformError('login', '登录账号正在变化，请完成登录后重新识别。')
+        return { account, ...(name.trim() ? { name: name.trim().slice(0, 100) } : {}) }
+      })
+    },
     async open() { if (live && !live.isClosed()) await live.bringToFront(); else await runtime.openLogin(IM_PAGE) },
     async inspect(signal): Promise<StoreSnapshot> {
       try { return await withSession(signal, session => session.scan()) }
