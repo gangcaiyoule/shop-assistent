@@ -648,10 +648,6 @@ button:disabled, select:disabled { cursor: not-allowed; }
   box-shadow: none;
 }
 
-.composer-group:has(textarea:focus-visible) {
-  box-shadow: 0 0 0 2px var(--foreground), 0 0 0 6px var(--brand-accent-soft);
-}
-
 .composer-group > textarea {
   flex: none;
   width: 100%;
