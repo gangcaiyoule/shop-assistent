@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/sidebar'
 import { DiagnosisChat } from '@/components/workspace/diagnosis-chat'
 import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
-import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
+import { ChatAttachmentTray, ChatMessageAttachments, useChatAttachments } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
 import heroWordmark from '@/assets/lantern-wordmark-hero.png'
@@ -26,13 +26,11 @@ import { DesktopTitlebar } from './desktop-titlebar'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
 import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
-import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
 import { XianyuWorkspace } from './xianyu/xianyu-workspace'
-import { ResearchConnection } from './research-connection'
 import { ChannelDock, ChannelTrace } from './channel-login-card'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
-import { ChatComposerMenu } from './chat-composer-menu'
+import { ChatComposerControls } from './chat-composer-controls'
 import './desktop-shell.css'
 
 const pages = [
@@ -303,6 +301,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const pendingChannelCards = [...latestChannelCards.values()].filter((card) => !card.submitted)
 
   const chatProps = {
+    composerActions: <ChatComposerControls workspacePicker={workspacePickerProps} attachments={attachments} research={api.research}
+      webEnabled={webEnabled} onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />,
     draft: chat.draft,
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
@@ -380,12 +380,6 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
     </div>
     <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
-      composerContext={workspacePickerProps && <WorkspacePicker {...workspacePickerProps} />}
-      composerActions={<>
-        <ChatAttachmentButton attachments={attachments} disabled={composerToolsDisabled} />
-        <WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={composerToolsDisabled} />
-        <ResearchConnection api={api.research} disabled={composerToolsDisabled} />
-      </>}
       welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
   </section>
 
@@ -451,10 +445,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
-          composerContext={workspacePickerProps && <div className="composer-context"><WorkspacePicker {...workspacePickerProps} compact /></div>}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
-          composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
-            onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />}
           welcome={<div className="chat-hero">
             <img className="chat-hero-mark" src={heroWordmark} alt="Lantern" width={204} height={72} />
             <h2>今天，店里怎么样？</h2>
