@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Lantern · 设计稿</title>
+<style>
+/* ---------- tokens ---------- */
+:root {
+  --bg: #ffffff;
+  --surface: oklch(0.981 0.0022 45);
+  --surface-2: oklch(0.952 0.0034 45);
+  --field: oklch(0.965 0.0028 45);
+  --ink: oklch(0.21 0.008 45);
+  --ink-2: oklch(0.40 0.008 45);
+  --ink-3: oklch(0.53 0.007 45);
+  --line: oklch(0.925 0.004 45);
+  --line-soft: oklch(0.955 0.003 45);
+  --accent: oklch(0.55 0.175 32);
+  --accent-quiet: oklch(0.55 0.175 32 / 0.10);
+  --on-accent: #fff;
+  --hover: oklch(0.21 0.008 45 / 0.045);
+  --wordmark-filter: none;
+  --r-s: 6px;
+  --r-m: 8px;
+  --r-l: 12px;
+  --r-xl: 18px;
+}
+.theme-dark {
+  --bg: oklch(0.185 0.004 45);
+  --surface: oklch(0.152 0.004 45);
+  --surface-2: oklch(0.255 0.005 45);
+  --field: oklch(0.238 0.005 45);
+  --ink: oklch(0.945 0.003 45);
+  --ink-2: oklch(0.79 0.004 45);
+  --ink-3: oklch(0.68 0.005 45);
+  --line: oklch(0.30 0.005 45);
+  --line-soft: oklch(0.255 0.005 45);
+  --accent: oklch(0.66 0.145 34);
+  --accent-quiet: oklch(0.66 0.145 34 / 0.16);
+  --on-accent: oklch(0.16 0.01 40);
+  --hover: oklch(1 0 0 / 0.055);
+  --wordmark-filter: invert(1);
+}
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; border: 0; }
+html, body { height: 100%; }
+body {
+  font-family: "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; cursor: pointer; }
+svg { display: block; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.column { width: min(100%, 648px); margin-inline: auto; }
+
+/* ---------- titlebar ---------- */
+.titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 38px;
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.tb-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+  -webkit-app-region: no-drag;
+}
+.tb-btn:hover { background: var(--hover); color: var(--ink); }
+.tb-btn svg { width: 15px; height: 15px; }
+.tb-left { display: flex; align-items: center; padding-inline-start: 8px; }
+.doc-title {
+  min-width: 0;
+  margin-inline-start: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.tb-right { display: flex; align-items: center; margin-inline-start: auto; -webkit-app-region: no-drag; }
+.wincontrols { display: flex; margin-inline-start: 6px; }
+.wc { display: grid; place-items: center; width: 46px; height: 38px; color: var(--ink-2); }
+.wc:hover { background: var(--hover); }
+.wc.close:hover { background: #c42b1c; color: #fff; }
+.wc svg { width: 10px; height: 10px; }
+
+/* ---------- body ---------- */
+.body { display: flex; flex: 1; min-height: 0; }
+
+/* ---------- sidebar ---------- */
+.sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 232px;
+  padding: 18px 12px 12px;
+  border-inline-end: 1px solid var(--line);
+  background: var(--surface);
+}
+.brand { padding: 0 6px; }
+.wordmark { display: block; height: 32px; width: auto; filter: var(--wordmark-filter); opacity: .92; }
+
+.new-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  margin-top: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  color: var(--ink);
+  font-size: 13px;
+  transition: background-color 130ms cubic-bezier(.2,.7,.2,1);
+}
+.new-chat:hover { background: var(--surface-2); }
+.new-chat svg { width: 15px; height: 15px; color: var(--ink-2); }
+.new-chat .kbd { margin-inline-start: auto; color: var(--ink-3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+.nav { display: flex; flex-direction: column; gap: 1px; margin-top: 14px; }
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--r-m);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: start;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.nav-item svg { width: 16px; height: 16px; flex: none; }
+.nav-item:hover { background: var(--hover); color: var(--ink); }
+.nav-item[aria-current="page"] { background: var(--surface-2); color: var(--ink); font-weight: 500; }
+
+.library { display: flex; flex: 1; flex-direction: column; min-height: 0; margin-top: 20px; }
+.lib-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 9px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+.lib-head .grow { flex: 1; }
+.lib-head .count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.lib-search { display: grid; place-items: center; width: 18px; height: 18px; margin-inline-end: -3px; border-radius: 4px; color: var(--ink-3); }
+.lib-search:hover { background: var(--hover); color: var(--ink); }
+.lib-search svg { width: 12px; height: 12px; }
+
+.folder {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin-top: 4px;
+  padding: 0 7px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.folder svg { width: 14px; height: 14px; flex: none; color: var(--ink-3); }
+.folder .chev { width: 11px; height: 11px; }
+
+.convs { display: flex; flex-direction: column; margin-top: 2px; padding-inline-start: 8px; overflow: hidden; }
+.conv {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  transition: background-color 110ms ease-out;
+}
+.conv:hover { background: var(--hover); color: var(--ink); }
+.conv[aria-current="true"] { background: var(--surface-2); color: var(--ink); font-weight: 500; }
+.conv .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv time { flex: none; color: var(--ink-3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.conv .running { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+.side-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 9px 9px 2px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.side-foot svg { width: 13px; height: 13px; }
+
+/* ---------- pane ---------- */
+.pane { display: flex; flex: 1; flex-direction: column; min-width: 0; background: var(--bg); }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* empty state */
+.empty { display: flex; min-height: 100%; flex-direction: column; align-items: center; justify-content: center; padding: 36px 40px; text-align: center; }
+.hero-mark { height: 72px; width: auto; margin-bottom: 28px; filter: var(--wordmark-filter); opacity: .95; }
+.empty h1 {
+  color: var(--ink);
+  font-size: 29px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.014em;
+  text-wrap: balance;
+}
+.empty .lede { max-width: 36em; margin-top: 11px; color: var(--ink-3); font-size: 14px; line-height: 1.7; text-wrap: pretty; }
+.starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 26px; }
+.starter {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.starter:hover { background: var(--surface-2); color: var(--ink); }
+
+/* thread */
+.thread { display: none; padding: 30px 40px 12px; }
+.thread .column { display: flex; flex-direction: column; gap: 26px; }
+.turn-you { align-self: flex-start; }
+.turn-you p {
+  display: inline-block;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: var(--field);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.byline { display: flex; align-items: center; gap: 7px; color: var(--ink-3); font-size: 12px; }
+.byline .seal { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.ai-body { display: flex; flex-direction: column; gap: 13px; margin-top: 11px; }
+.ai-body .lead { font-size: 14px; line-height: 1.75; }
+
+table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.data th {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: start;
+}
+table.data td { padding: 9px 10px; border-bottom: 1px solid var(--line-soft); }
+table.data tr:last-child td { border-bottom: 0; }
+table.data .n { text-align: end; font-variant-numeric: tabular-nums; }
+table.data .down { color: var(--accent); font-weight: 500; }
+
+.cite { display: flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 12px; }
+.cite svg { width: 13px; height: 13px; flex: none; }
+.cite b { color: var(--ink-2); font-weight: 500; }
+
+/* composer dock */
+.dock { flex: none; padding: 0 40px 24px; background: var(--bg); }
+.composer {
+  display: flex;
+  flex-direction: column;
+  min-height: 104px;
+  border-radius: var(--r-xl);
+  background: var(--field);
+  transition: box-shadow 140ms ease-out;
+}
+.composer:focus-within { box-shadow: 0 0 0 2px var(--ink), 0 0 0 6px var(--accent-quiet); }
+.composer textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 56px;
+  padding: 13px 15px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.composer textarea::placeholder { color: var(--ink-3); }
+.bar { display: flex; align-items: center; gap: 4px; padding: 0 10px 10px 11px; }
+.bar .grow { flex: 1; }
+.plus {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink-2);
+}
+.plus:hover { color: var(--ink); border-color: var(--ink-3); }
+.plus svg { width: 13px; height: 13px; }
+
+.ctx {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding-inline: 8px;
+  border-radius: var(--r-s);
+  color: var(--ink-3);
+  font-size: 12px;
+  transition: background-color 110ms ease-out, color 110ms;
+}
+.ctx:hover { background: var(--hover); color: var(--ink-2); }
+.ctx svg { width: 13px; height: 13px; flex: none; }
+.ctx .chev { width: 11px; height: 11px; }
+
+.send {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: filter 130ms ease-out;
+}
+.send:hover { filter: brightness(1.08); }
+.send svg { width: 15px; height: 15px; }
+
+/* mode switch (mockup only) */
+.mode-thread .empty { display: none; }
+.mode-thread .thread { display: block; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="titlebar">
+    <div class="tb-left">
+      <button class="tb-btn" aria-label="收起侧栏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+      </button>
+      <span class="doc-title">新对话</span>
+    </div>
+    <div class="tb-right">
+      <button class="tb-btn" aria-label="助手面板">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+      </button>
+      <div class="wincontrols">
+        <button class="wc" aria-label="最小化"><svg viewBox="0 0 10 10" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg></button>
+        <button class="wc" aria-label="最大化"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x=".5" y=".5" width="9" height="9"/></svg></button>
+        <button class="wc close" aria-label="关闭"><svg viewBox="0 0 10 10" stroke="currentColor" stroke-width="1"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="brand"><img class="wordmark" src="lantern-wordmark-120.png" alt="Lantern"></div>
+
+      <button class="new-chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        新对话
+        <span class="kbd">Ctrl N</span>
+      </button>
+
+      <nav class="nav" aria-label="工作区">
+        <button class="nav-item" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-3.8-.8L3 21l1.9-4.9A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg>
+          诊断对话
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>
+          经营数据
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          分析图表
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          定时任务
+        </button>
+      </nav>
+
+      <div class="library">
+        <div class="lib-head">
+          <span>工作文件夹</span>
+          <span class="grow"></span>
+          <span class="count">25</span>
+          <button class="lib-search" aria-label="搜索会话">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          </button>
+        </div>
+
+        <div class="folder">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          workspace
+        </div>
+
+        <div class="convs">
+          <div class="conv" aria-current="true"><span class="label">这周哪些商品卖少了</span><time>22:14</time></div>
+          <div class="conv"><span class="label">小红书渠道为什么掉了</span><span class="running"></span><time>昨天</time></div>
+          <div class="conv"><span class="label">整理本周经营周报</span><time>昨天</time></div>
+          <div class="conv"><span class="label">客流下滑是从哪天开始的</span><time>3 天</time></div>
+          <div class="conv"><span class="label">618 备货是不是备多了</span><time>5 天</time></div>
+          <div class="conv"><span class="label">毛利率掉了 2 个点，原因</span><time>1 周</time></div>
+          <div class="conv"><span class="label">退货集中在哪几款</span><time>1 周</time></div>
+        </div>
+      </div>
+
+      <div class="side-foot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M12 9v12"/></svg>
+        文件存于本机
+      </div>
+    </aside>
+
+    <main class="pane">
+      <div class="scroll">
+        <div class="empty">
+          <div class="column">
+            <img class="hero-mark" src="lantern-wordmark-176.png" alt="Lantern">
+            <h1>今天，店里怎么样？</h1>
+            <p class="lede">我能看销量、找原因、整理经营周报，每个结论都会指出依据。</p>
+            <div class="starters">
+              <button class="starter">这周哪些商品卖少了</button>
+              <button class="starter">小红书渠道为什么掉了</button>
+              <button class="starter">整理本周经营周报</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="thread">
+          <div class="column">
+            <div class="turn-you"><p>这周哪些商品卖少了？</p></div>
+            <article>
+              <div class="byline"><span class="seal"></span>Lantern 诊断</div>
+              <div class="ai-body">
+                <p class="lead">这周有 3 款商品销量掉了两成以上，都集中在小红书渠道。</p>
+                <table class="data">
+                  <thead><tr><th>商品</th><th class="n">本周</th><th class="n">上周</th><th class="n">变化</th></tr></thead>
+                  <tbody>
+                    <tr><td>陶瓷马克杯 350ml</td><td class="n">42</td><td class="n">78</td><td class="n down">−46%</td></tr>
+                    <tr><td>黄铜烛台 小号</td><td class="n">31</td><td class="n">54</td><td class="n down">−43%</td></tr>
+                    <tr><td>亚麻餐垫 4 件套</td><td class="n">18</td><td class="n">29</td><td class="n down">−38%</td></tr>
+                  </tbody>
+                </table>
+                <p class="cite">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l4 4v14H5V3z"/><path d="M9 12h6M9 16h4"/></svg>
+                  依据 <b>销售明细.xlsx</b> 第 128–219 行，可在「经营数据」里核对
+                </p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock">
+        <div class="column">
+          <div class="composer">
+            <textarea rows="1" placeholder="问问店里的经营情况…"></textarea>
+            <div class="bar">
+              <button class="plus" aria-label="添加附件">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button class="ctx">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                工作目录 · workspace
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <button class="ctx">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/></svg>
+                联网
+              </button>
+              <span class="grow"></span>
+              <button class="send" aria-label="发送">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

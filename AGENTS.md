@@ -9,6 +9,7 @@
 
 ## Worktree 与验证
 
+- 新建 worktree 后，将源 checkout 根目录的 `.env` 复制到新 worktree 根目录；目标文件已存在时不覆盖，且不得提交到 Git。
 - 新建 worktree 后，依赖不会从原 checkout 自动复制。运行桌面客户端前，在根目录执行 `npm ci`，在 `frontend` 目录执行 `pnpm install --frozen-lockfile`。
 - 修改桌面客户端或其前端后，运行根目录的 `npm run desktop:build`，同时验证桌面端 TypeScript 编译和前端打包；不能只验证前端构建。
 

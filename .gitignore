@@ -16,3 +16,5 @@ design-preview/
 **/__pycache__/
 *.pyc
 /resources/xiaohongshu/v*/
+/data/
+/.*/

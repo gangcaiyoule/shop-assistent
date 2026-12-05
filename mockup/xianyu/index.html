@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>店知 · 闲鱼托管设计稿</title>
+<style>
+:root{
+  --bg:#fff;
+  --ink:oklch(.21 .008 45);
+  --ink-2:#4a4745;
+  --ink-3:#6b6764;
+  --line:oklch(.925 .004 45);
+  --line-soft:oklch(.955 .003 45);
+  --shell:oklch(.981 .0022 45);
+  --muted:oklch(.965 .0028 45);
+  --accent:oklch(.55 .175 32);
+  --pos:#1f7a4d;
+  --warn:#95501f;
+  --bad:#a3211b;
+  --r:8px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  font-size:13px;line-height:1.6;color:var(--ink);background:var(--shell);
+  -webkit-font-smoothing:antialiased;overflow:hidden;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block;flex:none}
+.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- window chrome ---------- */
+.app{display:flex;flex-direction:column;height:100vh}
+.titlebar{height:38px;flex:none;display:flex;align-items:center;padding-left:12px}
+.tb-btn{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--ink-2)}
+.tb-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.window-controls{margin-left:auto;display:flex}
+.window-control{display:grid;place-items:center;width:46px;height:38px;color:var(--ink-2)}
+.window-control svg{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:1.1;stroke-linecap:round}
+
+/* ---------- shell ---------- */
+.shell{flex:1;display:flex;min-height:0}
+.sidebar{width:232px;flex:none;display:flex;flex-direction:column;min-height:0;padding:18px 12px 12px}
+.brand{display:flex;align-items:center;height:32px;margin-left:6px}
+.brand img{height:32px;width:auto;opacity:.92}
+.new-conv{display:flex;align-items:center;gap:8px;height:34px;margin-top:20px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r);font-size:13px;text-align:left}
+.new-conv kbd{margin-left:auto;font:400 10.5px inherit;color:var(--ink-3)}
+.nav{margin-top:14px;display:flex;flex-direction:column;gap:2px}
+.nav-item{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border-radius:var(--r);color:var(--ink-2);font-size:13px}
+.nav-item .i{width:16px;height:16px;color:var(--ink-3)}
+.nav-item.is-active{background:var(--muted);color:var(--ink);font-weight:500}
+.nav-item.is-active .i{color:var(--ink-2)}
+.library{margin-top:18px;padding-top:14px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:1px;min-height:0;overflow:hidden}
+.lib-label{font-size:11px;font-weight:600;color:var(--ink-3);padding:0 9px 8px}
+.workspace{display:flex;align-items:center;gap:7px;height:30px;padding:0 7px;border-radius:var(--r);font-size:12.5px;color:var(--ink-2)}
+.workspace .i{width:15px;height:15px;color:var(--ink-3)}
+.workspace .count{margin-left:auto;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.conv{display:flex;align-items:center;gap:8px;height:31px;padding:0 8px 0 28px;border-radius:var(--r);font-size:12.5px;color:var(--ink-2)}
+.conv span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conv time{margin-left:auto;flex:none;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sidebar-foot{margin-top:auto;display:flex;align-items:center;gap:7px;padding:10px 7px 0;border-top:1px solid var(--line-soft);font-size:11.5px;color:var(--ink-3)}
+.sidebar-foot .i{width:15px;height:15px}
+
+/* ---------- content pane ---------- */
+.pane{
+  flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg);border-top:1px solid var(--line);border-left:1px solid var(--line);border-top-left-radius:12px;
+}
+.xw-header{flex:none;height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 28px;border-bottom:1px solid var(--line)}
+.xw-title{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600;white-space:nowrap}
+.xw-title .i{width:18px;height:18px;color:var(--ink-2)}
+.xw-head-right{display:flex;align-items:center;gap:10px;min-width:0}
+.status{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--line);flex:none}
+.dot.live{background:var(--pos);box-shadow:0 0 0 3px color-mix(in srgb,var(--pos) 13%,transparent)}
+.dot.warn{background:var(--warn)}
+.dot.off{background:#bdb8b5}
+.account-select{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 8px 0 9px;border:1px solid var(--line);border-radius:var(--r);font-size:12.5px;color:var(--ink-2);background:#fff;white-space:nowrap}
+.account-select .avatar-s{width:16px;height:16px;border-radius:5px;background:var(--muted);display:grid;place-items:center;color:var(--ink-3)}
+.account-select .avatar-s svg{width:11px;height:11px}
+.account-select .i{width:12px;height:12px;color:var(--ink-3)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:var(--r);font-size:12.5px;font-weight:500;white-space:nowrap}
+.btn .i{width:14px;height:14px}
+.btn.primary{background:var(--ink);color:#fff}
+.btn.outline{border:1px solid var(--line);background:#fff;color:var(--ink)}
+.btn.ghost{color:var(--ink-2)}
+.icon-btn{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--r);color:var(--ink-3)}
+.icon-btn .i{width:16px;height:16px}
+.divider-v{width:1px;height:18px;background:var(--line);margin:0 2px}
+.tb-assistant{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--ink-2)}
+.tb-assistant .i{width:16px;height:16px}
+
+/* ---------- tabs ---------- */
+.xw-tabs{flex:none;display:flex;align-items:stretch;gap:2px;height:44px;padding:0 28px;border-bottom:1px solid var(--line)}
+.xw-tab{position:relative;display:flex;align-items:center;padding:0 12px;font-size:13px;color:var(--ink-3)}
+.xw-tab.is-active{color:var(--ink);font-weight:500}
+.xw-tab.is-active::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;border-radius:1px 1px 0 0;background:var(--ink)}
+
+/* ---------- page body ---------- */
+.xw-scroll{flex:1;min-height:0;overflow:hidden}
+.xw-content{width:min(100%,1100px);margin:0 auto;padding:30px 32px 28px}
+.page{display:none}
+body[data-page="accounts"] .page-accounts,
+body[data-page="items"] .page-items,
+body[data-page="reply"] .page-reply,
+body[data-page="orders"] .page-orders,
+body[data-page="qr"] .page-accounts{display:block}
+body[data-page="qr"] .page-accounts{filter:saturate(1)}
+body[data-page="items"] .tab-items,
+body[data-page="reply"] .tab-reply,
+body[data-page="orders"] .tab-orders,
+body[data-page="accounts"] .tab-accounts,
+body[data-page="qr"] .tab-accounts{color:var(--ink);font-weight:500}
+body[data-page="items"] .tab-items::after,
+body[data-page="reply"] .tab-reply::after,
+body[data-page="orders"] .tab-orders::after,
+body[data-page="accounts"] .tab-accounts::after,
+body[data-page="qr"] .tab-accounts::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;border-radius:1px 1px 0 0;background:var(--ink)}
+
+.sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.sec-head h1{font-size:23px;font-weight:700;letter-spacing:-.025em;line-height:1.35}
+.sec-head p{margin-top:7px;max-width:600px;font-size:13px;line-height:1.65;color:var(--ink-3)}
+.sec-actions{display:flex;align-items:center;gap:8px;flex:none;padding-top:2px}
+
+.summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:16px;font-size:12.5px;color:var(--ink-3)}
+.summary b{font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.summary .sep{color:var(--line)}
+
+.list{margin-top:22px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#fff}
+.list > * + *{border-top:1px solid var(--line)}
+
+/* accounts */
+.acct{display:flex;gap:13px;padding:16px 20px 14px}
+.avatar{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:9px;background:var(--muted);color:var(--ink-2)}
+.avatar .i{width:17px;height:17px}
+.acct-main{flex:1;min-width:0}
+.acct-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.acct-name{font-size:15px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.remark{font-size:12px;color:var(--ink-3)}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);white-space:nowrap}
+.state.pos{color:var(--pos)}
+.state.off{color:var(--ink-3)}
+.acct-right{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.meta{margin-top:6px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;color:var(--ink-3)}
+.meta b{font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.meta .sep{color:var(--line)}
+.acct-note{margin-top:8px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--warn)}
+.acct-note .i{width:14px;height:14px}
+.switch{position:relative;width:36px;height:20px;flex:none;border-radius:999px;border:1px solid var(--line);background:var(--muted)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.16);transition:none}
+.switch.on{background:var(--ink);border-color:var(--ink)}
+.switch.on::after{left:18px}
+
+/* service */
+.service{margin-top:26px}
+.service-head{display:flex;align-items:baseline;gap:8px}
+.service-head h2{font-size:13px;font-weight:600}
+.service-head span{font-size:11.5px;color:var(--ink-3)}
+.service-list{margin-top:9px;border:1px solid var(--line);border-radius:var(--r);background:#fff}
+.service-row{display:flex;align-items:center;gap:14px;padding:9px 16px;font-size:12.5px;color:var(--ink-2)}
+.service-row + .service-row{border-top:1px solid var(--line)}
+.service-row .k{width:56px;flex:none;font-size:12px;color:var(--ink-3)}
+.service-row .v{flex:1;min-width:0}
+.service-row .btn{flex:none;height:26px;padding:0 9px;font-size:12px}
+
+/* todo */
+.todo{margin-top:24px}
+.todo-head{display:flex;align-items:baseline;gap:8px}
+.todo-head h2{font-size:13px;font-weight:600}
+.todo-head span{font-size:11.5px;color:var(--ink-3)}
+.todo-list{margin-top:10px;border:1px solid var(--line);border-radius:var(--r);background:#fff}
+.todo-row{display:flex;align-items:center;gap:10px;padding:11px 16px;font-size:12.5px;color:var(--ink-2)}
+.todo-row + .todo-row{border-top:1px solid var(--line)}
+.todo-row > .i{width:15px;height:15px;color:var(--ink-3)}
+.todo-row b{font-weight:500;color:var(--ink)}
+.todo-row .when{margin-left:auto;flex:none;font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.todo-row .btn{flex:none;margin-left:4px}
+
+/* items */
+.toolbar{display:flex;align-items:center;gap:10px;margin-top:20px}
+.search{display:flex;align-items:center;gap:7px;height:32px;width:268px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r);font-size:12.5px;color:var(--ink-3);background:#fff}
+.search .i{width:14px;height:14px}
+.toolbar .spacer{flex:1}
+.toolbar .note{font-size:11.5px;color:var(--ink-3)}
+.item{display:flex;align-items:center;gap:14px;padding:15px 20px}
+.item-main{flex:1;min-width:0}
+.item-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-meta{margin-top:5px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 13px;font-size:12px;color:var(--ink-3)}
+.item-meta b{font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.item-meta .sep{color:var(--line)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--line);border-radius:999px;font-size:11px;color:var(--ink-2);background:#fff;white-space:nowrap}
+.badge.muted{color:var(--ink-3)}
+.item-right{display:flex;align-items:center;gap:8px;flex:none}
+
+/* reply */
+.seg{display:inline-flex;gap:2px;padding:2px;margin-top:18px;border-radius:9px;background:var(--muted)}
+.seg button{height:26px;padding:0 11px;border-radius:7px;font-size:12.5px;color:var(--ink-3)}
+.seg button.is-on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 2px rgb(0 0 0/.06)}
+.kwrow{display:flex;align-items:flex-start;gap:14px;padding:15px 20px}
+.kw-main{flex:1;min-width:0}
+.kw-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.kw-text{font-size:13px;font-weight:500}
+.kw-scope{font-size:11.5px;color:var(--ink-3)}
+.reply-text{margin-top:6px;font-size:12.5px;color:var(--ink-2);line-height:1.7}
+.kw-actions{display:flex;gap:2px;flex:none}
+.foot-note{margin-top:18px;display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.75;color:var(--ink-3);max-width:70ch}
+.foot-note .i{width:14px;height:14px;margin-top:3px}
+
+/* orders */
+.filters{display:flex;gap:4px;margin-top:18px}
+.chip{height:28px;padding:0 10px;border-radius:7px;font-size:12.5px;color:var(--ink-3)}
+.chip.is-on{background:var(--muted);color:var(--ink);font-weight:500}
+.order{display:flex;align-items:center;gap:16px;padding:14px 20px}
+.order-id{width:136px;flex:none;font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.order-main{flex:1;min-width:0}
+.order-title{font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.order-sub{margin-top:3px;display:flex;gap:10px;font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.amount{width:98px;flex:none;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+.order-state{width:86px;flex:none;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}
+.order-state.bad{color:var(--bad)}
+.order-state.warn{color:var(--warn)}
+.order-right{flex:none;display:flex;gap:6px}
+.logs{margin-top:26px}
+.logs-head{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+.logs-head .i{width:13px;height:13px;color:var(--ink-3)}
+.logs-list{margin-top:9px;border:1px solid var(--line);border-radius:var(--r);background:#fff}
+.log-row{display:flex;align-items:center;gap:12px;padding:9px 16px;font-size:12px;color:var(--ink-2)}
+.log-row + .log-row{border-top:1px solid var(--line)}
+.log-row time{width:44px;flex:none;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.log-row .ok{color:var(--pos)}
+.log-row .bad{color:var(--bad)}
+.log-row span:last-child{margin-left:auto;color:var(--ink-3);font-size:11.5px}
+
+/* pane footer */
+.xw-foot{flex:none;height:38px;display:flex;align-items:center;gap:8px;padding:0 28px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-3)}
+.xw-foot .i{width:14px;height:14px}
+.xw-foot .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.xw-foot a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+
+/* ---------- dialog ---------- */
+.overlay{display:none;position:fixed;inset:0;z-index:40;background:rgb(24 21 20 / 30%);place-items:center}
+body[data-page="qr"] .overlay{display:grid}
+.dialog{width:400px;border-radius:12px;background:#fff;box-shadow:0 24px 64px rgb(0 0 0/.22),0 2px 8px rgb(0 0 0/.06);padding:22px 24px 20px}
+.dlg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.dlg-head h2{font-size:16px;font-weight:600;letter-spacing:-.01em}
+.dlg-head p{margin-top:5px;font-size:12.5px;color:var(--ink-3)}
+.dlg-head .icon-btn{width:26px;height:26px;margin:-4px -6px 0 0}
+.qr-wrap{width:196px;height:196px;margin:22px auto 0;padding:12px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+.qr-wrap svg{width:100%;height:100%}
+.qr-state{margin-top:16px;display:flex;align-items:center;justify-content:center;gap:7px;font-size:12.5px;color:var(--ink-2)}
+.qr-state b{font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.qr-hint{margin-top:6px;text-align:center;font-size:12px;color:var(--ink-3)}
+.dlg-foot{margin-top:20px;display:flex;gap:8px;justify-content:center}
+.dlg-note{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.7;color:var(--ink-3);text-align:center}
+</style>
+</head>
+<body data-page="accounts">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path d="M4.5 5.5h15v11h-8.7L6 20.2v-3.7H4.5z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-4.5"/><path d="M12.5 16V8"/><path d="M17 16v-6.5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.4l2.8 1.7"/></symbol>
+    <symbol id="i-store" viewBox="0 0 24 24"><path d="M4.5 9.5V19h15V9.5"/><path d="M3.5 9.5l1.6-5h13.8l1.6 5a2.6 2.6 0 0 1-4.9 1.1 2.6 2.6 0 0 1-4.9 0 2.6 2.6 0 0 1-4.9-1.1z"/><path d="M9.5 19v-5h5v5"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-assistant" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-hdd" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M7 12h10"/><circle cx="7.2" cy="15" r=".9"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.2"/><path d="M15.6 15.6L20 20"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5 5.5-5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19.2 5.2v4h-4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 8v4.6"/><circle cx="12" cy="15.9" r=".9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-msg2" viewBox="0 0 24 24"><path d="M4.5 6.5h15v10h-8.2L6.5 19.8v-3.3H4.5z"/><path d="M8 10h8"/><path d="M8 13h5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M4.5 8.2L12 4.5l7.5 3.7v7.6L12 19.5l-7.5-3.7z"/><path d="M4.5 8.2L12 12l7.5-3.8M12 12v7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5.5 5.5l13 13M18.5 5.5l-13 13"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <div class="titlebar">
+    <button class="tb-btn" aria-label="收起导航"><svg class="i" viewBox="0 0 24 24"><use href="#i-panel"/></svg></button>
+    <div class="window-controls">
+      <span class="window-control"><svg viewBox="0 0 24 24"><use href="#i-min"/></svg></span>
+      <span class="window-control"><svg viewBox="0 0 24 24"><use href="#i-max"/></svg></span>
+      <span class="window-control"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></span>
+    </div>
+  </div>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><img src="../../frontend/src/assets/lantern-wordmark-sidebar.png" alt="Lantern"></div>
+      <button class="new-conv"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 19.5l1-4.2L16 4.8a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.7 18.5z"/></svg>新对话<kbd>Ctrl N</kbd></button>
+      <nav class="nav">
+        <div class="nav-item"><svg class="i" viewBox="0 0 24 24"><use href="#i-msg"/></svg>诊断对话</div>
+        <div class="nav-item"><svg class="i" viewBox="0 0 24 24"><use href="#i-grid"/></svg>经营数据</div>
+        <div class="nav-item"><svg class="i" viewBox="0 0 24 24"><use href="#i-chart"/></svg>分析图表</div>
+        <div class="nav-item"><svg class="i" viewBox="0 0 24 24"><use href="#i-clock"/></svg>定时任务</div>
+        <div class="nav-item is-active"><svg class="i" viewBox="0 0 24 24"><use href="#i-store"/></svg>闲鱼托管</div>
+      </nav>
+      <div class="library">
+        <div class="lib-label">工作文件夹</div>
+        <div class="workspace"><svg class="i" viewBox="0 0 24 24"><use href="#i-folder"/></svg>workspace<span class="count">28</span></div>
+        <div class="conv"><span>你帮我查查上周的…</span><time>昨天</time></div>
+        <div class="conv"><span>hi</span><time>昨天</time></div>
+        <div class="conv"><span>帮我用小红书写一…</span><time>昨天</time></div>
+        <div class="conv"><span>你帮我用小红书那种…</span><time>昨天</time></div>
+        <div class="conv"><span>帮我去小红书看看竞…</span><time>2 天</time></div>
+        <div class="conv"><span>帮我用小红书的语气…</span><time>2 天</time></div>
+        <div class="conv"><span>帮我用小红书的口吻…</span><time>2 天</time></div>
+        <div class="conv"><span>帮我用小红书的风格…</span><time>3 天</time></div>
+        <div class="conv"><span>你帮我搜一下这个…</span><time>3 天</time></div>
+        <div class="conv"><span>帮我去小红书发一篇…</span><time>3 天</time></div>
+        <div class="conv"><span>帮我用小红书写文案…</span><time>3 天</time></div>
+        <div class="conv"><span>帮我看下这个商品…</span><time>4 天</time></div>
+      </div>
+      <div class="sidebar-foot"><svg class="i" viewBox="0 0 24 24"><use href="#i-hdd"/></svg>文件存于本机</div>
+    </aside>
+
+    <main class="pane">
+      <header class="xw-header">
+        <div class="xw-title"><svg class="i" viewBox="0 0 24 24"><use href="#i-store"/></svg>闲鱼托管</div>
+        <div class="xw-head-right">
+          <span class="status"><i class="dot live"></i>运行中 · 1 个账号在接待</span>
+          <span class="account-select"><span class="avatar-s"><svg class="i" viewBox="0 0 24 24"><use href="#i-store"/></svg></span>2207393672747<svg class="i" viewBox="0 0 24 24"><use href="#i-chev"/></svg></span>
+          <button class="icon-btn" aria-label="更多操作"><svg class="i" viewBox="0 0 24 24"><use href="#i-more"/></svg></button>
+          <span class="divider-v"></span>
+          <button class="tb-assistant" aria-label="打开助手"><svg class="i" viewBox="0 0 24 24"><use href="#i-assistant"/></svg></button>
+        </div>
+      </header>
+
+      <nav class="xw-tabs" aria-label="闲鱼托管分为">
+        <span class="xw-tab tab-accounts">账号</span>
+        <span class="xw-tab tab-items">商品</span>
+        <span class="xw-tab tab-reply">回复</span>
+        <span class="xw-tab tab-orders">订单</span>
+      </nav>
+
+      <div class="xw-scroll">
+        <!-- 账号 -->
+        <section class="page page-accounts">
+          <div class="xw-content">
+            <div class="sec-head">
+              <div>
+                <h1>闲鱼账号</h1>
+                <p>扫码登录后，选择哪些账号接收咨询。关闭店知或停止服务会暂停全部账号。</p>
+              </div>
+              <div class="sec-actions"><button class="btn primary"><svg class="i" viewBox="0 0 24 24"><use href="#i-plus"/></svg>添加账号</button></div>
+            </div>
+            <div class="summary">
+              <span>今天</span><span><b>12</b> 次自动回复</span><span class="sep">·</span><span><b>1</b> 次转人工</span><span class="sep">·</span><span><b>1</b> 单待发货</span>
+            </div>
+            <div class="list">
+              <div class="acct">
+                <div class="avatar"><svg class="i" viewBox="0 0 24 24"><use href="#i-store"/></svg></div>
+                <div class="acct-main">
+                  <div class="acct-top">
+                    <span class="acct-name">2207393672747</span>
+                    <span class="state pos"><i class="dot live"></i>已连接</span>
+                    <span class="remark">主号</span>
+                  </div>
+                  <div class="meta"><span>商品 <b>5</b></span><span class="sep">·</span><span>关键词 <b>0</b> 条</span><span class="sep">·</span><span>接待 <b>AI 回复</b></span><span class="sep">·</span><span>最近消息 3 分钟前</span></div>
+                </div>
+                <div class="acct-right">
+                  <span class="switch on" role="switch" aria-checked="true" aria-label="接收咨询"></span>
+                  <button class="icon-btn" aria-label="账号操作"><svg class="i" viewBox="0 0 24 24"><use href="#i-more"/></svg></button>
+                </div>
+              </div>
+              <div class="acct">
+                <div class="avatar"><svg class="i" viewBox="0 0 24 24"><use href="#i-store"/></svg></div>
+                <div class="acct-main">
+                  <div class="acct-top">
+                    <span class="acct-name">2207393681052</span>
+                    <span class="state off"><i class="dot off"></i>已暂停</span>
+                    <span class="remark">备用号</span>
+                  </div>
+                  <div class="meta"><span>商品 <b>0</b></span><span class="sep">·</span><span>最近在线 12 月 3 日</span></div>
+                  <div class="acct-note"><svg class="i" viewBox="0 0 24 24"><use href="#i-alert"/></svg>登录已过期，暂时无法接收咨询<button class="btn ghost" style="height:22px;padding:0 6px;font-size:12px;margin-left:2px;color:var(--ink);text-decoration:underline;text-underline-offset:3px">重新扫码</button></div>
+                </div>
+                <div class="acct-right">
+                  <span class="switch" role="switch" aria-checked="false" aria-label="接收咨询"></span>
+                  <button class="icon-btn" aria-label="账号操作"><svg class="i" viewBox="0 0 24 24"><use href="#i-more"/></svg></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="todo">
+              <div class="todo-head"><h2>需要你处理</h2><span>2 项</span></div>
+              <div class="todo-list">
+                <div class="todo-row">
+                  <svg class="i" viewBox="0 0 24 24"><use href="#i-msg2"/></svg>
+                  <span><b>小林</b> 在问什么时候发货</span>
+                  <span class="when">3 分钟前</span>
+                  <button class="btn outline">接手会话</button>
+                </div>
+                <div class="todo-row">
+                  <svg class="i" viewBox="0 0 24 24"><use href="#i-box"/></svg>
+                  <span>订单 <b>24558102936</b> 已付款，等待发货</span>
+                  <span class="when">12 分钟前</span>
+                  <button class="btn outline">去发货</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="service">
+              <div class="service-head"><h2>本机服务</h2><span>已运行 1 小时 12 分</span></div>
+              <div class="service-list">
+                <div class="service-row"><span class="k">服务</span><span class="v">只在本机运行，退出店知时自动停止</span><button class="btn ghost">停止服务</button></div>
+                <div class="service-row"><span class="k">更多功能</span><span class="v">商品发布、定时擦亮、完整日志在原工作台</span><button class="btn ghost">打开原工作台</button></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 商品 -->
+        <section class="page page-items">
+          <div class="xw-content">
+            <div class="sec-head">
+              <div>
+                <h1>托管商品</h1>
+                <p>从闲鱼同步在售商品，可以按商品单独设置回复和交付内容。</p>
+              </div>
+              <div class="sec-actions"><button class="btn outline"><svg class="i" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>同步商品</button></div>
+            </div>
+            <div class="toolbar">
+              <span class="search"><svg class="i" viewBox="0 0 24 24"><use href="#i-search"/></svg>搜索商品标题</span>
+              <span class="spacer"></span>
+              <span class="note">在售 4 件 · 上次同步 12:31</span>
+            </div>
+            <div class="list">
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-title">兰蔻小黑瓶精华肌底液 50ml 专柜正品 带盒</div>
+                  <div class="item-meta"><span><b>¥ 899.00</b></span><span class="sep">·</span><span>关键词 <b>2</b></span><span class="sep">·</span><span>接待 <b>AI 回复</b></span><span class="sep">·</span><span>交付 <b>未配置</b></span></div>
+                </div>
+                <div class="item-right"><span class="badge">在售</span><button class="btn ghost">配置</button></div>
+              </div>
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-title">戴森 Supersonic HD15 吹风机 全新未拆封</div>
+                  <div class="item-meta"><span><b>¥ 2,150.00</b></span><span class="sep">·</span><span>关键词 <b>0</b></span><span class="sep">·</span><span>接待 <b>AI 回复</b></span><span class="sep">·</span><span>交付 <b>未配置</b></span></div>
+                </div>
+                <div class="item-right"><span class="badge">在售</span><button class="btn ghost">配置</button></div>
+              </div>
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-title">雅诗兰黛小棕瓶精华 100ml 2026 新版</div>
+                  <div class="item-meta"><span><b>¥ 780.00</b></span><span class="sep">·</span><span>关键词 <b>1</b></span><span class="sep">·</span><span>接待 <b>AI 回复</b></span><span class="sep">·</span><span>交付 <b>卡券 1 条</b></span></div>
+                </div>
+                <div class="item-right"><span class="badge">在售</span><button class="btn ghost">配置</button></div>
+              </div>
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-title">AirPods Pro 2 国行 全新未激活</div>
+                  <div class="item-meta"><span><b>¥ 1,499.00</b></span><span class="sep">·</span><span>关键词 <b>0</b></span><span class="sep">·</span><span>接待 <b>仅关键词</b></span><span class="sep">·</span><span>交付 <b>未配置</b></span></div>
+                </div>
+                <div class="item-right"><span class="badge">在售</span><button class="btn ghost">配置</button></div>
+              </div>
+              <div class="item">
+                <div class="item-main">
+                  <div class="item-title">SK-II 神仙水 230ml 限量版</div>
+                  <div class="item-meta"><span><b>¥ 1,090.00</b></span><span class="sep">·</span><span>关键词 <b>0</b></span><span class="sep">·</span><span>接待 <b>已关闭</b></span><span class="sep">·</span><span>交付 <b>未配置</b></span></div>
+                </div>
+                <div class="item-right"><span class="badge muted">已下架</span><button class="btn ghost">配置</button></div>
+              </div>
+            </div>
+            <p class="foot-note"><svg class="i" viewBox="0 0 24 24"><use href="#i-alert"/></svg>同步只读取商品标题、价格和上下架状态，不会修改闲鱼上的商品。</p>
+          </div>
+        </section>
+
+        <!-- 回复 -->
+        <section class="page page-reply">
+          <div class="xw-content">
+            <div class="sec-head">
+              <div>
+                <h1>自动回复</h1>
+                <p>先命中关键词，再用 AI 接待；都答不上来时转成需要你处理的会话。</p>
+              </div>
+              <div class="sec-actions"><button class="btn primary"><svg class="i" viewBox="0 0 24 24"><use href="#i-plus"/></svg>添加关键词</button></div>
+            </div>
+            <div class="seg">
+              <button class="is-on">关键词</button>
+              <button>AI 与兜底</button>
+              <button>消息过滤</button>
+            </div>
+            <div class="toolbar" style="margin-top:16px">
+              <span class="search"><svg class="i" viewBox="0 0 24 24"><use href="#i-search"/></svg>搜索关键词</span>
+              <span class="spacer"></span>
+              <span class="note">3 条关键词 · 昨天有 4 次命中</span>
+            </div>
+            <div class="list" style="margin-top:16px">
+              <div class="kwrow">
+                <div class="kw-main">
+                  <div class="kw-line"><span class="kw-text">有货吗</span><span class="sep" style="color:var(--line)">·</span><span class="kw-scope">全部商品</span></div>
+                  <div class="reply-text">现货，今天下单今天发。</div>
+                </div>
+                <div class="kw-actions"><button class="icon-btn" aria-label="编辑"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 19.5l1-4.2L16 4.8a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.7 18.5z"/></svg></button></div>
+              </div>
+              <div class="kwrow">
+                <div class="kw-main">
+                  <div class="kw-line"><span class="kw-text">包邮吗</span><span class="sep" style="color:var(--line)">·</span><span class="kw-scope">全部商品</span></div>
+                  <div class="reply-text">满 99 包邮，偏远地区补 8 元运费。</div>
+                </div>
+                <div class="kw-actions"><button class="icon-btn" aria-label="编辑"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 19.5l1-4.2L16 4.8a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.7 18.5z"/></svg></button></div>
+              </div>
+              <div class="kwrow">
+                <div class="kw-main">
+                  <div class="kw-line"><span class="kw-text">能便宜点吗</span><span class="sep" style="color:var(--line)">·</span><span class="kw-scope">仅 兰蔻小黑瓶精华 50ml</span></div>
+                  <div class="reply-text">已是底价，下单送 5 元店铺券。</div>
+                </div>
+                <div class="kw-actions"><button class="icon-btn" aria-label="编辑"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 19.5l1-4.2L16 4.8a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.7 18.5z"/></svg></button></div>
+              </div>
+            </div>
+            <div class="service">
+              <div class="service-head"><h2>未命中关键词时</h2><span>按顺序尝试</span></div>
+              <div class="service-list">
+                <div class="service-row"><span class="k">AI 接待</span><span class="v">已开启，用商品资料和店铺规则回答</span><button class="btn ghost">设置</button></div>
+                <div class="service-row"><span class="k">兜底话术</span><span class="v">“稍等，我确认一下库存马上回你”</span><button class="btn ghost">编辑</button></div>
+              </div>
+            </div>
+            <p class="foot-note"><svg class="i" viewBox="0 0 24 24"><use href="#i-alert"/></svg>关键词按从上到下的顺序匹配，命中第一条后不再继续。AI 回复只在没有命中时使用。</p>
+          </div>
+        </section>
+
+        <!-- 订单 -->
+        <section class="page page-orders">
+          <div class="xw-content">
+            <div class="sec-head">
+              <div>
+                <h1>订单与发货</h1>
+                <p>付款后按商品配置自动交付；失败的单会留在这里，可以重试或手动发货。</p>
+              </div>
+              <div class="sec-actions"><button class="btn outline"><svg class="i" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新订单</button></div>
+            </div>
+            <div class="filters">
+              <button class="chip is-on">全部 4</button>
+              <button class="chip">待发货 1</button>
+              <button class="chip">已发货 2</button>
+              <button class="chip">失败 1</button>
+            </div>
+            <div class="list" style="margin-top:14px">
+              <div class="order">
+                <span class="order-id">24558102936</span>
+                <div class="order-main">
+                  <div class="order-title">AirPods Pro 2 国行 全新未激活</div>
+                  <div class="order-sub"><span>买家 tb***22</span><span>2 分钟前</span></div>
+                </div>
+                <span class="amount">¥ 1,499.00</span>
+                <span class="order-state warn"><i class="dot warn"></i>待发货</span>
+                <div class="order-right"><button class="btn primary">发货</button></div>
+              </div>
+              <div class="order">
+                <span class="order-id">24558091742</span>
+                <div class="order-main">
+                  <div class="order-title">兰蔻小黑瓶精华肌底液 50ml 专柜正品 带盒</div>
+                  <div class="order-sub"><span>买家 闲***鱼</span><span>12 分钟前</span></div>
+                </div>
+                <span class="amount">¥ 899.00</span>
+                <span class="order-state"><i class="dot" style="background:#bdb8b5"></i>已发货</span>
+                <div class="order-right"><button class="btn ghost">查看</button></div>
+              </div>
+              <div class="order">
+                <span class="order-id">24558077415</span>
+                <div class="order-main">
+                  <div class="order-title">雅诗兰黛小棕瓶精华 100ml 2026 新版</div>
+                  <div class="order-sub"><span>买家 x***9</span><span>38 分钟前</span><span style="color:var(--bad)">交付内容为空</span></div>
+                </div>
+                <span class="amount">¥ 780.00</span>
+                <span class="order-state bad"><i class="dot" style="background:var(--bad)"></i>失败</span>
+                <div class="order-right"><button class="btn outline">重试</button></div>
+              </div>
+              <div class="order">
+                <span class="order-id">24558066108</span>
+                <div class="order-main">
+                  <div class="order-title">戴森 Supersonic HD15 吹风机 全新未拆封</div>
+                  <div class="order-sub"><span>买家 小***林</span><span>1 小时前</span></div>
+                </div>
+                <span class="amount">¥ 2,150.00</span>
+                <span class="order-state"><i class="dot" style="background:#bdb8b5"></i>已发货</span>
+                <div class="order-right"><button class="btn ghost">查看</button></div>
+              </div>
+            </div>
+            <div class="logs">
+              <div class="logs-head"><svg class="i" viewBox="0 0 24 24" style="transform:rotate(180deg)"><use href="#i-chev"/></svg>最近发货记录</div>
+              <div class="logs-list">
+                <div class="log-row"><time>12:41</time><span>24558091742</span><span class="ok">已发送卡券</span><span>自动发货</span></div>
+                <div class="log-row"><time>12:05</time><span>24558066108</span><span class="ok">已确认收货地址</span><span>自动发货</span></div>
+                <div class="log-row"><time>11:52</time><span>24558054033</span><span class="bad">平台确认失败，已保留记录</span><span>自动发货</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="xw-foot">
+        <svg class="i" viewBox="0 0 24 24"><use href="#i-hdd"/></svg>本机运行 · 停止服务后不再自动回复或发货
+        <span class="right">基于 <a href="#">GuDong2003</a> · AGPL-3.0 · 7dd6fc2</span>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<div class="overlay">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div class="dlg-head">
+      <div>
+        <h2 id="dlg-title">添加闲鱼账号</h2>
+        <p>用闲鱼 App 扫码，登录信息只保存在本机。</p>
+      </div>
+      <button class="icon-btn" aria-label="关闭"><svg class="i" viewBox="0 0 24 24"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="qr-wrap"><svg id="qr" viewBox="0 0 175 175" aria-label="登录二维码"></svg></div>
+    <div class="qr-state"><i class="dot warn"></i>等待扫码<b>01:42</b></div>
+    <div class="qr-hint">二维码过期后可以刷新，不会影响已登录的账号。</div>
+    <div class="dlg-foot">
+      <button class="btn outline">用账密登录</button>
+      <button class="btn ghost"><svg class="i" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新二维码</button>
+    </div>
+    <p class="dlg-note">遇到滑块或人脸验证时，请到原工作台完成登录。</p>
+  </div>
+</div>
+
+<script>
+// 生成一张示意二维码：只用于设计稿，不包含真实登录信息。
+(function () {
+  const svg = document.querySelector('#qr')
+  if (!svg) return
+  const N = 25, C = 7
+  let seed = 20261205
+  const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
+  const finder = (ox, oy) =>
+    `<rect x="${ox * C}" y="${oy * C}" width="${7 * C}" height="${7 * C}" rx="2" fill="currentColor"/>` +
+    `<rect x="${(ox + 1) * C}" y="${(oy + 1) * C}" width="${5 * C}" height="${5 * C}" rx="2" fill="#fff"/>` +
+    `<rect x="${(ox + 2) * C}" y="${(oy + 2) * C}" width="${3 * C}" height="${3 * C}" rx="1.5" fill="currentColor"/>`
+  const inFinder = (x, y) => (x < 8 && y < 8) || (x > N - 9 && y < 8) || (x < 8 && y > N - 9)
+  let body = ''
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (inFinder(x, y)) continue
+    if (rand() > 0.54) body += `<rect x="${x * C}" y="${y * C}" width="${C}" height="${C}" rx="1.2" fill="currentColor"/>`
+  }
+  svg.innerHTML = body + finder(0, 0) + finder(N - 7, 0) + finder(0, N - 7)
+})()
+</script>
+</body>
+</html>

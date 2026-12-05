@@ -189,9 +189,9 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
       if (!selected) break
       const { run, task, controller } = selected
       if (stopping) { active!.reason = 'interrupted'; controller.abort(new Error('应用正在退出。')) }
-      const timeout = setTimeout(() => {
-        if (active?.id === run.id) { active.reason = 'timeout'; controller.abort(new Error('任务执行超过 10 分钟，已停止。')) }
-      }, options.executionTimeoutMs ?? 10 * 60_000)
+      const timeout = options.executionTimeoutMs && options.executionTimeoutMs > 0 ? setTimeout(() => {
+        if (active?.id === run.id) { active.reason = 'timeout'; controller.abort(new Error('任务超过执行时限，已停止。')) }
+      }, options.executionTimeoutMs) : undefined
       let execution: Promise<TaskExecutionResult> | undefined
       let result: TaskExecutionResult | undefined
       let failure: unknown
@@ -205,7 +205,7 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
         })
         result = await Promise.race([execution, aborted])
       } catch (error) { failure = error }
-      finally { clearTimeout(timeout) }
+      finally { if (timeout) clearTimeout(timeout) }
 
       // Never start a second Agent while a cancelled one still owns its process.
       if (controller.signal.aborted && execution) {
