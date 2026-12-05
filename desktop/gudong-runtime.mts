@@ -145,7 +145,10 @@ export function createGudongRuntime(profile: string, options: { root?: string; s
       case 'session':
       case 'openBrowser': {
         if (state !== 'running') throw new Error('请先启动闲鱼服务。')
-        const result = await request('/dianzhi/session', 'POST')
+        // The embedded workbench hides upstream's own navigation, so only the
+        // iframe session asks for embed mode; the browser escape hatch keeps it.
+        const path = command.method === 'session' ? '/dianzhi/session?embed=1' : '/dianzhi/session'
+        const result = await request(path, 'POST')
         const url = new URL(result.url)
         if (url.origin !== origin || url.pathname !== '/dianzhi/enter') throw new Error('本地工作台地址无效。')
         return { ...status(), sessionUrl: url.href }

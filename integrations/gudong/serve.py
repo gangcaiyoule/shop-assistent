@@ -51,11 +51,21 @@ async def serve():
     tickets = {}
     server = None
 
+    # Embedded mode keeps upstream's content area only: 店知 supplies the shell,
+    # the section header, and the navigation. Assets stay outside the vendored
+    # source tree so upgrades never merge into them.
+    embed_root = Path(__file__).parent
+    embed_style = (embed_root / "embed.css").read_text(encoding="utf-8")
+    embed_script = (embed_root / "embed.js").read_text(encoding="utf-8")
+
     # Upstream's blocking Chart.js CDN script prevents the entire UI loading
     # without CDN access. Serve a pinned local copy; keep source files unchanged.
-    async def desktop_index():
+    async def desktop_index(request: Request):
         html = (source / "static/index.html").read_text(encoding="utf-8")
         html = html.replace("https://cdn.jsdelivr.net/npm/chart.js", "/dianzhi/chart.js")
+        if request.query_params.get("embed") == "1":
+            html = html.replace("</head>", f"<style data-dianzhi-embed>{embed_style}</style></head>")
+            html = html.replace("</body>", f"<script data-dianzhi-embed>{embed_script}</script></body>")
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
     app.router.routes.insert(0, APIRoute("/", desktop_index, methods=["GET"], include_in_schema=False))
 
@@ -76,18 +86,20 @@ async def serve():
     async def create_session(request: Request):
         authorize(request)
         now = time.monotonic()
-        for value, deadline in list(tickets.items()):
-            if deadline < now:
+        for value, entry in list(tickets.items()):
+            if entry[0] < now:
                 tickets.pop(value, None)
         ticket = secrets.token_urlsafe(32)
-        tickets[ticket] = now + 60
+        # The embedded workbench hides upstream's navigation; the browser escape
+        # hatch keeps it so a standalone tab stays usable.
+        tickets[ticket] = (now + 60, request.query_params.get("embed") == "1")
         return {"url": f"http://127.0.0.1:{port}/dianzhi/enter?ticket={ticket}"}
 
     @app.get("/dianzhi/enter", include_in_schema=False)
     async def enter(request: Request):
         ticket = request.query_params.get("ticket", "")
-        expiry = tickets.pop(ticket, 0)
-        if time.monotonic() > expiry:
+        entry = tickets.pop(ticket, None)
+        if entry is None or time.monotonic() > entry[0]:
             raise HTTPException(status_code=401, detail="请从店知重新打开闲鱼工作台。")
         user = db_manager.get_user_by_username("admin")
         token = reply_server.generate_token()
@@ -96,12 +108,13 @@ async def serve():
         # Values are generated identifiers only; script escaping prevents future
         # account/profile changes from turning this bootstrap into HTML injection.
         state = json.dumps({"token": token, "user": session}).replace("<", "\\u003c")
+        target = json.dumps("/?embed=1" if entry[1] else "/")
         return HTMLResponse(
             "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
             "<title>正在打开闲鱼工作台</title><script>const s=" + state + ";"
             "localStorage.setItem('auth_token',s.token);"
             "localStorage.setItem('user_info',JSON.stringify(s.user));"
-            "location.replace('/');</script></html>",
+            "location.replace(" + target + ");</script></html>",
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

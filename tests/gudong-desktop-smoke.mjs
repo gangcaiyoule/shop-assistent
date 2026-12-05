@@ -14,6 +14,12 @@ await mkdir(output, { recursive: true })
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
 let app, origin, page
 const errors = []
+const tabs = [
+  ['接待', 'online-im-section'],
+  ['订单', 'orders-section'],
+  ['商品', 'items-section'],
+  ['账号', 'accounts-section'],
+]
 try {
   app = await _electron.launch({ executablePath: electron, args: [root, '--user-data-dir=' + profile], env, timeout: 40_000 })
   page = await app.firstWindow()
@@ -25,36 +31,51 @@ try {
   const surface = page.getByRole('region', { name: '闲鱼托管', exact: true })
   await surface.getByRole('button', { name: '启动闲鱼服务', exact: true }).click()
   const embedded = page.frameLocator('iframe[title="闲鱼账号、回复与发货工作台"]')
-  await embedded.locator('body').filter({ hasText: '账号管理' }).waitFor({ timeout: 70_000 })
+  await embedded.locator('.content-section.active').waitFor({ timeout: 70_000 })
+  assert.equal(await embedded.locator('.content-section.active').getAttribute('id'), 'dashboard-section', 'the workbench opens on the overview section')
+  assert.equal(await embedded.locator('#sidebar').isVisible(), false, 'embedded mode hides upstream navigation')
+  assert.equal(await embedded.locator('[data-menu-id="item-publish"]').isVisible(), false, 'removed sections have no entries')
   assert.equal(await embedded.locator('body').evaluate(() => typeof window.shopDesktop), 'undefined', 'upstream iframe has no desktop bridge')
   await page.screenshot({ path: join(output, 'workspace-1440.png') })
   const status = await page.evaluate(() => window.shopDesktop.xianyuStore.command({ method: 'status' }))
   assert.equal(status.state, 'running'); origin = status.url
   assert.ok(status.dataDirectory.startsWith(profile))
 
-  for (const [section, label] of [['accounts', '账号管理'], ['auto-reply', '自动回复'], ['auto-delivery', '自动发货']]) {
-    const link = embedded.locator(`[data-menu-id="${section}"] a`)
-    await link.click()
-    assert.ok(await embedded.locator('h2').filter({ hasText: label }).first().isVisible(), label)
-    await page.screenshot({ path: join(output, 'page-' + section + '.png') })
+  for (const [label, id] of tabs) {
+    await page.getByRole('tab', { name: label, exact: true }).click()
+    await embedded.locator(`#${id}.active`).waitFor({ timeout: 20_000 })
+    await page.screenshot({ path: join(output, 'tab-' + id.replace('-section', '') + '.png') })
   }
+
+  // 交付 merges delivery rules and card stock behind one tab.
+  await page.getByRole('tab', { name: '交付', exact: true }).click()
+  await embedded.locator('#auto-delivery-section.active').waitFor({ timeout: 20_000 })
+  await page.getByRole('button', { name: '卡券库存', exact: true }).click()
+  await embedded.locator('#cards-section.active').waitFor({ timeout: 20_000 })
+  await page.screenshot({ path: join(output, 'tab-cards.png') })
+
+  // Removed sections stay unreachable even when upstream asks for them.
+  await embedded.locator('body').evaluate(() => window.showSection('about'))
+  await page.waitForTimeout(300)
+  assert.equal(await embedded.locator('#about-section.active').count(), 0, 'removed sections are blocked')
+
   await page.setViewportSize({ width: 760, height: 900 })
-  await embedded.locator('#sidebar').evaluate(element => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => Promise.all(element.getAnimations().map(animation => animation.finished)).then(resolve)))))
   assert.equal(await surface.getByRole('button', { name: '停止服务', exact: true }).isVisible(), true)
+  assert.equal(await page.getByRole('tab', { name: '接待', exact: true }).isVisible(), true)
   const frameBounds = await surface.locator('iframe').boundingBox()
-  const sidebarBounds = await embedded.locator('#sidebar').boundingBox()
-  assert.ok(sidebarBounds.x + sidebarBounds.width <= frameBounds.x + 1, 'mobile navigation retracts so content remains usable')
+  assert.ok(frameBounds.width > 300, 'the embedded workbench keeps a usable width')
   await page.screenshot({ path: join(output, 'workspace-760.png') })
+
   await page.setViewportSize({ width: 1440, height: 960 })
   await surface.getByRole('button', { name: '刷新工作台', exact: true }).click()
-  await embedded.locator('body').filter({ hasText: '账号管理' }).waitFor({ timeout: 15_000 })
+  await embedded.locator('.content-section.active').waitFor({ timeout: 15_000 })
   assert.deepEqual(errors, [])
   await surface.getByRole('button', { name: '停止服务', exact: true }).click()
   await surface.getByRole('button', { name: '启动闲鱼服务', exact: true }).waitFor({ timeout: 15_000 })
   assert.equal(await surface.locator('iframe').count(), 0)
   await assert.rejects(fetch(origin + '/health', { signal: AbortSignal.timeout(1000) }))
   await surface.getByRole('button', { name: '启动闲鱼服务', exact: true }).click()
-  await embedded.locator('body').filter({ hasText: '账号管理' }).waitFor({ timeout: 70_000 })
+  await embedded.locator('.content-section.active').waitFor({ timeout: 70_000 })
   origin = (await page.evaluate(() => window.shopDesktop.xianyuStore.command({ method: 'status' }))).url
   await app.close(); app = undefined
   await assert.rejects(fetch(origin + '/health', { signal: AbortSignal.timeout(1000) }), 'closing Electron also stops its Python backend')
