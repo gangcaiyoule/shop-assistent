@@ -28,6 +28,16 @@
 
 `serve.py` 只负责本地服务、桌面会话、初始暂停、退出清理和运行配置。账号管理、二维码登录、AI 配置、消息收发、订单、交付和确认发货均使用上游实现。上游启动器 `Start.py` 没有运行，避免其启动前自动安装或自动恢复账号；复用的是其 `CookieManager` 与 FastAPI 应用。
 
+## 嵌入模式
+
+店知把上游页面嵌在工作台内容区里，外壳（侧栏、页头标题、版本与更新入口）由店知提供。`?embed=1` 时 `serve.py` 注入 `embed.css` 与 `embed.js`，不修改 `vendor/gudong-xianyu` 的源文件：
+
+- `embed.css` 隐藏上游侧栏、移动端菜单、暗色开关和 section 标题，并把颜色、字体、圆角、阴影对齐店知的设计 token。
+- `embed.js` 包一层 `showSection()`，只放行「概览、接待、订单、商品、交付、账号」六个 section；父窗口通过 `postMessage` 切页，iframe 就绪后回报 `ready` 与当前 `section`。
+- 「在浏览器打开」不带 `embed=1`，保留上游完整导航；否则独立标签页里无法操作。
+- 上游升级时需同步检查这两份注入资产：section id、`.content-header` 与 `.content-section` 的结构都可能变化。
+
+
 依赖锁定在 `requirements.lock`。独立 Node 的 Windows x64 下载采用固定 SHA-512 校验。浏览器由锁定版本的 Playwright 安装。运行副本默认关闭上游外部商品详情服务；商品资料在工作台中配置。工作台原有的阻塞式 Chart.js CDN 脚本替换为本地固定版本 4.5.1，保留其 MIT 许可证；不修改上游 HTML 源文件。
 
 升级时应更新 `vendor/gudong-xianyu`、`upstream.json`、`gudong-runtime.mts` 与 `serve.py` 的固定版本常量，重新锁定依赖并执行真实后台集成验证。上游热更新/重启写接口在桌面宿主中返回明确提示，防止修改固定版本或启动脱离店知管理的进程。不要从多个项目拼接消息或发货核心，也不要在启动时自动拉取上游最新代码。
