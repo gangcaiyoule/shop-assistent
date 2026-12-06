@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(import.meta.dirname, '..')
 const packageRoot = join(root, 'release', 'win-unpacked')
 if (!process.argv.includes('--packaged-child')) {
-  const { stdout } = await promisify(execFile)(join(packageRoot, 'Dianzhi.exe'), [fileURLToPath(import.meta.url), '--packaged-child'], {
+  const { stdout } = await promisify(execFile)(join(packageRoot, 'Lantern.exe'), [fileURLToPath(import.meta.url), '--packaged-child'], {
     cwd: root, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 40_000,
   })
   assert.match(stdout, /PASS packaged/)
