@@ -8,6 +8,7 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import type { ToolCall } from '@/lib/conversation'
 import type { ResearchResult } from '../../../../desktop/research-contract'
 import { Button } from '@/components/ui/button'
+import { LanternMark } from './lantern-mark'
 
 const toolNames: Record<string, string> = {
   mcp__xiaohongshu__publish_content: '提交小红书图文', mcp__xiaohongshu__publish_with_video: '提交小红书视频',
@@ -121,12 +122,12 @@ export function ToolCallList({ calls, pending = false, awaitingResponse = false,
   const elapsed = current?.elapsedSeconds
   const description = [failed ? `${failed} 次失败` : '', unfinished ? `${unfinished} 次未完成` : '',
     runningCalls.length > 1 ? `${runningCalls.length} 项执行中` : '', elapsed !== undefined ? `${Math.floor(elapsed)} 秒` : ''].filter(Boolean).join(' · ')
-  const Icon = running ? LoaderCircle : SlidersHorizontal
+  const Icon = SlidersHorizontal
 
   return <TraceCollapsible data-tool-group={calls[0].call_id} open={open} onOpenChange={setOpen}>
     <TraceCollapsibleTrigger>
       <TraceLine status={running ? 'running' : undefined}>
-        <TraceIcon><Icon className={running ? 'animate-spin motion-reduce:animate-none' : undefined} /></TraceIcon>
+        {running ? <LanternMark width={34} /> : <TraceIcon><Icon /></TraceIcon>}
         <TraceTitle title={label}>{label}</TraceTitle>
         {description && <TraceDescription>{description}</TraceDescription>}
       </TraceLine>

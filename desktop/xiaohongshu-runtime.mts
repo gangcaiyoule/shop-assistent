@@ -1,6 +1,6 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createServer as createHttpServer, type Server } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
@@ -20,6 +20,7 @@ export type XhsResult = { content?: { type: string; text?: string; data?: string
 
 export function xhsError(value: unknown): ResearchError {
   const message = typeof value === 'string' ? value : JSON.stringify(value)
+  if (/Failed to get the debug url|\[launcher\]/i.test(message)) return new ResearchError('NEED_SETUP', '小红书专用浏览器未能启动，请重新连接；若仍失败，请重启店知后再试。')
   if (/未登录|请.*登录|not logged|login required/i.test(message)) return new ResearchError('NEED_LOGIN', '小红书需要本人扫码登录，请打开小红书连接。')
   if (/验证码|安全验证|验证后|captcha|security verification/i.test(message)) return new ResearchError('PLATFORM_BLOCKED', '小红书要求安全验证，请在专用浏览器中本人处理。')
   if (/频繁|限流|429|rate.limit/i.test(message)) return new ResearchError('RATE_LIMITED', '小红书暂时限制访问，请稍后再试。')
@@ -112,7 +113,8 @@ export function createXhsRuntime(profile: string, options: { fetch?: typeof fetc
       await mkdir(directory, { recursive: true })
       const project = resolve(dirname(fileURLToPath(import.meta.url)), '..')
       const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
-      const candidates = [process.env.SHOP_XHS_MCP_PATH, resources && join(resources, 'xiaohongshu', XHS_VERSION, XHS_ASSET), join(project, 'resources', 'xiaohongshu', XHS_VERSION, XHS_ASSET), join(directory, XHS_VERSION, XHS_ASSET)].filter((p): p is string => !!p)
+      const runtimeBinary = join(directory, XHS_VERSION, XHS_ASSET)
+      const candidates = [process.env.SHOP_XHS_MCP_PATH, runtimeBinary, resources && join(resources, 'xiaohongshu', XHS_VERSION, XHS_ASSET), join(project, 'resources', 'xiaohongshu', XHS_VERSION, XHS_ASSET)].filter((p): p is string => !!p)
       let binary: string | undefined
       for (const path of candidates) {
         try {
@@ -124,6 +126,14 @@ export function createXhsRuntime(profile: string, options: { fetch?: typeof fetc
       }
       if (!binary && allowInstall) binary = await installXhs(join(directory, XHS_VERSION), request)
       if (!binary) throw new ResearchError('NEED_SETUP', '小红书 MCP 尚未安装，请在小红书连接中点击“连接并扫码登录”。')
+      // Run the verified release from the writable app profile. On Windows,
+      // launching directly from a resource directory can prevent Chromium starting.
+      if (binary !== process.env.SHOP_XHS_MCP_PATH && binary !== runtimeBinary) {
+        await mkdir(dirname(runtimeBinary), { recursive: true })
+        await copyFile(binary, runtimeBinary)
+        if (createHash('sha256').update(await readFile(runtimeBinary)).digest('hex') !== XHS_SHA256) throw new ResearchError('NEED_SETUP', '小红书兼容程序复制校验失败，请重新连接。')
+        binary = runtimeBinary
+      }
       const port = await freePort()
       const address = 'http://127.0.0.1:' + port
       const env = { ...process.env }

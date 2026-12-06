@@ -237,7 +237,6 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   const run = { id: request.runId, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined,
     emit: undefined as ((event: Parameters<typeof applyEvent>[1]) => void) | undefined }
   active.set(request.runId, run)
-  const timeout = setTimeout(() => controller.abort(new Error('本轮执行超过 10 分钟，已停止。')), 600_000)
   try {
     const prepared = await selectOperation(async () => {
       const selected = await conversations.snapshot()
@@ -315,7 +314,6 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     if (turn.error) throw new Error(turn.error)
   } finally {
     steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
-    clearTimeout(timeout)
     active.delete(request.runId)
     finish()
   }

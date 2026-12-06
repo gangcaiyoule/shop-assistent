@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, ChartNoAxesCombined, CircleAlert, Grid2X2, LoaderCircle, Square, X } from '@/components/icons'
 import { AssistantMarkdown } from './assistant-markdown'
+import { LanternMark } from './lantern-mark'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
@@ -132,7 +133,7 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
       </p>)}
       <WorkflowEntry message={message} question={question} onOpenResearch={onOpenResearch} />
       {artifacts}
-      {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" />正在处理…</p>}
+      {message.pending && !message.text && !message.tools?.length && <p className="thinking-status" role="status"><LanternMark width={40} />正在处理…</p>}
       {onOpenChart && message.charts?.filter((chart) => !artifacts || !message.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) =>
         <button type="button" className="chat-chart-link" key={chart.chartId} onClick={() => onOpenChart(chart)}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
