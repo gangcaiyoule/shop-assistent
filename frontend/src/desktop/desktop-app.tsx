@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Folder, Grid2X2, HardDrive, MessageCircle, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from '@/components/icons'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from '@/components/icons'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import type { OutputArtifact } from '../../../desktop/artifact-contract'
 import type { TaskRun } from '../../../desktop/task-contract'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { appendReference, type ContextReference } from '../../../desktop/context-contract'
@@ -17,18 +16,22 @@ import {
 } from '@/components/ui/sidebar'
 import { DiagnosisChat } from '@/components/workspace/diagnosis-chat'
 import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
-import { ChatAttachmentButton, ChatAttachmentTray, ChatMessageAttachments, useChatAttachments, WebSearchToggle } from '@/components/workspace/chat-attachments'
+import { ChatAttachmentTray, ChatMessageAttachments, useChatAttachments } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
+import { HomeWordmark } from './home-wordmark'
+import heroWordmark from '@/assets/lantern-wordmark-hero.png'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
+import { DesktopTitlebar } from './desktop-titlebar'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
 import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
-import { WorkspacePicker } from './workspace-picker'
 import { TasksWorkspace } from './tasks/tasks-workspace'
-import { ResearchConnection } from './research-connection'
-import { ChatComposerMenu } from './chat-composer-menu'
+import { XianyuWorkspace } from './xianyu/xianyu-workspace'
+import { ChannelDock, ChannelTrace } from './channel-login-card'
+import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
+import { ChatComposerControls } from './chat-composer-controls'
 import './desktop-shell.css'
 
 const pages = [
@@ -36,8 +39,9 @@ const pages = [
   { id: 'data', label: '经营数据', Icon: Grid2X2 },
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
   { id: 'tasks', label: '定时任务', Icon: CalendarClock },
+  { id: 'xianyu', label: '闲鱼托管', Icon: Store },
 ] as const
-const starterQuestions = ['这周哪些商品卖少了？', '帮我整理本周经营周报']
+const starterQuestions = ['这周哪些商品卖少了', '小红书渠道为什么掉了', '整理本周经营周报']
 type Page = typeof pages[number]['id']
 const navigationPanelId = 'desktop-navigation'
 const assistantPanelId = 'desktop-assistant-panel'
@@ -54,7 +58,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const routingTaskChart = useRef(false)
   const [webEnabled, setWebEnabled] = useState(true)
   const windowWidth = useSyncExternalStore(subscribeToWindowWidth, () => window.innerWidth)
-  const navigationDefault = windowWidth <= 960 ? 190 : 208
+  const navigationDefault = windowWidth <= 960 ? 200 : 232
   const navigationMax = Math.max(146, Math.min(320, Math.floor(windowWidth * 0.3)))
   const navigation = usePanelWidth(navigationPanelId, 'shop.layout.navigationWidth', navigationDefault)
   const assistant = usePanelWidth(assistantPanelId, 'shop.layout.assistantWidth', 360)
@@ -213,7 +217,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   }
 
   async function newConversation() {
-    if (chat.sending || chat.restoring) return
+    if (chat.restoring) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并新建对话？')) return
     if (await chat.reset()) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
@@ -292,11 +296,28 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     onPick: chat.pickWorkspace,
   } : null
 
+  // The dock shows the newest unanswered card per channel; answered cards leave one trace line instead.
+  const latestChannelCards = new Map<string, ChannelRecovery>()
+  for (const message of chat.messages) for (const card of message.channelRecoveries ?? []) latestChannelCards.set(card.source, card)
+  const pendingChannelCards = [...latestChannelCards.values()].filter((card) => !card.submitted)
+
   const chatProps = {
+    composerActions: <ChatComposerControls workspacePicker={workspacePickerProps} attachments={attachments} research={api.research}
+      webEnabled={webEnabled} onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />,
     draft: chat.draft,
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
-    onSteer: chat.steer,
+    onSteer: async (message: string) => {
+      if (attachments.items.length) { setReferenceError('中途引导暂不支持附件，请在本轮结束后发送附件。'); return false }
+      if (routingTaskChart.current || chat.restoring) return false
+      const submitted = structuredClone(references)
+      const accepted = await chat.steer(message, submitted)
+      if (accepted) {
+        setReferences((current) => current.filter((ref) => !submitted.some((sent) => sent.id === ref.id)))
+        setReferenceError(null)
+      }
+      return accepted
+    },
     onRestore: chat.retryHistory,
     onRetry: (question: typeof chat.messages[number]) => { submittedInputs.current = null; return chat.send(question.text, question.context, question.options, question.attachments) },
     onOpenChart: openChart,
@@ -357,37 +378,44 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       const question = index > 0 && chat.messages[index - 1]?.role === 'user' ? chat.messages[index - 1].text : undefined
       return <GeneratedArtifacts artifacts={message.artifacts} api={api.artifacts} onOpenChart={(chart) => openChart(chart, question)} />
     },
+    renderChannelRecoveries: (message: typeof chat.messages[number]) => message.channelRecoveries?.flatMap((card) =>
+      card.submitted ? [<ChannelTrace key={card.id} card={card} />] : []),
+    channelDock: api.research && pendingChannelCards.length > 0
+      ? <ChannelDock cards={pendingChannelCards} api={api.research} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />
+      : undefined,
   }
 
-  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="店知助手">
+  const assistantContent = <section className="desktop-data-assistant" id="desktop-assistant" aria-label="Lantern 诊断">
     <div className="desktop-assistant-heading">
-      <div><h2><MessageCircle size={17} aria-hidden="true" />店知助手</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
+      <div><h2><MessageCircle size={17} aria-hidden="true" />Lantern 诊断</h2><p>{chat.snapshot?.current?.title ?? '新对话'}</p></div>
       <Button type="button" variant="ghost" size="icon-sm" aria-label="收起助手" onClick={() => setAssistantOpen(false)}><X /></Button>
     </div>
     <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
-      composerContext={workspacePickerProps && <WorkspacePicker {...workspacePickerProps} />}
-      composerActions={<>
-        <ChatAttachmentButton attachments={attachments} disabled={composerToolsDisabled} />
-        <WebSearchToggle enabled={webEnabled} onChange={setWebEnabled} disabled={composerToolsDisabled} />
-        <ResearchConnection api={api.research} disabled={composerToolsDisabled} />
-      </>}
       welcome={<div className="welcome-copy"><h2>从数据出发，接着聊</h2><p>选择表格或图表数据，再点“询问助手”。也可以直接输入问题。</p></div>} />
   </section>
 
-  return <ResizablePanelGroup className="desktop-shell" style={{ height: '100dvh' }}
+  // Module pages draw their own header, so the title bar only names the conversation.
+  const documentTitle = page === 'chat' ? chat.snapshot?.current?.title ?? '新对话' : ''
+
+  return <div className="desktop-app" data-navigation={navigationHidden ? 'hidden' : 'visible'}>
+  <DesktopTitlebar api={api} title={documentTitle} navigationHidden={navigationHidden}
+    onToggleNavigation={() => setNavigationHidden((hidden) => !hidden)}
+    assistantOpen={assistantOpen}
+    onToggleAssistant={() => { setAssistantOpen((open) => !open); setFocusKey((value) => value + 1) }} />
+  <ResizablePanelGroup className="desktop-shell" style={{ flex: 1, minHeight: 0 }}
     resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={navigation.saveWidth}>
     {!navigationHidden && <><ResizablePanel id={navigationPanelId} defaultSize={navigation.defaultSize} minSize="146px" maxSize={`${navigationMax}px`}
       groupResizeBehavior="preserve-pixel-size" style={{ overflow: 'hidden' }}>
       <SidebarProvider className="h-full min-h-0" style={{ '--sidebar-width': '100%' } as CSSProperties}>
         <Sidebar collapsible="none" className="desktop-sidebar">
-          <SidebarHeader className="desktop-brand-header"><Brand /><Button type="button" variant="ghost" size="icon-sm" aria-label="收起侧栏" onClick={() => setNavigationHidden(true)}><PanelLeftClose /></Button></SidebarHeader>
-          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.sending || chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
+          <SidebarHeader className="desktop-brand-header"><Brand /></SidebarHeader>
+          <Button type="button" variant="outline" className="desktop-new-conversation" disabled={chat.restoring} onClick={() => void newConversation()} aria-label="新对话">
             <SquarePen data-icon="inline-start" />新对话<kbd>Ctrl N</kbd>
           </Button>
           <SidebarGroup className="p-0">
             <nav className="desktop-nav" aria-label="工作区">
               <SidebarMenu>
-                {pages.filter(({ id }) => id !== 'tasks' || api.tasks).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
+                {pages.filter(({ id }) => (id !== 'tasks' || api.tasks) && (id !== 'xianyu' || api.xianyuStore)).map(({ id, label, Icon }) => <SidebarMenuItem key={id}>
                   <SidebarMenuButton type="button" data-page={id} isActive={page === id} aria-current={page === id ? 'page' : undefined}
                     onClick={() => changePage(id)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
@@ -397,7 +425,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </nav>
           </SidebarGroup>
           <SidebarContent className="desktop-library">
-            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} disabled={chat.sending || chat.restoring} onOpen={(id) => void openConversation(id)} />}
+            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} runningConversationIds={chat.runningConversationIds} disabled={chat.restoring} onOpen={(id) => void openConversation(id)} />}
             {page === 'data' && <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
               <SidebarGroupLabel asChild><h2 id="desktop-library-heading">已导入文件</h2></SidebarGroupLabel>
               {libraryLoading && <p role="status">正在读取文件…</p>}
@@ -424,36 +452,23 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     </ResizablePanel>
     <ResizableHandle className="desktop-resize-handle" elementRef={navigation.handleRef} aria-label="调整导航栏宽度" disableDoubleClick /></>}
     <ResizablePanel className="desktop-pane" style={{ overflow: 'hidden' }}>
-      {navigationHidden && page !== 'chat' && <div className="desktop-collapsed-navigation"><Button type="button" variant="ghost" size="sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen data-icon="inline-start" />展开侧栏</Button></div>}
       <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
-        <header className="workspace-header">
-          <div className="desktop-chat-heading">
-            {navigationHidden && <Button type="button" variant="ghost" size="icon-sm" aria-label="展开侧栏" onClick={() => setNavigationHidden(false)}><PanelLeftOpen /></Button>}
-            <h1 className="workspace-title">{chat.snapshot?.current ? <Folder aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}<span>{chat.snapshot?.current?.title ?? '新对话'}</span></h1>
-          </div>
-        </header>
+        <HomeWordmark active={!chat.messages.length && !chat.restoring && !chat.historyError && !chat.sending} />
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
-          composerContext={workspacePickerProps && <div className="desktop-composer-context">
-            <WorkspacePicker {...workspacePickerProps} compact />
-            {!chatProps.disabled && chat.messages.length === 0 && <div className="desktop-suggestions" role="group" aria-label="示例问题">
-              {starterQuestions.map((question) => <Button key={question} type="button" variant="ghost" size="sm" onClick={() => {
+          composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
+          welcome={<div className="chat-hero">
+            <img className="chat-hero-mark" src={heroWordmark} alt="Lantern" width={204} height={72} />
+            <h2>今天，店里怎么样？</h2>
+            <p>我能看销量、找原因、整理经营周报，每个结论都会指出依据。</p>
+            {!chatProps.disabled && <div className="chat-starters" role="group" aria-label="示例问题">
+              {starterQuestions.map((question) => <button key={question} type="button" className="chat-starter" onClick={() => {
                 chat.setDraft(question)
                 setFocusKey((value) => value + 1)
-              }}>{question}</Button>)}
+              }}>{question}</button>)}
             </div>}
           </div>}
-          composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
-          composerActions={<ChatComposerMenu attachments={attachments} research={api.research} webEnabled={webEnabled}
-            onWebChange={setWebEnabled} disabled={composerToolsDisabled} />}
-          welcome={<Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon"><Store aria-hidden="true" /></EmptyMedia>
-              <EmptyTitle role="heading" aria-level={2}>今天想了解店里的什么情况？</EmptyTitle>
-              <EmptyDescription>我可以帮你看销量、找原因、整理经营周报。</EmptyDescription>
-            </EmptyHeader>
-          </Empty>}
         />
       </div>}
       <div className="desktop-module" hidden={page !== 'data'}><DataWorkspace key={dataEpoch} data={api.data} workbook={workbook} hasUnsavedChanges={sheetDirty} libraryLoading={libraryLoading}
@@ -469,6 +484,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         }))}
         charts={charts} onChooseChart={(id) => { const entry = charts.find(({ chart }) => chart.chartId === id); if (entry) setOpenedChart(entry) }}
         resolveSource={findSource} onLocateSource={showSource} onGoToData={() => changePage('data')} headerActions={assistantToggle} onAskAssistant={(reference) => void askChart(reference)} /></div>
+      {api.xianyuStore && <div className="desktop-module" hidden={page !== 'xianyu'}><XianyuWorkspace api={api.xianyuStore} active={page === 'xianyu'} headerActions={assistantToggle} /></div>}
       {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
         workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
         headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} artifactApi={api.artifacts} onOpenChart={openTaskChart} /></div>}
@@ -482,11 +498,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       </ResizablePanelGroup>
       <Sheet open={dockVisible && assistantOverlay} onOpenChange={setAssistantOpen}>
         <SheetContent className="desktop-assistant-sheet" showCloseButton={false} aria-describedby="desktop-assistant-description">
-          <SheetTitle className="sr-only">店知助手</SheetTitle>
+          <SheetTitle className="sr-only">Lantern 诊断</SheetTitle>
           <SheetDescription id="desktop-assistant-description" className="sr-only">分析已引用的数据，或直接输入经营问题。</SheetDescription>
           {assistantContent}
         </SheetContent>
       </Sheet>
     </ResizablePanel>
   </ResizablePanelGroup>
+  </div>
 }

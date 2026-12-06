@@ -1,3 +1,4 @@
+import { applyEvent, type ChatEvent, type Turn } from '../protocol.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { parseTaskInput, taskInputSchema } from './validation.js'
 import { outputArtifactSchema } from '../artifact-contract.js'
 
 export type TaskServiceOptions = {
-  execute: (task: TaskDefinition, run: TaskRun, signal: AbortSignal) => Promise<TaskExecutionResult>
+  execute: (task: TaskDefinition, run: TaskRun, signal: AbortSignal, progress: (event: ChatEvent) => void) => Promise<TaskExecutionResult>
   canRun?: () => boolean
   validateTask?: (task: TaskInput) => void | Promise<void>
   onChanged?: (event: TaskEvent) => void
@@ -40,6 +41,8 @@ const runSchema = z.object({
   id: z.uuid(), taskId: z.uuid(), taskTitle: z.string(), taskRevision: z.int().min(1),
   trigger: z.enum(['schedule', 'manual']), status: statusSchema, scheduledAt: instant,
   startedAt: instant.optional(), finishedAt: instant.optional(), snapshot: taskInputSchema.omit({ id: true }),
+  parts: z.array(z.discriminatedUnion('type', [z.object({ type: z.literal('text'), text: z.string(), final: z.boolean().optional() }), z.object({ type: z.literal('tool'), call_id: z.string() }), z.object({ type: z.literal('steering'), id: z.string() })])).optional(),
+  lastActivityAt: instant.optional(),
   output: z.string(), tools: z.array(z.object({
     call_id: z.string(), tool: z.string(), input: z.unknown(), result: z.unknown().optional(),
     ok: z.boolean().optional(), elapsedSeconds: z.number().optional(),
@@ -189,23 +192,46 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
       if (!selected) break
       const { run, task, controller } = selected
       if (stopping) { active!.reason = 'interrupted'; controller.abort(new Error('应用正在退出。')) }
-      const timeout = setTimeout(() => {
-        if (active?.id === run.id) { active.reason = 'timeout'; controller.abort(new Error('任务执行超过 10 分钟，已停止。')) }
-      }, options.executionTimeoutMs ?? 10 * 60_000)
+      const timeout = options.executionTimeoutMs && options.executionTimeoutMs > 0 ? setTimeout(() => {
+        if (active?.id === run.id) { active.reason = 'timeout'; controller.abort(new Error('任务超过执行时限，已停止。')) }
+      }, options.executionTimeoutMs) : undefined
+      const live: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
+      let progressTimer: ReturnType<typeof setTimeout> | undefined
+      let acceptingProgress = true, dirty = false
+      let lastActivityAt: string | undefined
+      const flushProgress = () => locked(async () => {
+        if (!dirty || active?.id !== run.id) return
+        dirty = false
+        const next = clone(state!)
+        const target = next.runs.find((item) => item.id === run.id)
+        if (!target || target.status !== 'running') return
+        Object.assign(target, { output: live.answer, tools: clone(live.tools), parts: clone(live.parts), charts: clone(live.charts), artifacts: clone(live.artifacts), lastActivityAt })
+        await commit(next, [{ type: 'run', run: target }])
+      })
+      const progress = (event: ChatEvent) => {
+        if (!acceptingProgress || controller.signal.aborted) return
+        applyEvent(live, event)
+        dirty = true; lastActivityAt = now().toISOString()
+        // Persist and publish at most four snapshots a second while text streams.
+        if (!progressTimer) progressTimer = setTimeout(() => {
+          progressTimer = undefined
+          void flushProgress().catch(report)
+        }, 250)
+      }
       let execution: Promise<TaskExecutionResult> | undefined
       let result: TaskExecutionResult | undefined
       let failure: unknown
       try {
         await options.validateTask?.(run.snapshot)
         if (controller.signal.aborted) throw controller.signal.reason
-        execution = Promise.resolve().then(() => options.execute(clone(task), clone(run), controller.signal))
+        execution = Promise.resolve().then(() => options.execute(clone(task), clone(run), controller.signal, progress))
         const aborted = new Promise<never>((_, reject) => {
           if (controller.signal.aborted) reject(controller.signal.reason)
           else controller.signal.addEventListener('abort', () => reject(controller.signal.reason ?? new Error('任务已停止。')), { once: true })
         })
         result = await Promise.race([execution, aborted])
       } catch (error) { failure = error }
-      finally { clearTimeout(timeout) }
+      finally { if (timeout) clearTimeout(timeout) }
 
       // Never start a second Agent while a cancelled one still owns its process.
       if (controller.signal.aborted && execution) {
@@ -217,12 +243,16 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
         if (grace) clearTimeout(grace)
         if (!settled) { halted = true; failure = new Error('任务没有及时停止，请重启应用后再运行任务。') }
       }
+      acceptingProgress = false
+      if (progressTimer) clearTimeout(progressTimer)
+      await flushProgress()
       const reason = active?.reason
       let completed!: TaskRun
       await locked(async () => {
         const next = clone(state!)
         const target = next.runs.find((item) => item.id === run.id)!
-        if (result) { target.output = result.output; target.tools = result.tools ?? []; target.charts = result.charts; target.artifacts = result.artifacts }
+        if (result) { target.output = result.output; target.tools = result.tools ?? target.tools; target.charts = result.charts ?? target.charts; target.artifacts = result.artifacts ?? target.artifacts; target.parts = result.parts ?? target.parts }
+        for (const tool of target.tools) if (tool.result === undefined) { tool.ok = false; tool.result = { error: '调用未完成，本次执行已结束。' } }
         const allToolsFailed = !!target.tools.length && target.tools.every((tool) => tool.ok === false)
         target.status = halted ? 'failed' : reason === 'cancelled' ? 'cancelled' : reason === 'interrupted' ? 'interrupted'
           : failure || result?.error || allToolsFailed ? 'failed' : 'succeeded'

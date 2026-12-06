@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { ChevronRight, Folder } from '@/components/icons'
 import type { ChatSnapshot } from '../../../desktop/chat-contract'
+import { shortTime } from '@/lib/format-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
 
-export function ConversationNavigation({ snapshot, disabled, onOpen }: { snapshot: ChatSnapshot; disabled: boolean; onOpen: (id: string) => void }) {
+export function ConversationNavigation({ snapshot, disabled, onOpen, runningConversationIds = [] }: { snapshot: ChatSnapshot; runningConversationIds?: string[]; disabled: boolean; onOpen: (id: string) => void }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const activeWorkspaceId = snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId
   return <SidebarGroup className="conversation-navigation">
@@ -21,13 +22,18 @@ export function ConversationNavigation({ snapshot, disabled, onOpen }: { snapsho
             </CollapsibleTrigger>
             <CollapsibleContent>
               {conversations.length ? <SidebarMenuSub>
-                {conversations.map((conversation) => <SidebarMenuSubItem key={conversation.id}>
-                  <SidebarMenuSubButton asChild isActive={snapshot.current?.id === conversation.id} title={conversation.title}>
-                    <button type="button" disabled={disabled} onClick={() => onOpen(conversation.id)} aria-current={snapshot.current?.id === conversation.id ? 'page' : undefined}>
-                      <span>{conversation.title}</span>
-                    </button>
-                  </SidebarMenuSubButton>
-                </SidebarMenuSubItem>)}
+                {conversations.map((conversation) => {
+                  const running = runningConversationIds.includes(conversation.id)
+                  return <SidebarMenuSubItem key={conversation.id}>
+                    <SidebarMenuSubButton asChild isActive={snapshot.current?.id === conversation.id} title={conversation.title}>
+                      <button type="button" disabled={disabled} onClick={() => onOpen(conversation.id)} aria-current={snapshot.current?.id === conversation.id ? 'page' : undefined}>
+                        <span>{conversation.title}</span>
+                        {running && <span className="conversation-running" aria-label="正在执行" role="status" />}
+                        <time dateTime={conversation.updatedAt}>{shortTime(conversation.updatedAt)}</time>
+                      </button>
+                    </SidebarMenuSubButton>
+                  </SidebarMenuSubItem>
+                })}
               </SidebarMenuSub> : <p className="conversation-empty">还没有对话</p>}
             </CollapsibleContent>
           </Collapsible>

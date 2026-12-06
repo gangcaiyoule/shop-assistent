@@ -1,3 +1,4 @@
+import { fakeXhs, xhsFeeds } from './xhs-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -26,30 +27,31 @@ async function fixture(t, response = snapshot()) {
     if (args.includes('eval')) return typeof response === 'function' ? response(args, options) : response
     return {}
   }
-  const service = createResearchService(profile, { run, searchInterval: 0 })
-  await service.command({ method: 'bind', profileId: 'test-browser' })
+  const xhs = fakeXhs(async () => xhsFeeds())
+  const service = createResearchService(profile, { run, xhs, searchInterval: 0 })
+  await service.status()
   await service.command({ method: 'bind', profileId: 'test-browser', source: 'jd' })
   calls.length = 0
-  return { service, profile, calls, run }
+  return { service, profile, calls, run, xhs }
 }
 
-test('v1 connection migrates only to Xiaohongshu, preserving its cooldown when JD is bound and disconnected', async (t) => {
+test('legacy XHS OpenCLI binding is retired while cooldown survives unrelated JD changes', async (t) => {
   const { profile, run } = await fixture(t)
   const retryAfter = new Date(Date.now() + 3_600_000).toISOString()
   const path = join(profile, 'research', 'connection.json')
   await writeFile(path, JSON.stringify({ version: 1, profileId: 'test-browser', retryAfter }))
   const migrated = createResearchService(profile, { run, searchInterval: 0 })
   let state = await migrated.status()
-  assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').state, 'rate_limited')
+  assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').state, 'not_configured')
   assert.equal(state.channels.find((entry) => entry.source === 'jd').profileId, undefined)
   await migrated.command({ method: 'bind', profileId: 'second-browser', source: 'jd' })
   await migrated.command({ method: 'disconnect', source: 'jd' })
   state = await migrated.status()
-  assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').profileId, 'test-browser')
+  assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').profileId, undefined)
   assert.equal(state.channels.find((entry) => entry.source === 'xiaohongshu').retryAfter, retryAfter)
   const saved = JSON.parse(await readFile(path, 'utf8'))
   assert.equal(saved.version, 2)
-  assert.equal(saved.channels.xiaohongshu.profileId, 'test-browser')
+  assert.equal(saved.channels.xiaohongshu.profileId, undefined)
   assert.equal(saved.channels.xiaohongshu.retryAfter, retryAfter)
   assert.equal(saved.channels.jd.profileId, undefined)
 })
@@ -119,7 +121,7 @@ test('cross-channel references are rejected, and disconnecting JD keeps Xiaohong
   await service.command({ method: 'disconnect', source: 'jd' })
   await assert.rejects(service.command({ method: 'openReference', refId: jd }), (error) => error.code === 'NOT_FOUND')
   await service.command({ method: 'openReference', refId: note })
-  assert.equal(calls.at(-2).args.at(-1), noteUrl)
+  assert.equal((await service.command({ method: 'openReference', refId: note })).referenceUrl, 'https://www.xiaohongshu.com/explore/note-1')
 })
 
 test('JD comments preserve sample scope, missing dates, truncation, reported totals, and the actual upper limit', async (t) => {
@@ -236,11 +238,11 @@ test('JD gate failures stop repeat attempts, close the owned session, and leave 
 
 test('JD cooldown persists independently through reconnect and restart', async (t) => {
   let attempts = 0
-  const { service, profile, run } = await fixture(t, () => { attempts++; return snapshot({ gate: 'rate_limited', loaded: false, products: [] }) })
+  const { service, profile, run, xhs } = await fixture(t, () => { attempts++; return snapshot({ gate: 'rate_limited', loaded: false, products: [] }) })
   assert.equal((await service.execute(jdSearch, signal())).sourceResults[0].error.code, 'RATE_LIMITED')
   await service.command({ method: 'disconnect', source: 'jd' })
   await service.command({ method: 'bind', profileId: 'test-browser', source: 'jd' })
-  const restarted = createResearchService(profile, { run, searchInterval: 0 })
+  const restarted = createResearchService(profile, { run, xhs, searchInterval: 0 })
   assert.equal((await restarted.execute(jdSearch, signal())).sourceResults[0].error.code, 'RATE_LIMITED')
   assert.equal((await restarted.execute(noteSearch, signal())).status, 'success')
   assert.equal(attempts, 1)
@@ -283,7 +285,8 @@ test('a mixed-channel request retains valid JD evidence and SDK partial success'
   assert.equal(data.status, 'partial')
   assert.equal(data.sourceResults[1].items[0].productId, '100123')
   assert.equal(data.sourceResults[0].error.code, 'UNSUPPORTED')
-  assert.deepEqual(events.map((event) => event.type), ['tool_start', 'tool_result'])
+  assert.deepEqual(events.map((event) => event.type), ['tool_start', 'channel_recovery', 'tool_result'])
+  assert.equal(events.find((event) => event.type === 'channel_recovery').card.source, 'suning')
 })
 
 test('JD cancellation releases only its own session, suppresses late data, and unblocks the queue', async (t) => {

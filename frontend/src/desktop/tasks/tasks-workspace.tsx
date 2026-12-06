@@ -14,8 +14,8 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { AssistantMarkdown } from '@/components/workspace/assistant-markdown'
-import { ToolCallList, ToolTraceProvider } from '@/components/workspace/tool-trace'
+import { AssistantParts } from '@/components/workspace/diagnosis-chat'
+import { ToolTraceProvider } from '@/components/workspace/tool-trace'
 import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { errorMessage } from '@/lib/errors'
 import { TaskEditor } from './task-editor'
@@ -43,6 +43,19 @@ function dateLabel(value?: string, timezone?: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value))
 }
 
+function RunActivity({ run }: { run: TaskRun }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer) }, [])
+  const seconds = (at?: string) => Math.max(0, Math.floor((now - Date.parse(at ?? run.scheduledAt)) / 1000))
+  const duration = (value: number) => value < 60 ? `${value} 秒` : `${Math.floor(value / 60)} 分 ${value % 60} 秒`
+  const waiting = seconds(run.lastActivityAt ?? run.startedAt)
+  const current = run.tools.filter((call) => call.result === undefined).at(-1)
+  return <div className="dianzhi-task-run-activity">
+    <p role="status">{current ? '正在等待工具返回结果，操作详情见下方' : run.lastActivityAt ? '正在等待助手的下一条进展，已有记录显示在下方' : '正在准备任务，等待助手返回第一条进展'}</p>
+    <p className="dianzhi-task-run-waiting">已运行 {duration(seconds(run.startedAt))} · {run.lastActivityAt ? `最近进展在 ${duration(waiting)}前` : '尚未收到进展'}{waiting >= 60 ? '，暂未收到新的执行记录，可继续等待或取消本次执行。' : ''}</p>
+  </div>
+}
+
 function StatusBadge({ status }: { status: TaskRunStatus }) {
   const { label, Icon } = statuses[status]
   return <Badge variant={status === 'failed' ? 'destructive' : status === 'running' ? 'default' : 'outline'}><Icon aria-hidden="true" className={status === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />{label}</Badge>
@@ -61,6 +74,7 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
   const [view, setView] = useState<View>({ kind: 'list' })
   const [filter, setFilter] = useState('all')
   const [busy, setBusy] = useState<string | null>(null)
+  const updates = useRef(new Map<string, TaskRun>())
   const request = useRef(0)
   const mounted = useRef(true)
   const scroll = useRef<HTMLDivElement>(null)
@@ -71,17 +85,24 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
     const token = ++request.current
     try {
       const [definitions, history] = await Promise.all([api.list(), api.runs()])
-      if (mounted.current && request.current === token) { setTasks(definitions); setRuns(history) }
+      if (mounted.current && request.current === token) { setTasks(definitions); setRuns([...new Map([...history, ...updates.current.values()].map((run) => [run.id, run])).values()].sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))) }
     } catch (cause) {
       if (mounted.current && request.current === token) setError(errorMessage(cause, '无法加载定时任务，请重试。'))
     } finally { if (mounted.current && request.current === token) setLoading(false) }
   }, [api])
 
   useEffect(() => {
-    mounted.current = true; setLoading(true)
+    mounted.current = true; updates.current.clear(); setLoading(true)
     void reload()
     let queued = false
-    const unsubscribe = api.onEvent(() => {
+    const unsubscribe = api.onEvent((event) => {
+      if (event.type === 'run') {
+        updates.current.delete(event.run.id)
+        updates.current.set(event.run.id, event.run)
+        if (updates.current.size > 250) updates.current.delete(updates.current.keys().next().value!)
+        if (mounted.current) setRuns((current) => [event.run, ...current.filter((run) => run.id !== event.run.id)].sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt)))
+        return
+      }
       if (queued) return
       queued = true
       queueMicrotask(() => { queued = false; if (mounted.current) void reload() })
@@ -155,9 +176,9 @@ function RunRecord({ run, initialOpen, workspaceName, busy, canRetry, onCancel, 
         <dl className="dianzhi-task-run-times"><div><dt>计划时间</dt><dd>{dateLabel(run.scheduledAt, run.snapshot.timezone)}</dd></div><div><dt>开始时间</dt><dd>{dateLabel(run.startedAt, run.snapshot.timezone)}</dd></div><div><dt>完成时间</dt><dd>{dateLabel(run.finishedAt, run.snapshot.timezone)}</dd></div><div><dt>工作目录</dt><dd>{workspaceName}</dd></div></dl>
         <p className="dianzhi-task-run-request">{run.snapshot.prompt}</p>
         {run.error && <Alert variant={run.status === 'failed' ? 'destructive' : 'default'}><AlertTitle>{statuses[run.status].label}</AlertTitle><AlertDescription>{run.error}</AlertDescription></Alert>}
-        {run.tools.length > 0 && <ToolCallList calls={run.tools} pending={run.status === 'running'} awaitingResponse={run.status === 'running'} />}
-        {run.output ? <div className="dianzhi-task-run-output"><AssistantMarkdown text={run.output} /></div>
-          : !run.artifacts?.length && <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : run.status === 'running' ? '助手正在执行任务，完成后会显示结果和工具过程。' : '本次执行没有返回文字结果。'}</p>}
+        {run.status === 'running' && <RunActivity run={run} />}
+        {(run.output || run.tools.length > 0) && <div className="dianzhi-task-run-output" aria-label="任务执行过程"><AssistantParts message={{ id: run.id, role: 'assistant', text: run.output, tools: run.tools, parts: run.parts, pending: run.status === 'running' }} /></div>}
+        {!run.output && !run.tools.length && !run.artifacts?.length && run.status !== 'running' && <p className="dianzhi-task-run-waiting" role="status">{run.status === 'queued' ? '等待空闲后执行。' : '本次执行没有返回文字结果。'}</p>}
         {artifactApi && run.artifacts?.length ? <GeneratedArtifacts artifacts={run.artifacts} api={artifactApi} onOpenChart={onOpenChart ? (chart) => onOpenChart(chart, run) : undefined} /> : null}
         {onOpenChart && run.charts?.filter((chart) => !artifactApi || !run.artifacts?.some((artifact) => artifact.kind === 'chart' && artifact.chartId === chart.chartId)).map((chart) => <Button key={chart.chartId} type="button" variant="outline" onClick={() => onOpenChart(chart, run)}><ChartNoAxesCombined data-icon="inline-start" />{chart.spec.title}</Button>)}
         {run.notificationError && <Alert><AlertTitle>桌面通知未发送</AlertTitle><AlertDescription>{run.notificationError} 执行结果已保存在这里。</AlertDescription></Alert>}

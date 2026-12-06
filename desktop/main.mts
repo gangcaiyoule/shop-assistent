@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { channelResponseSchema } from './channel-recovery.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
@@ -16,6 +17,7 @@ import { artifactCommandSchema, type ArtifactPreview, type OutputArtifact } from
 import { connectedResearchSources, researchCommandSchema } from './research-contract.js'
 import { isPlaywrightSource, sourceLabels } from './research-sources.js'
 import { openResearchBrowser } from './research-browser.mjs'
+import { gudongCommandSchema } from './gudong-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
@@ -234,11 +236,16 @@ async function handleArtifactRequest(event: IpcMainInvokeEvent, input: unknown) 
 
 function createWindow() {
   window = new BrowserWindow({
-    title: '店知',
+    title: 'Lantern',
     width: 1440,
     height: 900,
     minWidth: 640,
     minHeight: 500,
+    // The renderer draws its own title bar, so the frame and the native
+    // caption are both off. Resize borders and snap still come from thickFrame.
+    frame: false,
+    backgroundColor: '#ffffff',
+    show: true,
     webPreferences: {
       preload: resolve(root, 'desktop-dist/preload.cjs'),
       contextIsolation: true,
@@ -246,6 +253,14 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
+  const publishFrameState = () => {
+    if (!window || window.isDestroyed()) return
+    window.webContents.send('frame:state', { maximized: window.isMaximized() })
+  }
+  window.on('maximize', publishFrameState)
+  window.on('unmaximize', publishFrameState)
+  window.on('enter-full-screen', publishFrameState)
+  window.on('leave-full-screen', publishFrameState)
   const openLink = (url: string) => {
     try { if (['https:', 'http:'].includes(new URL(url).protocol)) void shell.openExternal(url) } catch { /* Invalid URLs are ignored. */ }
   }
@@ -274,19 +289,47 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('data:request', handleDataRequest)
     ipcMain.handle('attachment:request', handleAttachmentRequest)
     ipcMain.handle('artifact:request', handleArtifactRequest)
-    ipcMain.handle('research:request', (event, input: unknown) => {
+    ipcMain.handle('frame:request', (event, input: unknown) => {
       senderWindow(event)
-      return callWorker({ id: randomUUID(), action: 'research', command: researchCommandSchema.parse(input) })
+      const { method } = z.object({ method: z.enum(['state', 'minimize', 'toggleMaximize', 'close']) }).strict().parse(input)
+      if (!window || window.isDestroyed()) return { maximized: false }
+      if (method === 'minimize') window.minimize()
+      else if (method === 'toggleMaximize') { if (window.isMaximized()) window.unmaximize(); else window.maximize() }
+      else if (method === 'close') window.close()
+      return { maximized: window.isMaximized() }
+    })
+    ipcMain.handle('research:request', async (event, input: unknown) => {
+      senderWindow(event)
+      const command = researchCommandSchema.parse(input)
+      const result = await callWorker({ id: randomUUID(), action: 'research', command })
+      if (command.method === 'openReference' && result && typeof result === 'object' && 'referenceUrl' in result && typeof result.referenceUrl === 'string') {
+        const url = new URL(result.referenceUrl)
+        if (url.origin === 'https://www.xiaohongshu.com' && /^\/explore\/[a-zA-Z0-9_-]+$/.test(url.pathname) && !url.search) await shell.openExternal(url.href)
+      }
+      return result
+    })
+    ipcMain.handle('xianyu-store:request', async (event, input: unknown) => {
+      senderWindow(event)
+      const command = gudongCommandSchema.parse(input)
+      const result = await callWorker({ id: randomUUID(), action: 'xianyuStore', command }) as import('./gudong-contract.js').GudongStatus
+      if (command.method === 'openBrowser' && result.sessionUrl) {
+        const url = new URL(result.sessionUrl)
+        if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/dianzhi/enter') throw new Error('闲鱼本地工作台地址无效。')
+        await shell.openExternal(url.href)
+        const { sessionUrl: _sessionUrl, ...status } = result
+        return status
+      }
+      return result
     })
     ipcMain.handle('research:browser', async (event, target: unknown) => {
       senderWindow(event)
       const input = typeof target === 'string' ? { page: target } : target
       const { page, source } = z.object({ page: z.enum(['login', 'extension']), source: z.enum(connectedResearchSources).default('xiaohongshu') }).strict().parse(input)
-      if (isPlaywrightSource(source)) {
-        if (page === 'extension') throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
+      if (page === 'login') {
         await callWorker({ id: randomUUID(), action: 'research', command: { method: 'login', source } })
         return
       }
+      if (source === 'xiaohongshu' || isPlaywrightSource(source)) throw new Error(sourceLabels[source] + '无需安装浏览器扩展。')
       // Setup pages must remain accessible even when the bridge needs an update.
       await openResearchBrowser(app.getPath('userData'), page, source)
     })
@@ -315,10 +358,14 @@ if (!app.requestSingleInstanceLock()) {
           : { id: randomUUID(), action, conversationId: target })
       })
     }
-    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown) => {
+    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown, references: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
-        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message) })
+        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message), references: chatSendOptionsSchema.parse({ references }).references })
+    })
+    ipcMain.handle('chat:channelResponse', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'channelResponse', input: channelResponseSchema.parse(input) })
     })
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
       ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {

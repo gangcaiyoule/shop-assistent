@@ -1,0 +1,68 @@
+.xianyu-workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--background); color: var(--foreground); }
+
+/* ---------- 页面头 ---------- */
+.xianyu-heading { flex: none; padding: 18px 26px 12px; }
+.xianyu-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.xianyu-title-row h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.4px; white-space: nowrap; }
+.xianyu-status {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 6px; color: var(--ink-soft);
+  font-size: 11.5px; white-space: nowrap;
+}
+.xianyu-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
+.xianyu-workspace[data-state="running"] .xianyu-status i { background: var(--positive-foreground); }
+.xianyu-workspace[data-state="installing"] .xianyu-status i,
+.xianyu-workspace[data-state="starting"] .xianyu-status i { background: var(--caution-foreground); }
+.xianyu-workspace[data-state="error"] .xianyu-status i { background: var(--destructive); }
+.xianyu-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.xianyu-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 7px; }
+.xianyu-meta p { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+.xianyu-service-message { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 11.5px; }
+
+/* ---------- 页内二级导航 ---------- */
+.xianyu-tabs {
+  display: flex; align-items: center; flex: none; gap: 2px; height: 44px; padding: 0 20px;
+  border-bottom: 1px solid var(--border); overflow: hidden;
+}
+.xianyu-tab-slot { display: inline-flex; align-items: center; }
+.xianyu-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px;
+  border: 0; background: none; color: var(--muted-foreground); font-size: 13px; white-space: nowrap; cursor: pointer;
+  transition: color 120ms ease-out;
+}
+.xianyu-tab:hover:not(:disabled) { color: var(--foreground); }
+.xianyu-tab[aria-selected="true"] { color: var(--foreground); font-weight: 600; box-shadow: inset 0 -2px 0 var(--foreground); }
+.xianyu-tab:disabled { cursor: default; opacity: .45; }
+.xianyu-tabs[data-disabled="true"] .xianyu-tab[aria-selected="true"] { box-shadow: none; }
+.xianyu-tab-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--border); }
+
+/* ---------- 工作台 ---------- */
+.xianyu-feedback { flex: none; padding: 12px 22px 0; }
+.xianyu-workbench { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.xianyu-subnav { display: flex; flex: none; gap: 2px; padding: 8px 22px 0; }
+.xianyu-subtab {
+  height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: none;
+  color: var(--muted-foreground); font-size: 12px; cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.xianyu-subtab:hover { color: var(--foreground); }
+.xianyu-subtab[aria-pressed="true"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+.xianyu-engine-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--background); }
+.xianyu-loading { display: flex; flex: 1; flex-direction: column; gap: 18px; padding: 26px; }
+
+/* ---------- 页脚 ---------- */
+.xianyu-footer {
+  display: flex; align-items: center; justify-content: space-between; flex: none; flex-wrap: wrap; gap: 8px;
+  padding: 10px 22px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px;
+}
+.xianyu-footer > span { display: flex; align-items: center; gap: 6px; }
+.xianyu-footer svg { width: 14px; height: 14px; }
+.xianyu-footer a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 900px) {
+  .xianyu-heading { padding: 16px 16px 10px; }
+  .xianyu-head-actions { width: 100%; margin-left: 0; }
+  .xianyu-tabs { padding: 0 12px; }
+  .xianyu-meta { flex-wrap: wrap; gap: 4px; }
+  .xianyu-footer { padding-inline: 16px; }
+}

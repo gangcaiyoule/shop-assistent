@@ -302,6 +302,35 @@ try {
   assert.equal(await group('cancelled-call').locator('[data-status="running"]').count(), 0)
   console.log('PASS: cancellation settles the group without opening its error output')
 
+  // Match the JD failure reported in the desktop UI, including history refresh.
+  await composer.fill('查询京东蓬松水价格')
+  await page.getByRole('button', { name: '发送问题', exact: true }).click()
+  await page.getByRole('button', { name: '停止回复', exact: true }).waitFor()
+  const sourcesInput = { action: 'sources' }
+  await start('jd-sources', 'research', sourcesInput)
+  await result('jd-sources', 'research', sourcesInput, { action: 'sources', status: 'success', sourceResults: [] })
+  const jdInput = { action: 'search', sources: ['jd'], kind: 'product', query: '蓬松水', limit: 20 }
+  await start('jd-failure', 'research', jdInput)
+  await expanded(groupToggle('jd-sources'), false)
+  // Even opening the group while waiting must not opt into the child's details.
+  await groupToggle('jd-sources').click()
+  await expanded(rowToggle('jd-failure'), false)
+  await result('jd-failure', 'research', jdInput, {
+    action: 'search', status: 'failed', sourceResults: [{
+      source: 'jd', status: 'failed', returnedCount: 0, completeness: 'unknown', items: [], warnings: [],
+      error: { code: 'BROWSER_DISCONNECTED', message: '所选浏览器已断开，请打开专用浏览器并刷新连接。' },
+    }],
+  }, false)
+  await expanded(groupToggle('jd-sources'), true)
+  await expanded(rowToggle('jd-failure'), false)
+  assert.equal(await group('jd-sources').getByText('调用参数 · research', { exact: true }).isVisible(), false)
+  await page.evaluate(() => window.traceFixture.finish())
+  await page.getByRole('button', { name: '发送问题', exact: true }).waitFor()
+  await expanded(rowToggle('jd-failure'), false)
+  await groupToggle('jd-sources').click()
+  await expanded(groupToggle('jd-sources'), false)
+  console.log('PASS: JD browser disconnect never opens research details, including an already open group and history refresh')
+
   await page.setViewportSize({ width: 1440, height: 960 })
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
   await page.getByRole('button', { name: '记录', exact: true }).click()

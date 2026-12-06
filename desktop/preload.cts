@@ -3,6 +3,17 @@ import type { ChatEvent, DesktopAPI } from './protocol.js'
 import type { TaskEvent } from './task-contract.js'
 
 const api: DesktopAPI = {
+  frame: {
+    minimize: () => ipcRenderer.invoke('frame:request', { method: 'minimize' }),
+    toggleMaximize: () => ipcRenderer.invoke('frame:request', { method: 'toggleMaximize' }),
+    close: () => ipcRenderer.invoke('frame:request', { method: 'close' }),
+    state: () => ipcRenderer.invoke('frame:request', { method: 'state' }),
+    onState(listener) {
+      const receive = (_event: Electron.IpcRendererEvent, state: { maximized: boolean }) => listener(state)
+      ipcRenderer.on('frame:state', receive)
+      return () => ipcRenderer.removeListener('frame:state', receive)
+    },
+  },
   history: () => ipcRenderer.invoke('chat:history'),
   reset: () => ipcRenderer.invoke('chat:reset'),
   pickWorkspace: () => ipcRenderer.invoke('chat:pickWorkspace'),
@@ -10,7 +21,8 @@ const api: DesktopAPI = {
   openConversation: (conversationId) => ipcRenderer.invoke('chat:openConversation', conversationId),
   send: (runId, message, context, options) => ipcRenderer.invoke('chat:send', runId, message, context, options),
   cancel: (runId) => ipcRenderer.invoke('chat:cancel', runId),
-  steer: (runId, messageId, message) => ipcRenderer.invoke('chat:steer', runId, messageId, message),
+  steer: (runId, messageId, message, references) => ipcRenderer.invoke('chat:steer', runId, messageId, message, references),
+  respondChannel: (input) => ipcRenderer.invoke('chat:channelResponse', input),
   onEvent(listener) {
     const receive = (_event: Electron.IpcRendererEvent, runId: string, event: ChatEvent) => listener(runId, event)
     ipcRenderer.on('chat:event', receive)
@@ -28,6 +40,8 @@ const api: DesktopAPI = {
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),
+    cancelConnection: (source) => ipcRenderer.invoke('research:request', { method: 'cancelConnection', source }),
+    check: (source) => ipcRenderer.invoke('research:request', { method: 'check', source }),
     prepare: (source) => ipcRenderer.invoke('research:request', { method: 'prepare', source }),
     updateService: () => ipcRenderer.invoke('research:request', { method: 'updateService' }),
     bind: (profileId, source = 'xiaohongshu') => ipcRenderer.invoke('research:request', { method: 'bind', profileId, source }),
@@ -36,6 +50,7 @@ const api: DesktopAPI = {
     openReference: (refId) => ipcRenderer.invoke('research:request', { method: 'openReference', refId }),
     openBrowser: (page, source = 'xiaohongshu') => ipcRenderer.invoke('research:browser', { page, source }),
   },
+  xianyuStore: { command: (input) => ipcRenderer.invoke('xianyu-store:request', input) },
   attachments: {
     save: (id) => ipcRenderer.invoke('attachment:request', { method: 'save', id }),
     copyImage: (id) => ipcRenderer.invoke('attachment:request', { method: 'copyImage', id }),

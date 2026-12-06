@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
+import { taskResearchOnly, taskExecutionMessage } from './agent-policy.mjs'
 import { SteeringInput } from './steering.mjs'
+import { channelResponseSchema, channelResponseText, type ChannelResponse } from './channel-recovery.mjs'
+import type { Conversation } from './chat-contract.js'
 import { createAttachmentStore } from './attachment-store.mjs'
 import { createAvailableWorkbookStore } from './attachment-workbook.mjs'
 import { createArtifactStore } from './artifact-store.mjs'
@@ -17,6 +20,8 @@ import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
+import { createResearchPlaywright } from './research-playwright.mjs'
+import { createGudongRuntime } from './gudong-runtime.mjs'
 import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
@@ -29,13 +34,30 @@ const configDir = join(profile, 'agent-profile')
 const workbooks = createWorkbookStore(profile)
 const attachments = createAttachmentStore(profile, workbooks)
 const artifacts = createArtifactStore(profile)
-const research = createResearchService(profile)
+const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
+const research = createResearchService(profile, { xianyuBrowser })
+const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
-let active: { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean } | undefined
+const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
+// Serialize changes to the selected conversation only through request acceptance,
+// never through the long-running agent execution.
+let selectionQueue: Promise<unknown> = Promise.resolve()
+function selectOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = selectionQueue.then(operation)
+  selectionQueue = result.catch(() => undefined)
+  return result
+}
+async function snapshot() {
+  const next = await conversations.snapshot()
+  const running = [...active.values()].find(run => run.conversation?.id === next.current?.id)
+  if (running?.conversation) next.current = structuredClone(running.conversation)
+  return next
+}
 let backgroundRuns = 0
 let dataWrites = 0
 let pendingDataWrite: Promise<void> = Promise.resolve()
 let shuttingDown = false
+let respondingChannel: symbol | undefined
 const notifications = new Map<string, { resolve(): void; reject(error: Error): void }>()
 
 function reply(value: Reply) { parent!.postMessage(value) }
@@ -75,20 +97,21 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
 }
 
 const tasks = createTaskService(profile, {
-  canRun: () => !shuttingDown && !active && dataWrites === 0,
+  canRun: () => !shuttingDown && !active.size && !respondingChannel && dataWrites === 0,
   async validateTask(input: TaskInput) {
     await findWorkspace(input.workspaceId)
     await prepareReferences(workbooks, input.references ?? [], undefined, true)
   },
   onChanged: (event) => reply({ taskEvent: event }),
   notify: notifyTask,
-  async execute(task, run, signal) {
+  async execute(task, run, signal, progress) {
     backgroundRuns += 1
     const controller = new AbortController()
     const abort = () => controller.abort(signal.reason ?? new Error('任务已停止。'))
     if (signal.aborted) abort()
     else signal.addEventListener('abort', abort, { once: true })
     const turn: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
+    const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); progress(event) }
     try {
       // A save may have started after the scheduler's canRun check. Reserve the reader first,
       // then await that existing write before reading revisions or making SDK input copies.
@@ -102,21 +125,21 @@ const tasks = createTaskService(profile, {
       // A recurring task reads the latest saved data with its original range and filters.
       const references = await prepareReferences(workbooks, task.references ?? [], undefined, true)
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: task.workspaceId, runId: run.id, taskId: task.id }, cwd: directory, allowedRoots: [directory], signal: controller.signal,
-        emit(event) { applyEvent(turn, event) } })
+        emit })
       await runAgent({
         workspace: directory, configDir: taskConfig, controller, previous: [],
-        message: `这是定时任务「${task.title}」。原始工作文件夹是 ${JSON.stringify(workspace.path)}，可从该目录读取业务文件。当前目录是本次任务的独立执行目录，生成结果放在当前目录的 outputs 中。\n\n${task.prompt}`,
+        message: taskExecutionMessage(task, workspace.path), researchOnly: taskResearchOnly(task),
         references, webEnabled: task.webEnabled !== false, workbooks, workbookPaths: workbookPaths(references),
         workbookIds: [...new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))],
         extraTools: publishing.tools, research, dataRegistry: publishing.registry,
-        emit(event) { applyEvent(turn, event) },
+        emit,
       })
       turn.finished = true
-      return { output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
+      return { output: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
     } catch (error) {
       completeInterruptedTools(turn)
       return {
-        output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts,
+        output: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts,
         error: controller.signal.aborted ? String(controller.signal.reason?.message ?? '任务已停止。') : error instanceof Error ? error.message : '任务执行失败。',
       }
     } finally {
@@ -132,7 +155,7 @@ void ready.catch(() => undefined)
 async function executeData(command: DataCommand): Promise<DataOutput> {
   switch (command.method) {
     case 'saveSheet': {
-      if (active || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
+      if (active.size || backgroundRuns) throw new WorkbookError('WRITE_FAILED', '助手或定时任务正在分析，请等待结束或先停止执行再保存修改。')
       if (dataWrites) throw new WorkbookError('WRITE_FAILED', '正在保存数据，请完成后再保存其他修改。')
       dataWrites += 1
       let finishWrite!: () => void
@@ -205,57 +228,80 @@ async function recoverCurrentArtifacts() {
 
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
-  if (active) throw new Error('当前对话正在回复。')
+  if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+  if (active.has(request.runId)) throw new Error('这条请求正在执行。')
   if (dataWrites) throw new Error('正在保存数据，请完成后再提问。')
   const controller = new AbortController()
   let finish!: () => void
   const done = new Promise<void>((resolve) => { finish = resolve })
   let emitSteering: ((event: Parameters<typeof applyEvent>[1]) => void) | undefined
-  const steering = new SteeringInput((message) => emitSteering?.({ type: 'steering', message }))
-  active = { id: request.runId, controller, done, steering, ready: false }
-  const timeout = setTimeout(() => controller.abort(new Error('本轮执行超过 10 分钟，已停止。')), 600_000)
+  const steering = new SteeringInput(message => emitSteering?.({ type: 'steering', message }))
+  const run = { id: request.runId, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined,
+    emit: undefined as ((event: Parameters<typeof applyEvent>[1]) => void) | undefined }
+  active.set(request.runId, run)
   try {
-    const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
-    const context = dataContextSchema.optional().parse(request.context)
-    const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
-    const records = resolved.map((attachment) => attachment.record)
-    // Validate all submitted inputs before creating a current conversation or locking its workspace.
-    const draft = (await conversations.snapshot()).current ?? { turns: [] }
-    const pendingResources = conversationResources(draft, rawOptions, context, records)
-    const available = await attachments.available(pendingResources.attachmentIds)
-    const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
-    const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
-    const options: ChatSendOptions = { ...rawOptions, references }
-    const resources = conversationResources(draft, options, context, records)
-    const summaries = await availableStore.listWorkbooks()
-    for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
-    const previous = draft.turns.slice(-12)
-    const turn: Turn = { question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
-    const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
-    const sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
-    const availableIds = new Set(available.map((attachment) => attachment.record.id))
-    const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
-    const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
-    controller.signal.throwIfAborted()
-    const { conversation, workspace } = await conversations.begin(request.message)
-    conversation.resources = resources
-    conversation.sessionPolicy = policy
-    conversation.sessionId = undefined
-    conversation.turns = [...conversation.turns.slice(-49), turn]
-    await conversations.save(conversation)
-    const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
-    reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
-    reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options } })
+    const prepared = await selectOperation(async () => {
+      const selected = await conversations.snapshot()
+      if ([...active.values()].some(item => item !== run && item.conversation?.id === selected.current?.id && selected.current)) throw new Error('当前对话正在回复。')
+      const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
+      const context = dataContextSchema.optional().parse(request.context)
+      const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
+      const records = resolved.map((attachment) => attachment.record)
+      // Validate all submitted inputs before creating a current conversation or locking its workspace.
+      const draft = (await conversations.snapshot()).current ?? { turns: [] }
+      const pendingResources = conversationResources(draft, rawOptions, context, records)
+      const available = await attachments.available(pendingResources.attachmentIds)
+      const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
+      const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
+      const options: ChatSendOptions = { ...rawOptions, references }
+      const resources = conversationResources(draft, options, context, records)
+      const summaries = await availableStore.listWorkbooks()
+      for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
+      const previous = draft.turns.slice(-12)
+      const turn: Turn = { runId: request.runId, question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
+      const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
+      let sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
+      // Older conversations used the shared SDK profile. Replay their history on
+      // the first isolated run instead of resuming a session absent from this profile.
+      if (sessionId && 'id' in draft) {
+        try { await access(join(configDir, draft.id)) } catch { sessionId = undefined }
+      }
+      const availableIds = new Set(available.map((attachment) => attachment.record.id))
+      const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
+      const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
+      controller.signal.throwIfAborted()
+      const { conversation, workspace } = await conversations.begin(request.message)
+      conversation.resources = resources
+      conversation.sessionPolicy = policy
+      conversation.sessionId = undefined
+      conversation.turns = [...conversation.turns.slice(-49), turn]
+      await conversations.save(conversation)
+      const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+      reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
+      run.conversation = conversation
+      reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options, text: request.message } })
+      return { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options }
+    })
+    const { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options } = prepared
+    const runConfigDir = join(configDir, conversation.id)
     try {
-      await mkdir(configDir, { recursive: true })
-      const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); reply({ runId: request.runId, event }) }
+      await mkdir(runConfigDir, { recursive: true })
+      const emit = (event: Parameters<typeof applyEvent>[1]) => {
+        applyEvent(turn, event); reply({ runId: request.runId, event })
+        // A failed steering delivery means the card reply never reached the model; let it be answered again.
+        if (event.type === 'steering' && event.message.status === 'failed') {
+          const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((card) => card.responseId === event.message.id)
+          if (card) { card.submitted = false; reply({ runId: request.runId, event: { type: 'channel_recovery', card: structuredClone(card) } }) }
+        }
+      }
       emitSteering = emit
-      active.ready = true
+      run.emit = emit
+      run.ready = true
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
       const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
-        sessionId, workspace: workspace.path, configDir, controller, previous, message: request.message, steering,
+        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message, steering,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
         webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
@@ -270,10 +316,86 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     if (turn.error) throw new Error(turn.error)
   } finally {
     steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
-    clearTimeout(timeout)
-    active = undefined
+    active.delete(request.runId)
     finish()
   }
+}
+
+async function respondChannel(raw: ChannelResponse) {
+  if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+  const responseToken = Symbol()
+  respondingChannel = responseToken
+  try {
+    const input = channelResponseSchema.parse(raw)
+    const running = active.get(input.runId)
+    if (input.mode === 'steer' && (!running || !running.ready || running.controller.signal.aborted)) throw new Error('原任务已结束，请再次点击发送以继续。')
+    if (input.mode === 'followup' && [...active.values()].some((run) => run.conversation?.id === input.conversationId)) throw new Error('助手正在执行其他任务，请稍后发送。')
+    const snapshot = await conversations.snapshot()
+    const conversation = running?.conversation ?? snapshot.current
+    if (!conversation || snapshot.current?.id !== input.conversationId || conversation.id !== input.conversationId) throw new Error('这张卡片不属于当前对话。')
+    const turn = conversation.turns.find((turn) => turn.channelRecoveries?.some((card) => card.id === input.cardId))
+    const card = turn?.channelRecoveries?.find((card) => card.id === input.cardId)
+    if (!turn || !card) throw new Error('登录卡片已过期，请重新查询。')
+    if (card.responseId === input.responseId) return
+    if (card.submitted) throw new Error('该回复已发送，请等待助手处理。')
+    const publish = () => {
+      if (running && active.get(input.runId) === running && conversation.turns.at(-1) === turn) running.emit?.({ type: 'channel_recovery', card })
+      else reply({ runId: input.runId, event: { type: 'channel_recovery', card: structuredClone(card) } })
+    }
+    // Submission consumes the prompt; authentication is a separate result.
+    // Publish before the browser probe so its queue never keeps the old card open.
+    card.responseId = input.responseId
+    card.submitted = true
+    let deliveryAccepted = false
+    publish()
+    try {
+      await conversations.save(conversation)
+      if (input.choice === 'check') {
+        try {
+          const status = await research.command({ method: 'check', source: card.source })
+          const channel = status.channels.find((channel) => channel.source === card.source)!
+          card.state = channel.state; card.message = channel.message
+        } catch (error) {
+          const channel = (await research.status()).channels.find((channel) => channel.source === card.source)
+          card.state = channel?.state === 'not_configured' ? 'not_configured' : 'unknown'
+          card.message = error instanceof Error ? error.message : '检查未完成，请重试。'
+        }
+      } else if (input.choice === 'skip') { card.state = 'skipped'; card.message = '本次跳过此渠道。' }
+      publish()
+      // The run may have finished while the browser check was waiting in its queue.
+      if (input.mode === 'steer' && (active.get(input.runId) !== running || running!.controller.signal.aborted)) {
+        throw new Error('检查已完成，但原任务已结束。请再次点击发送以继续。')
+      }
+      if ((await conversations.snapshot()).current?.id !== input.conversationId) throw new Error('当前对话已改变，请回到原对话发送。')
+      const message = channelResponseText(card, input.choice, input.note)
+      if (input.mode === 'steer') {
+        running!.steering.submit(input.responseId, message)
+        deliveryAccepted = true
+        await conversations.save(conversation)
+      } else {
+        // A deliberate send is required even for a stopped/completed task; no background restart.
+        await conversations.save(conversation)
+        if (respondingChannel === responseToken) respondingChannel = undefined
+        try {
+          await send({ id: randomUUID(), action: 'send', runId: input.runId, message,
+            options: { webEnabled: conversation.turns.at(-1)?.options?.webEnabled !== false } })
+          deliveryAccepted = true
+        } catch (error) {
+          deliveryAccepted = !!(await conversations.snapshot()).current?.turns.some((entry) => entry.runId === input.runId)
+          throw error
+        }
+      }
+    } catch (error) {
+      // Restore only an undelivered reply, never a failed login check or accepted AI turn.
+      if (!deliveryAccepted) {
+        card.submitted = false
+        card.responseId = undefined
+        publish()
+        await conversations.save(conversation)
+      }
+      throw error
+    }
+  } finally { if (respondingChannel === responseToken) respondingChannel = undefined }
 }
 
 parent.on('message', async ({ data }: { data: Request }) => {
@@ -286,10 +408,10 @@ parent.on('message', async ({ data }: { data: Request }) => {
     }
     if (data.action === 'shutdown') {
       shuttingDown = true
-      const running = active
-      running?.controller.abort(new Error('应用已关闭。'))
+      const running = [...active.values()]
+      for (const run of running) run.controller.abort(new Error('应用已关闭。'))
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
-      await Promise.all([running?.done, pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
+      await Promise.all([xianyuStore.dispose(), ...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       await research.dispose()
       reply({ id: data.id })
       return
@@ -303,30 +425,53 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'task': reply({ id: data.id, value: await executeTask(data.command) }); return
       case 'artifact': reply({ id: data.id, value: await executeArtifact(data.command) }); return
       case 'research': reply({ id: data.id, value: await research.command(researchCommandSchema.parse(data.command)) }); return
+      case 'xianyuStore': reply({ id: data.id, value: await xianyuStore.command(data.command) }); return
       case 'history':
-        if (!active) await recoverCurrentArtifacts()
-        reply({ id: data.id, value: await conversations.snapshot() }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (!active.size) await recoverCurrentArtifacts()
+          return snapshot()
+        }) }); return
       case 'send': await send(data); break
-      case 'steer':
-        if (!active || active.id !== data.runId || active.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
-        if (!active.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
-        active.steering.submit(data.messageId, data.message)
+      case 'channelResponse': await respondChannel(data.input); break
+      case 'steer': {
+        const run = active.get(data.runId)
+        if (!run || run.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
+        if (!run.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
+        const raw = chatSendOptionsSchema.parse({ references: data.references }).references ?? []
+        const resources = conversationResources(run.conversation!, { references: raw })
+        const available = await attachments.available(resources.attachmentIds)
+        const store = createAvailableWorkbookStore(workbooks, available, resources.workbookIds)
+        const references = await prepareReferences(store, raw)
+        const context = references.length ? await run.steering.prepareReferences?.(references) : undefined
+        if (references.length && !context) throw new Error('数据工具正在准备，请稍后重试。')
+        run.controller.signal.throwIfAborted()
+        run.steering.submit(data.messageId, data.message, references, context)
+        run.conversation!.resources = conversationResources(run.conversation!, { references })
         break
-      case 'cancel': if (active?.id === data.runId) active.controller.abort(new Error('已停止回复。')); break
+      }
+      case 'cancel': active.get(data.runId)?.controller.abort(new Error('已停止回复。')); break
       case 'reset':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.newConversation() }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+          await conversations.newConversation(); return snapshot()
+        }) }); return
       case 'selectWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.selectWorkspace(data.workspaceId) }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+          await conversations.selectWorkspace(data.workspaceId); return snapshot()
+        }) }); return
       case 'addWorkspace':
-        if (active) throw new Error('请先停止当前回复。')
-        reply({ id: data.id, value: await conversations.addWorkspace(data.path) }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+          await conversations.addWorkspace(data.path); return snapshot()
+        }) }); return
       case 'openConversation':
-        if (active) throw new Error('请先停止当前回复。')
-        await conversations.open(data.conversationId)
-        await recoverCurrentArtifacts()
-        reply({ id: data.id, value: await conversations.snapshot() }); return
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+          await conversations.open(data.conversationId)
+          if (![...active.values()].some(run => run.conversation?.id === data.conversationId)) await recoverCurrentArtifacts()
+          return snapshot()
+        }) }); return
     }
     reply({ id: data.id })
   } catch (error) { reply({ id: data.id, error: error instanceof Error ? error.message : '本地 Agent 请求失败。' }) }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, ChartBar, ChartLine, ChartNoAxesCombined, Check, ChevronDown, CircleAlert, Copy, FileSpreadsheet, Info, MessageCircle, MousePointer2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAction, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
@@ -29,6 +29,15 @@ export type ChartWorkspaceProps = {
   onChooseChart?: (chartId: string) => void
 }
 const allVisible: SeriesVisibility = {}
+type ChartStageMotion = 'none' | 'forward' | 'backward'
+const stageOrder = (order: number) => ({ '--stage-order': order }) as CSSProperties
+
+function unitLabel(model: ChartModel) {
+  const units = (axis: 'left' | 'right') => [...new Set(model.series.filter((series) => series.axis === axis).map((series) => series.unit).filter(Boolean))]
+  const left = units('left'), right = units('right')
+  if (right.length) return `左轴 ${left.join(' / ') || '—'} · 右轴 ${right.join(' / ')}`
+  return left.length ? `单位：${left.join(' / ')}` : '单位见坐标轴'
+}
 
 function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssistant, visibility, onVisibilityChange, active }: {
   model: ChartModel; comparison?: ChartComparison; selection: ChartSelection | null
@@ -38,6 +47,7 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
   active: boolean
 }) {
   const frame = useRef<HTMLDivElement>(null)
+  const openedOffset = useRef(0)
   const [anchor, setAnchor] = useState<ChartSelectionAnchor | null>(null)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -48,11 +58,18 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
   useEffect(() => { if (!active) { setActionsOpen(false); setHelpOpen(false) } }, [active])
   useEffect(() => {
     const scroll = frame.current?.closest('.dianzhi-chart-scroll')
-    const dismiss = () => setActionsOpen(false)
-    scroll?.addEventListener('scroll', dismiss, { passive: true })
-    return () => scroll?.removeEventListener('scroll', dismiss)
+    if (!scroll) return
+    // Scroll events also fire when the pane merely nudges its own offset (chart switch resets
+    // the scroll to top), so dismiss only once the reader has scrolled away from the selection.
+    const dismiss = () => {
+      if (Math.abs(scroll.scrollTop - openedOffset.current) < 2) return
+      setActionsOpen(false)
+    }
+    scroll.addEventListener('scroll', dismiss, { passive: true })
+    return () => scroll.removeEventListener('scroll', dismiss)
   }, [])
   function select(value: ChartSelection | null) {
+    openedOffset.current = frame.current?.closest('.dianzhi-chart-scroll')?.scrollTop ?? 0
     setActionsOpen(Boolean(value)); setNotice(null); onSelect(value)
   }
   async function copySelection() {
@@ -69,11 +86,11 @@ function PlotCard({ model, comparison, selection, onSelect, reference, onAskAssi
     {model.panels.length > 1 && <h2 className="dianzhi-chart-panel-title">{model.panels.find((panel) => panel.id === model.panelId)?.title || model.yLabel}</h2>}
     <div className="dianzhi-chart-tools">
       <ChartLegend model={model} visibility={visibility} onChange={onVisibilityChange} />
-      <span className="dianzhi-chart-unit">{model.unit ? `单位：${model.unit}` : '单位见坐标轴'}</span>
+      <span className="dianzhi-chart-unit">{unitLabel(model)}</span>
     </div>
     {!hasVisibleSeries && <p className="chart-hidden-note" role="status">所有系列已隐藏，点击“显示全部”恢复。</p>}
     <div className="dianzhi-chart-plot-frame" ref={frame}>
-      <ChartPlot model={model} comparison={comparison} selection={selection} onSelect={select} visibility={visibility}
+      <ChartPlot active={active} model={model} comparison={comparison} selection={selection} onSelect={select} visibility={visibility}
         onSelectionAnchorChange={(next) => setAnchor((previous) => previous?.x === next?.x && previous?.y === next?.y ? previous : next)} />
       <Popover open={Boolean(active && actionsOpen && ownSelection && anchor && hasVisibleSeries)} onOpenChange={setActionsOpen}>
         <PopoverAnchor virtualRef={{ current: { getBoundingClientRect: () => {
@@ -196,11 +213,36 @@ export function ChartWorkspace({ payload: initialPayload, active = true, sourceQ
   const chosen = chosenId ? library.find((entry) => entry.chart.chartId === chosenId) : undefined
   const payload = chosen?.chart ?? initialPayload ?? library.at(-1)?.chart ?? null
   const sourceQuestion = chosen?.question ?? initialQuestion ?? library.at(-1)?.question
+  const chartIndex = payload ? library.findIndex((entry) => entry.chart.chartId === payload.chartId) : -1
+  const stage = useRef<{ chartId: string; index: number; motion: ChartStageMotion } | null>(null)
+  const previousStage = stage.current
+  if (payload && previousStage === null) stage.current = { chartId: payload.chartId, index: chartIndex, motion: 'none' }
+  else if (payload && previousStage && previousStage.chartId !== payload.chartId) {
+    // Slide in from the side the new chart came from; tab order decides the direction, not the data.
+    stage.current = { chartId: payload.chartId, index: chartIndex, motion: chartIndex >= previousStage.index ? 'forward' : 'backward' }
+  }
+  const stageMotion = stage.current?.motion ?? 'none'
+  // Drop the attribute once the slide is over: a hidden module restarts CSS animations
+  // when it is shown again, and the last switch direction must not replay on page return.
+  const settleStage = (element: HTMLElement) => {
+    if (!stage.current || stage.current.motion === 'none') return
+    stage.current = { ...stage.current, motion: 'none' }
+    element.removeAttribute('data-chart-motion')
+  }
+  const [visit, setVisit] = useState(0)
+  const pageShown = useRef(active)
+  useEffect(() => {
+    // Replay the page chrome entrance independently of the canvas entry animation.
+    // Alternating the CSS name restarts it even though the workspace stays mounted.
+    if (active && !pageShown.current) setVisit((value) => value + 1)
+    pageShown.current = active
+  }, [active])
   const [visibilityByChart, setVisibilityByChart] = useState<Record<string, SeriesVisibility>>({})
   const visibility = payload ? visibilityByChart[payload.chartId] ?? allVisible : allVisible
   const scroll = useRef<HTMLDivElement>(null)
   useEffect(() => { scroll.current?.scrollTo({ top: 0 }) }, [payload?.chartId])
   const model = useMemo(() => payload ? buildChartModel(payload) : null, [payload])
+  const panels = useMemo(() => model && typeof model !== 'string' ? chartPanelModels(model) : [], [model])
   const [selected, setSelected] = useState<{ chartId: string; value: ChartSelection | null } | null>(null)
   const selection = selected?.chartId === payload?.chartId ? selected?.value ?? null : null
   const reference = useMemo(() => payload && model && typeof model !== 'string' && selection ? chartReference(payload, model, selection, visibility) : null, [payload, model, selection, visibility])
@@ -218,15 +260,16 @@ export function ChartWorkspace({ payload: initialPayload, active = true, sourceQ
           <p>这里展示可交互的图表。图片和文件在原聊天或任务记录中查看。你可以基于原表或图表底表，请助手生成交互图表。</p>
           <Button type="button" variant="outline" onClick={onGoToData}>前往经营数据<ArrowRight aria-hidden="true" /></Button>
         </div>
-        : <div className="dianzhi-chart-content">
+        : <div className="dianzhi-chart-content" data-enter={visit % 2 === 0 ? 'a' : 'b'}>
           {library.length > 1 && (library.length <= 5 ? <ToggleGroup type="single" value={payload.chartId} onValueChange={chooseChart} size="sm" spacing={1}
             className="dianzhi-chart-tabs" aria-label="切换会话图表">
             {library.map(({ chart }) => <ToggleGroupItem key={chart.chartId} value={chart.chartId} title={chart.spec.title} aria-label={`查看图表：${chart.spec.title}`}>
               {chart.spec.type === 'line' ? <ChartLine aria-hidden="true" /> : <ChartBar aria-hidden="true" />}<span className="truncate">{chart.spec.title}</span>
             </ToggleGroupItem>)}
           </ToggleGroup> : <div className="dianzhi-chart-library"><label htmlFor={chartSelectId}>切换会话图表</label><Select value={payload.chartId} onValueChange={chooseChart}><SelectTrigger id={chartSelectId} className="w-full"><SelectValue placeholder="选择图表" /></SelectTrigger><SelectContent><SelectGroup>{library.map(({ chart }, index) => <SelectItem key={chart.chartId} value={chart.chartId}>{index + 1}. {chart.spec.title}</SelectItem>)}</SelectGroup></SelectContent></Select></div>)}
-          {payload && <>
-          <div className="dianzhi-chart-intro">
+          {payload && <div key={payload.chartId} className="dianzhi-chart-stage" data-chart-motion={stageMotion}
+            onAnimationEnd={(event) => { if (event.target === event.currentTarget) settleStage(event.currentTarget) }}>
+          <div className="dianzhi-chart-intro" data-stage-part="" style={stageOrder(0)}>
             <div className="dianzhi-chart-title-group"><h1>{validModel ? validModel.title : payload.spec.title.trim() || '查询图表'}</h1>
               {validModel && <p>{coordinates}<span aria-hidden="true">·</span>{validModel.yLabel}</p>}
             </div>
@@ -235,7 +278,7 @@ export function ChartWorkspace({ payload: initialPayload, active = true, sourceQ
           </div>
           {isStale && <p className="sheet-stale-notice" role="status">源数据已更新，当前图表为历史结果。请返回经营数据重新生成图表和分析。</p>}
           <div className="dianzhi-chart-grid">
-            {model && typeof model !== 'string' ? <div className="dianzhi-chart-panels">{chartPanelModels(model).map((panel) => <PlotCard key={`${payload.chartId}:${panel.panelId}`} model={panel} comparison={payload.comparison} selection={selection}
+            {model && typeof model !== 'string' ? <div className="dianzhi-chart-panels">{panels.map((panel) => <PlotCard key={`${payload.chartId}:${panel.panelId}`} model={panel} comparison={payload.comparison} selection={selection}
               visibility={visibility} onVisibilityChange={(next) => setVisibilityByChart((previous) => ({ ...previous, [payload.chartId]: next }))}
               onSelect={(value) => setSelected({ chartId: payload.chartId, value })} reference={reference} onAskAssistant={onAskAssistant} active={active} />)}</div>
               : <div className="dianzhi-chart-card dianzhi-chart-empty dianzhi-chart-invalid" role="status">
@@ -244,9 +287,9 @@ export function ChartWorkspace({ payload: initialPayload, active = true, sourceQ
                 <p>{model || '暂时没有可绘制的数据。'}</p>
               </div>}
           </div>
-          {payload.comparison && <ComparisonCard comparison={payload.comparison} unit={payload.comparison.unit || validModel?.unit || ''} />}
+          {payload.comparison && <div data-stage-part="" style={stageOrder(1)}><ComparisonCard comparison={payload.comparison} unit={payload.comparison.unit || validModel?.unit || ''} /></div>}
           {sourceQuestion && <p className="dianzhi-chart-question" title={sourceQuestion}><MessageCircle size={13} aria-hidden="true" /><span>来自提问：{sourceQuestion}</span></p>}
-          </>}
+          </div>}
         </div>}
     </div>
   </section>

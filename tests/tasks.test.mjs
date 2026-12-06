@@ -189,3 +189,66 @@ test('invalid inputs, workspace validation and corrupt persistence cannot silent
   await assert.rejects(restart.save(input()), /原文件已保留/)
   assert.equal(await readFile(path, 'utf8'), '{broken')
 })
+
+
+test('running progress is persisted and published before completion, in text/tool order', async (t) => {
+  let finish, reportProgress, announceProgress
+  const completed = new Promise((resolve) => { finish = resolve })
+  const visible = new Promise((resolve) => { announceProgress = resolve })
+  const { profile, service } = await setup(t, {
+    onChanged(event) { if (event.type === 'run' && event.run.status === 'running' && event.run.output) announceProgress(event.run) },
+    async execute(_task, _run, _signal, progress) {
+      reportProgress = progress
+      progress({ type: 'assistant_delta', text: '先搜索咖啡豆行情。' })
+      progress({ type: 'tool_start', call_id: 'search-1', tool: 'WebSearch', input: { query: '咖啡豆 价格 2026' } })
+      return completed
+    },
+  })
+  const task = await service.save(input())
+  await service.start(); const queued = await service.runNow(task.id)
+  const running = await visible
+  assert.equal(running.id, queued.id)
+  assert.equal(running.status, 'running')
+  assert.deepEqual(running.parts.map((part) => part.type), ['text', 'tool'])
+  assert.equal(running.tools[0].result, undefined)
+  assert.ok(running.lastActivityAt)
+  const saved = JSON.parse(await readFile(join(profile, 'scheduled-tasks', 'state.json'), 'utf8'))
+  assert.equal(saved.runs.at(-1).output, running.output)
+  assert.equal((await service.runs())[0].tools[0].input.query, '咖啡豆 价格 2026')
+  reportProgress({ type: 'tool_result', call_id: 'search-1', tool: 'WebSearch', input: {}, result: { sources: ['公开报价'] }, ok: true })
+  reportProgress({ type: 'assistant_delta', text: '已取得公开报价，正在核对规格。' })
+  finish({ output: '先搜索咖啡豆行情。已取得公开报价，正在核对规格。' })
+  await service.whenIdle()
+  const final = (await service.runs())[0]
+  assert.equal(final.status, 'succeeded')
+  assert.equal(final.tools[0].ok, true)
+  assert.deepEqual(final.parts.map((part) => part.type), ['text', 'tool', 'text'])
+  reportProgress({ type: 'assistant_delta', text: 'late event must be ignored' })
+  assert.equal((await service.runs())[0].output, final.output)
+  const restored = createTaskService(profile, { execute: async () => ({ output: '' }) })
+  assert.deepEqual((await restored.runs())[0].parts, final.parts)
+  await restored.shutdown()
+})
+
+test('cancellation retains streamed evidence and settles the unfinished tool even when the executor throws', async (t) => {
+  let announceProgress
+  const visible = new Promise((resolve) => { announceProgress = resolve })
+  const { service } = await setup(t, {
+    onChanged(event) { if (event.type === 'run' && event.run.output) announceProgress() },
+    async execute(_task, _run, signal, progress) {
+      progress({ type: 'assistant_delta', text: '已找到价格来源。' })
+      progress({ type: 'tool_start', tool: 'WebFetch', call_id: 'fetch', input: { url: 'https://example.com' } })
+      await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+      throw new Error('unreachable')
+    },
+  })
+  const task = await service.save(input())
+  await service.start(); const run = await service.runNow(task.id)
+  await visible
+  await service.cancel(run.id); await service.whenIdle()
+  const cancelled = (await service.runs())[0]
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(cancelled.output, '已找到价格来源。')
+  assert.equal(cancelled.tools[0].ok, false)
+  assert.deepEqual(cancelled.parts.map((part) => part.type), ['text', 'tool'])
+})

@@ -1,0 +1,472 @@
+/*
+ * 店知嵌入模式：上游页面只负责内容区，侧栏、页头标题、版本与更新入口
+ * 全部由店知提供。样式在 serve.py 中注入，不修改 vendor 源文件。
+ */
+
+:root {
+  /* 用店知的墨色替换上游的靛蓝主色，语义色保留但降低饱和度。 */
+  --primary-color: #272321;
+  --primary-hover: #3a3532;
+  --primary-light: #4a4745;
+  --secondary-color: #6b6764;
+  --success-color: #1f7a4d;
+  --danger-color: #a3211b;
+  --warning-color: #95501f;
+  --light-color: #f6f3f2;
+  --dark-color: #272321;
+  --border-color: #eae7e6;
+  --bg-color: #ffffff;
+  --bg-secondary: #ffffff;
+  --text-color: #272321;
+  --text-secondary: #6b6764;
+  --card-bg: #ffffff;
+  --input-bg: #ffffff;
+  --input-border: #e3dfdd;
+  --table-stripe: rgb(0 0 0 / 2%);
+  --modal-bg: #ffffff;
+  --shadow-sm: 0 1px 2px rgb(39 35 33 / 4%);
+  --shadow-md: 0 8px 24px rgb(39 35 33 / 8%);
+  --shadow-lg: 0 16px 40px rgb(39 35 33 / 10%);
+  --bs-primary: #272321;
+  --bs-primary-rgb: 39, 35, 33;
+  --bs-link-color: #272321;
+  --bs-link-hover-color: #4a4745;
+}
+
+html,
+body {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  background: #ffffff;
+  color: var(--text-color);
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- 外壳：只留内容区 ---------- */
+.sidebar,
+.mobile-toggle,
+.dark-mode-toggle,
+.sidebar-footer,
+.content-header {
+  display: none !important;
+}
+
+.main-content {
+  margin-left: 0 !important;
+  height: 100%;
+  min-height: 0;
+  background: #ffffff;
+  transition: none;
+}
+
+.content-section {
+  display: none;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.content-section.active {
+  display: flex;
+  flex-direction: column;
+}
+
+.content-section > .content-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.content-body {
+  padding: 18px 22px 22px;
+}
+
+.content-body.p-0 {
+  padding: 0;
+}
+
+/* ---------- 卡片 ---------- */
+.card {
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: none;
+  backdrop-filter: none;
+  margin-bottom: 14px;
+}
+
+.card:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.card-header {
+  background: #ffffff;
+  color: var(--text-color);
+  border-bottom: 1px solid #f2efee;
+  border-radius: 10px 10px 0 0 !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 11px 14px;
+}
+
+.card-body {
+  padding: 14px;
+}
+
+/* 上游大量状态卡使用渐变底，这里统一压成白底，避免和店知的黑白工作台打架。 */
+.content-body [class*="card"] {
+  background-image: none !important;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.btn:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.btn-primary {
+  background: var(--text-color);
+  border-color: var(--text-color);
+  color: #ffffff;
+}
+
+.btn-primary:hover,
+.btn-primary:focus {
+  background: #3a3532;
+  border-color: #3a3532;
+  color: #ffffff;
+}
+
+.btn-success {
+  background: var(--success-color);
+  border-color: var(--success-color);
+}
+
+.btn-warning {
+  background: var(--warning-color);
+  border-color: var(--warning-color);
+  color: #ffffff;
+}
+
+.btn-danger {
+  background: var(--danger-color);
+  border-color: var(--danger-color);
+}
+
+.btn-outline-primary {
+  border: 1px solid var(--text-color);
+  color: var(--text-color);
+}
+
+.btn-outline-primary:hover {
+  background: var(--text-color);
+  border-color: var(--text-color);
+  color: #ffffff;
+}
+
+.btn-outline-secondary {
+  border: 1px solid var(--border-color);
+  color: var(--ink-soft, #4a4745);
+}
+
+.btn-outline-secondary:hover {
+  background: var(--light-color);
+  color: var(--text-color);
+}
+
+.btn-outline-info {
+  border: 1px solid #d9d4d1;
+  color: #4a4745;
+}
+
+.btn-outline-info:hover {
+  background: var(--light-color);
+  border-color: #c9c3bf;
+  color: var(--text-color);
+}
+
+.btn-outline-success {
+  border: 1px solid var(--success-color);
+  color: var(--success-color);
+}
+
+.btn-outline-success:hover {
+  background: var(--success-color);
+  border-color: var(--success-color);
+  color: #ffffff;
+}
+
+.btn-outline-danger {
+  border: 1px solid var(--danger-color);
+  color: var(--danger-color);
+}
+
+.btn-outline-danger:hover {
+  background: var(--danger-color);
+  border-color: var(--danger-color);
+  color: #ffffff;
+}
+
+.btn-link {
+  color: var(--text-secondary);
+}
+
+.btn-link:hover {
+  color: var(--text-color);
+}
+
+/* 只保留一个主操作：绿/黄/蓝的实心按钮压成中性色，避免整页出现高饱和色块。 */
+.btn-success,
+.btn-warning,
+.btn-info {
+  background: #f6f3f2 !important;
+  border-color: #e3dfdd !important;
+  color: #4a4745 !important;
+}
+
+.btn-outline-success,
+.btn-outline-warning,
+.btn-outline-info,
+.btn-outline-secondary {
+  background: transparent !important;
+  border-color: #e3dfdd !important;
+  color: #4a4745 !important;
+}
+
+.btn-outline-danger {
+  background: transparent !important;
+  border-color: #e6c9c6 !important;
+  color: var(--danger-color) !important;
+}
+
+/* 账号页的登录方式选择：扫码登录是主操作，其余保持中性。 */
+.content-body .btn-lg {
+  background: #ffffff !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: none !important;
+  color: var(--ink-soft) !important;
+}
+
+.content-body .btn-lg small {
+  color: var(--muted-foreground) !important;
+  opacity: 1 !important;
+  text-shadow: none !important;
+}
+
+.content-body .btn-lg:hover {
+  transform: none !important;
+  box-shadow: none !important;
+  background: var(--light-color) !important;
+}
+
+.content-body .qr-login-btn {
+  background: var(--text-color) !important;
+  border-color: var(--text-color) !important;
+  color: #ffffff !important;
+}
+
+.content-body .qr-login-btn small {
+  color: rgb(255 255 255 / 78%) !important;
+}
+
+.content-body .qr-login-btn::before {
+  display: none !important;
+}
+
+/* ---------- 表格 ---------- */
+.table {
+  font-size: 12.5px;
+  --bs-table-bg: transparent;
+}
+
+.table th {
+  background: #fcfaf9;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f2efee;
+  vertical-align: middle;
+}
+
+.table tbody tr:hover {
+  background: #fcfaf9;
+}
+
+.table-striped > tbody > tr:nth-of-type(odd) > * {
+  --bs-table-bg-type: transparent;
+  background-color: transparent;
+}
+
+/* ---------- 表单 ---------- */
+.form-control,
+.form-select {
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: #8f8a86;
+  box-shadow: 0 0 0 3px rgb(39 35 33 / 6%);
+  transform: none;
+}
+
+.form-label {
+  color: #4a4745;
+  font-size: 12px;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.form-check-input:checked {
+  background-color: var(--text-color);
+  border-color: var(--text-color);
+}
+
+/* ---------- 弹层 ---------- */
+.modal-content {
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: none;
+}
+
+.modal-header {
+  background: #ffffff;
+  color: var(--text-color);
+  border-bottom: 1px solid #f2efee;
+  border-radius: 12px 12px 0 0;
+  padding: 14px 18px;
+}
+
+.modal-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.modal-body {
+  padding: 16px 18px;
+}
+
+.modal-footer {
+  border-top: 1px solid #f2efee;
+  padding: 12px 18px;
+}
+
+.dropdown-menu {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+  padding: 4px;
+}
+
+.dropdown-item {
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+
+.dropdown-item:hover {
+  background: var(--light-color);
+}
+
+.badge {
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+}
+
+/* 统计数字用中性色，不再用高饱和的 bg-* 胶囊。 */
+.content-body .badge.bg-info,
+.content-body .badge.bg-success,
+.content-body .badge.bg-warning,
+.content-body .badge.bg-primary,
+.content-body .badge.bg-danger {
+  background: var(--light-color) !important;
+  color: var(--ink-soft) !important;
+}
+
+/* 在线客服自带滚动容器，外层不再出现第二条滚动条。 */
+#online-im-section {
+  overflow: hidden;
+}
+
+.nav-tabs .nav-link {
+  border-radius: 8px 8px 0 0;
+  font-size: 12.5px;
+}
+
+.alert {
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  font-size: 12.5px;
+}
+
+.toast {
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  font-size: 12.5px;
+}
+
+/* ---------- 排版 ---------- */
+h1, h2, h3, h4, h5, h6 {
+  color: var(--text-color);
+  letter-spacing: -0.01em;
+}
+
+h5 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.text-muted {
+  color: var(--text-secondary) !important;
+}
+
+a {
+  color: var(--text-color);
+}
+
+/* ---------- 滚动条 ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d9d4d1 transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d9d4d1;
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

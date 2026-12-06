@@ -3,11 +3,13 @@ import type {
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
 import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
-import type { ChatSendOptions } from './context-contract.js'
+import type { ChatSendOptions, ContextReference } from './context-contract.js'
 import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
 import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
+import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
+import type { DesktopXianyuStore, GudongCommand, GudongStatus } from './gudong-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -18,10 +20,11 @@ export type ToolCall = {
   elapsedSeconds?: number
 }
 
-export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string }
+export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string; references?: ContextReference[] }
 export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
+  runId?: string
   question: string
   answer: string
   tools: ToolCall[]
@@ -34,6 +37,7 @@ export type Turn = {
   attachments?: AttachmentRecord[]
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
+  channelRecoveries?: ChannelRecovery[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -42,9 +46,10 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
   | { type: 'conversation_started'; conversation: ConversationSummary }
-  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions }
+  | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions; text?: string }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
   | { type: 'steering'; message: SteeringMessage }
+  | { type: 'channel_recovery'; card: ChannelRecovery }
 
 export type DesktopChat = {
   history(): Promise<ChatSnapshot>
@@ -54,11 +59,22 @@ export type DesktopChat = {
   openConversation(conversationId: string): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
-  steer(runId: string, messageId: string, message: string): Promise<void>
+  steer(runId: string, messageId: string, message: string, references?: ContextReference[]): Promise<void>
+  respondChannel(input: ChannelResponse): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch }
+export type FrameState = { maximized: boolean }
+
+export type DesktopFrame = {
+  minimize(): Promise<FrameState>
+  toggleMaximize(): Promise<FrameState>
+  close(): Promise<FrameState>
+  state(): Promise<FrameState>
+  onState(listener: (state: FrameState) => void): () => void
+}
+
+export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch; xianyuStore?: DesktopXianyuStore }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -71,7 +87,7 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus
+export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus | GudongStatus
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
@@ -80,12 +96,14 @@ export type Request = { id: string } & (
   | { action: 'openConversation'; conversationId: string }
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
-  | { action: 'steer'; runId: string; messageId: string; message: string }
+  | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
+  | { action: 'channelResponse'; input: ChannelResponse }
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
   | { action: 'artifact'; command: ArtifactCommand }
   | { action: 'research'; command: ResearchCommand }
+  | { action: 'xianyuStore'; command: GudongCommand }
   | { action: 'notificationResult'; error?: string }
 )
 
@@ -99,6 +117,13 @@ export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'assistant_final') {
     const last = turn.parts?.at(-1)
     if (last?.type === 'text') last.final = true
+    return
+  }
+  if (event.type === 'channel_recovery') {
+    const cards = turn.channelRecoveries ??= []
+    const index = cards.findIndex((card) => card.id === event.card.id)
+    if (index < 0) cards.push(structuredClone(event.card))
+    else cards[index] = structuredClone(event.card)
     return
   }
   if (event.type === 'steering') {

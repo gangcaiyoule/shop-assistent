@@ -17,7 +17,7 @@
   padding: 0 28px;
   border-bottom: 1px solid var(--border);
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .dianzhi-chart-header > span { display: flex; align-items: center; gap: 9px; }
 .dianzhi-chart-header svg { color: var(--ink-soft); }
@@ -44,14 +44,14 @@
 .dianzhi-chart-intro > [data-slot="button"] { flex: none; }
 .dianzhi-chart-grid, .dianzhi-chart-panels { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .dianzhi-chart-card { min-width: 0; margin: 0; border: 0; border-radius: 0; background: var(--background); }
-.dianzhi-chart-panel-title { font-size: 15px; font-weight: 650; line-height: 1.5; margin-bottom: 10px; overflow-wrap: anywhere; }
+.dianzhi-chart-panel-title { font-size: 15px; font-weight: 600; line-height: 1.5; margin-bottom: 10px; overflow-wrap: anywhere; }
 .dianzhi-chart-tools { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; }
 .dianzhi-chart-unit { color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
 
 .dianzhi-chart-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; max-width: 100%; }
 .chart-legend-toggle[data-slot="button"] { min-width: 0; max-width: 100%; height: auto; min-height: 28px; gap: 7px; padding: 4px 5px; text-align: start; font-size: 12px; font-weight: 400; }
 .chart-legend-toggle > span:last-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.chart-legend-swatch { display: inline-block; width: 15px; height: 4px; flex: none; border-radius: 2px; }
+.chart-legend-swatch { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 3px; }
 .chart-legend-toggle[aria-pressed="false"] { color: var(--muted-foreground); }
 .chart-legend-toggle[aria-pressed="false"] .chart-legend-swatch { background: var(--border) !important; }
 .chart-legend-toggle[aria-pressed="false"] > span:last-child { text-decoration: line-through; }
@@ -64,7 +64,7 @@
 .chart-tooltip-row strong { font-weight: 600; }
 
 .dianzhi-chart-plot-frame { position: relative; min-width: 0; }
-.dianzhi-chart-plot { width: 100%; height: 360px; min-width: 0; overflow: hidden; }
+.dianzhi-chart-plot { width: 100%; height: 400px; min-width: 0; overflow: hidden; }
 .dianzhi-chart-plot:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius); }
 .chart-selection-actions { width: 144px; }
 .dianzhi-chart-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; }
@@ -82,12 +82,12 @@
 .dianzhi-chart-source-detail, .dianzhi-chart-source-empty { padding: 4px 9px; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .dianzhi-chart-sidecard { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px 24px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
-.dianzhi-chart-sidecard h2 { grid-column: 1 / -1; font-size: 14px; font-weight: 650; }
+.dianzhi-chart-sidecard h2 { grid-column: 1 / -1; font-size: 14px; font-weight: 600; }
 .dianzhi-chart-period-row, .dianzhi-chart-delta { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
-.dianzhi-chart-period-row strong, .dianzhi-chart-delta strong { color: var(--foreground); font-size: 13px; font-weight: 650; }
+.dianzhi-chart-period-row strong, .dianzhi-chart-delta strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
 .dianzhi-chart-period-track { height: 6px; margin-top: 6px; overflow: hidden; border-radius: 6px; background: var(--muted); }
 .dianzhi-chart-period-track div { height: 100%; border-radius: inherit; background: var(--muted-foreground); }
-.dianzhi-chart-period-track div.is-current { background: var(--send-blue); }
+.dianzhi-chart-period-track div.is-current { background: var(--foreground); }
 .dianzhi-chart-coverage, .dianzhi-chart-comparison-note { margin-top: 4px; color: var(--muted-foreground); font-size: 11px; }
 .dianzhi-chart-delta { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--border); }
 .dianzhi-chart-delta strong { display: inline-flex; align-items: center; gap: 4px; }
@@ -97,7 +97,7 @@
 
 .dianzhi-chart-empty { display: grid; justify-items: center; align-content: center; gap: 9px; min-height: min(420px, 65vh); padding: 24px; text-align: center; }
 .dianzhi-chart-empty-icon { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; margin-bottom: 2px; border-radius: 12px; background: var(--muted); color: var(--ink-soft); }
-.dianzhi-chart-empty h1, .dianzhi-chart-empty h2 { font-size: 18px; font-weight: 650; }
+.dianzhi-chart-empty h1, .dianzhi-chart-empty h2 { font-size: 18px; font-weight: 600; }
 .dianzhi-chart-empty p { max-width: 330px; color: var(--muted-foreground); font-size: 13px; }
 .dianzhi-chart-empty button { margin-top: 5px; }
 .dianzhi-chart-invalid { min-height: min(300px, 62vh); }
@@ -111,7 +111,49 @@
 }
 @container dianzhi-charts (max-width: 460px) {
   .dianzhi-chart-content { padding-top: 18px; }
-  .dianzhi-chart-plot { height: 290px; }
+  .dianzhi-chart-plot { height: 320px; }
   .dianzhi-chart-library { align-items: stretch; flex-direction: column; gap: 6px; }
   .dianzhi-chart-sidecard { grid-template-columns: 1fr; }
+}
+
+/* Motion. The chart itself is never remounted by these rules: switching charts
+   re-keys the stage, and returning to the page alternates the entrance name, so
+   both replay every time instead of only on the first mount. The plot area is
+   deliberately left untransformed — moving it would offset hover and click
+   coordinates for the duration of the animation. */
+.dianzhi-chart-stage { display: flex; flex-direction: column; min-width: 0; }
+.dianzhi-chart-stage[data-chart-motion="forward"] { animation: chart-stage-in 180ms ease-out both; }
+.dianzhi-chart-stage[data-chart-motion="backward"] { animation: chart-stage-in 180ms ease-out both; }
+.dianzhi-chart-stage[data-chart-motion="forward"] [data-stage-part] { animation: chart-part-forward 240ms cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--stage-order, 0) * 45ms); }
+.dianzhi-chart-stage[data-chart-motion="backward"] [data-stage-part] { animation: chart-part-backward 240ms cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--stage-order, 0) * 45ms); }
+.dianzhi-chart-content[data-enter="a"] { animation: chart-page-enter-a 200ms ease-out both; }
+.dianzhi-chart-content[data-enter="b"] { animation: chart-page-enter-b 200ms ease-out both; }
+
+/* A remounted canvas paints a frame or two after the switch starts, so the stage
+   fades from 55% instead of 0: the blank frame reads as motion, not as a flash. */
+@keyframes chart-stage-in {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+@keyframes chart-part-forward {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes chart-part-backward {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes chart-page-enter-a {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes chart-page-enter-b {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dianzhi-chart-stage,
+  .dianzhi-chart-stage [data-stage-part],
+  .dianzhi-chart-content[data-enter] { animation: none !important; }
 }

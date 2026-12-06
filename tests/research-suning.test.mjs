@@ -74,7 +74,7 @@ test('disabling networking never starts Suning; login failure is isolated and re
 
 test('Suning cooldown persists across restart and login, and disconnect leaves other bindings intact', async (t) => {
   const { service, directory, browser } = await fixture(t, async () => ({ daemonRunning: true, profiles: [{ contextId: 'xhs', connected: true }] }))
-  await service.command({ method: 'bind', profileId: 'xhs' })
+  await service.command({ method: 'bind', source: 'jd', profileId: 'xhs' })
   await service.command({ method: 'login', source: 'suning' })
   browser.withPage = async () => { throw new ResearchError('RATE_LIMITED', '苏宁限流') }
   const limited = await service.execute(search, signal())
@@ -86,7 +86,7 @@ test('Suning cooldown persists across restart and login, and disconnect leaves o
   assert.equal((await restarted.execute(search, signal())).sourceResults[0].error.code, 'RATE_LIMITED')
   await service.command({ method: 'disconnect', source: 'suning' })
   const saved = JSON.parse(await readFile(join(directory, 'research', 'connection.json'), 'utf8'))
-  assert.equal(saved.channels.xiaohongshu.profileId, 'xhs')
+  assert.equal(saved.channels.jd.profileId, 'xhs')
   assert.equal(saved.channels.suning.profileId, undefined)
   assert.ok(saved.channels.suning.retryAfter)
 })
