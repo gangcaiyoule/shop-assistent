@@ -67,18 +67,18 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
         const frame = Math.min(atlas.frames - 1, Math.floor((now - start) / 1000 * atlas.fps))
         const offsetX = (frame % atlas.columns) * atlas.width
         const offsetY = Math.floor(frame / atlas.columns) * atlas.height
-        const sceneWidth = Math.min(width * .9, 1050)
+        const sceneWidth = Math.min(width * .64, 700)
         const cell = sceneWidth / atlas.width
         const sceneHeight = atlas.height * cell
         ctx.save()
-        ctx.translate((width - sceneWidth) / 2, Math.max(12, height * .30 - sceneHeight / 2))
+        ctx.translate((width - sceneWidth) / 2, Math.max(12, height * .26 - sceneHeight / 2))
         ctx.fillStyle = getComputedStyle(canvas!).color
         for (let y = 0; y < atlas.height; y++) {
           for (let x = 0; x < atlas.width; x++) {
             const offset = ((offsetY + y) * atlas.width * atlas.columns + offsetX + x) * 4
             const coverage = pixels[offset]! / 255
             if (coverage < .035) continue
-            ctx.globalAlpha = fade * .17 * Math.sqrt(coverage)
+            ctx.globalAlpha = fade * .085 * Math.sqrt(coverage)
             ctx.beginPath()
             ctx.arc((x + .5) * cell, (y + .5) * cell, cell * (.16 + .27 * Math.sqrt(coverage)), 0, Math.PI * 2)
             ctx.fill()
