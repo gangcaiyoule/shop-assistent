@@ -20,6 +20,7 @@ import { ChatAttachmentTray, ChatMessageAttachments, useChatAttachments } from '
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
 import heroWordmark from '@/assets/lantern-wordmark-hero.png'
+import { HomeLantern } from './home-lantern'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
 import { DesktopTitlebar } from './desktop-titlebar'
@@ -444,6 +445,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
+        <HomeLantern active={!chat.messages.length && !chat.restoring && !chat.historyError && !chat.sending && !chat.draft.trim()} />
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
           welcome={<div className="chat-hero">
