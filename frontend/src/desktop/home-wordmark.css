@@ -1,0 +1,14 @@
+.home-wordmark { position: relative; width: 204px; height: 72px; }
+.home-wordmark img, .home-wordmark video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.home-wordmark video { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.home-wordmark[data-playing="true"] video { visibility: visible; }
+.home-wordmark[data-playing="true"] img { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .home-wordmark video { display: none; }
+  .home-wordmark[data-playing="true"] img { opacity: 1; }
+}

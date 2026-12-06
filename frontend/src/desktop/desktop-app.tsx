@@ -19,8 +19,7 @@ import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
 import { ChatAttachmentTray, ChatMessageAttachments, useChatAttachments } from '@/components/workspace/chat-attachments'
 import { Brand } from '@/components/workspace/navigation'
 import { errorMessage } from '@/lib/errors'
-import heroWordmark from '@/assets/lantern-wordmark-hero.png'
-import { HomeLantern } from './home-lantern'
+import { HomeWordmark } from './home-wordmark'
 import { ChartWorkspace } from './charts/chart-workspace'
 import { DataWorkspace } from './data/data-workspace'
 import { DesktopTitlebar } from './desktop-titlebar'
@@ -445,11 +444,10 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
-        <HomeLantern active={!chat.messages.length && !chat.restoring && !chat.historyError && !chat.sending && !chat.draft.trim()} />
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
           welcome={<div className="chat-hero">
-            <img className="chat-hero-mark" src={heroWordmark} alt="Lantern" width={204} height={72} />
+            <HomeWordmark active={!chat.restoring && !chat.sending && !chat.draft.trim()} />
             <h2>今天，店里怎么样？</h2>
             <p>我能看销量、找原因、整理经营周报，每个结论都会指出依据。</p>
             {!chatProps.disabled && <div className="chat-starters" role="group" aria-label="示例问题">
