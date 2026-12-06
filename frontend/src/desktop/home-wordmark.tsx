@@ -6,18 +6,9 @@ import './home-wordmark.css'
 const CONTROLS = 'button,a,input,textarea,select,label,[contenteditable],[role="button"],[role="dialog"],[role="menu"],[role="listbox"],.composer-dock'
 const DURATION = 6800
 
-/** Decorative home artwork. No React state or video decoder runs for individual frames. */
-export function HomeWordmark({ active, suppressPlayback }: { active: boolean; suppressPlayback: boolean }) {
+/** Click-only home decoration. Input never interrupts playback; repeated clicks are ignored. */
+export function HomeWordmark({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const suppressed = useRef(suppressPlayback)
-  const resumeIdle = useRef<(() => void) | undefined>(undefined)
-
-  useEffect(() => {
-    const wasSuppressed = suppressed.current
-    suppressed.current = suppressPlayback
-    if (wasSuppressed && !suppressPlayback) resumeIdle.current?.()
-  }, [suppressPlayback])
-
   useEffect(() => {
     const canvas = canvasRef.current
     const host = canvas?.parentElement
@@ -32,33 +23,24 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
     let loading = false
     let visible = true
     let animation = 0
-    let timer = 0
     let start: number | undefined
     let previous = -Infinity
     let width = 0
     let height = 0
 
     const eligible = () => !disposed && !failed && !media.matches && !document.hidden && visible && width > 0 && height > 0
-    // Input blocks a new appearance, but never interrupts an existing one.
-    const canStart = () => eligible() && !suppressed.current
-      && !host.querySelector('textarea:focus,input:focus,[contenteditable="true"]:focus')
     const clear = () => ctx.clearRect(0, 0, width, height)
     function stop() {
       cancelAnimationFrame(animation)
-      clearTimeout(timer)
-      animation = timer = 0
+      animation = 0
       start = undefined
       clear()
-    }
-    function schedule(delay: number) {
-      clearTimeout(timer)
-      if (canStart()) timer = window.setTimeout(play, delay)
     }
     function paint(now: number) {
       animation = 0
       if (!eligible() || start === undefined || !pixels) { stop(); return }
       const progress = (now - start) / DURATION
-      if (progress >= 1) { stop(); schedule(45000); return }
+      if (progress >= 1) { stop(); return }
       if (now - previous >= 1000 / atlas.fps - .5) {
         previous = now
         clear()
@@ -89,14 +71,13 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
       animation = requestAnimationFrame(paint)
     }
     function begin() {
-      if (!canStart()) return
+      if (!eligible()) return
       start = performance.now()
       previous = -Infinity
       animation = requestAnimationFrame(paint)
     }
     function play() {
-      if (!canStart() || start !== undefined || loading) return
-      clearTimeout(timer)
+      if (!eligible() || start !== undefined || loading) return
       if (pixels) { begin(); return }
       loading = true
       image.src = atlasUrl
@@ -127,7 +108,8 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
       canvas!.height = Math.round(height * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     }
-    function reset() { stop(); schedule(4000) }
+    function onVisibilityChange() { if (document.hidden) stop() }
+    function onMotionChange() { if (media.matches) stop() }
     function click(event: MouseEvent) {
       const target = event.target
       const selection = window.getSelection()
@@ -135,25 +117,19 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
         || (selection && !selection.isCollapsed && host!.contains(selection.anchorNode))) return
       play()
     }
-    function onFocus(event: FocusEvent) {
-      if (event.target instanceof Element && event.target.matches('textarea,input,[contenteditable]')) clearTimeout(timer)
-    }
-    function onBlur() { if (start === undefined) schedule(4000) }
-    resumeIdle.current = () => { if (start === undefined) schedule(4000) }
     const size = new ResizeObserver(resize)
-    const intersection = new IntersectionObserver(([entry]) => { visible = entry?.isIntersecting ?? false; reset() })
+    const intersection = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? false
+      if (!visible) stop()
+    })
     size.observe(canvas)
     intersection.observe(canvas)
     host.addEventListener('click', click)
-    host.addEventListener('focusin', onFocus)
-    host.addEventListener('focusout', onBlur)
-    document.addEventListener('visibilitychange', reset)
-    media.addEventListener('change', reset)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    media.addEventListener('change', onMotionChange)
     resize()
-    schedule(4000)
     return () => {
       disposed = true
-      resumeIdle.current = undefined
       stop()
       image.onload = image.onerror = null
       image.removeAttribute('src')
@@ -161,10 +137,8 @@ export function HomeWordmark({ active, suppressPlayback }: { active: boolean; su
       size.disconnect()
       intersection.disconnect()
       host.removeEventListener('click', click)
-      host.removeEventListener('focusin', onFocus)
-      host.removeEventListener('focusout', onBlur)
-      document.removeEventListener('visibilitychange', reset)
-      media.removeEventListener('change', reset)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      media.removeEventListener('change', onMotionChange)
     }
   }, [active])
 

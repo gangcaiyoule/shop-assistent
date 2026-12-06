@@ -15,11 +15,13 @@ the writing close to the white background, with no change to foreground marks.
 Rebuild with Python + Pillow and FFmpeg:
 `python scripts/prepare-handwriting.py SOURCE.mp4 --ffmpeg PATH`.
 
-Playback begins after four idle seconds, or on a blank-space click. There is a
-45-second rest between automatic appearances. Focused input and drafts block
-new appearances while the current writing finishes naturally. Hidden pages,
-reduced motion, and leaving home stop it. No video decoder is used at
-runtime; image or Canvas failure leaves the static homepage usable.
+Playback starts only when the user clicks blank home space. There is no timer,
+idle autoplay, or draft/focus condition. Clicking controls or selecting text does
+not trigger it. Input and further clicks never interrupt or restart a running
+appearance. When it finishes the canvas clears and waits for the next click.
+Hidden pages, reduced motion, and leaving home stop it; returning does not
+restart playback. No video decoder is used at runtime; image or Canvas failure
+leaves the static homepage usable.
 
 Validate with `npm run desktop:build` and `node tests/home-wordmark-ui-smoke.mjs`.
 
