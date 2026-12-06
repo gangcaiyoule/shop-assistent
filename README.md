@@ -1,5 +1,11 @@
 # 店知 · 小店经营诊断助手
 
+## 提交材料
+
+- 演示视频「字节初赛 lantern.mp4」：https://pan.baidu.com/s/1MPFtEnRB9M4Fj09_vUuMTA 提取码 `c72g`
+- 说明文档：[docs/submission/说明文档.md](docs/submission/说明文档.md)
+- 测试记录（5 条用例，真实模型 + 真实工具）：[docs/submission/evidence/](docs/submission/evidence/)
+
 ## Windows 桌面版
 
 「闲鱼托管」使用固定版本的 [GuDong2003/xianyu-auto-reply-fix](https://github.com/GuDong2003/xianyu-auto-reply-fix) 本地后端与原生管理界面，统一负责账号、消息、AI 回复、订单与自动发货。店知管理服务的准备、启动、停止和工作台会话，不再运行原来的闲鱼托管执行器。首次使用请在工作区准备服务，或运行 `npm run gudong:setup`；具体配置、许可证和验证说明见 [接入说明](integrations/gudong/README.md)。
