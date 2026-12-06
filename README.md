@@ -6,7 +6,7 @@ Lantern 将经营数据分析、市场调研和店铺日常工作放进一个 Wi
 
 项目从一个具体问题出发：**「这周冰拿铁比上一周少卖多少杯，主要少在哪个渠道，下周该怎么办？」** 围绕这个问题，Lantern 帮助店主定位变化、核对证据、形成建议，并在数据更新后重新计算。
 
-[演示视频](https://pan.baidu.com/s/1MPFtEnRB9M4Fj09_vUuMTA) · [参赛说明](docs/submission/说明文档.md) · [测试与优化记录](docs/submission/evidence/) · [快速开始](#快速开始)
+[演示视频](https://hdu-help.feishu.cn/wiki/MvnNwOUUKiTCdLkz2EJcXHCqnRb) · [参赛说明](docs/submission/说明文档.md) · [测试与优化记录](docs/submission/evidence/) · [快速开始](#快速开始)
 
 ## 演示与参赛材料
 
@@ -14,7 +14,7 @@ Lantern 将经营数据分析、市场调研和店铺日常工作放进一个 Wi
 
 | 材料 | 内容 |
 | --- | --- |
-| [演示视频](https://pan.baidu.com/s/1MPFtEnRB9M4Fj09_vUuMTA) | 文件名「字节初赛 lantern.mp4」，百度网盘提取码 **c72g** |
+| [演示视频](https://hdu-help.feishu.cn/wiki/MvnNwOUUKiTCdLkz2EJcXHCqnRb) | 通过飞书云文档查看演示视频「字节初赛 lantern.mp4」 |
 | [参赛说明文档](docs/submission/说明文档.md) | 产品价值、核心流程、Demo 场景、测试与优化 |
 | [测试证据](docs/submission/evidence/) | 5 条用例在优化前后的真实模型与工具运行记录 |
 
