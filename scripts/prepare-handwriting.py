@@ -1,23 +1,25 @@
-"""Prepare the user-supplied 1080p handwriting video. Requires FFmpeg.
-
-python scripts/prepare-handwriting.py SOURCE.mp4 --ffmpeg PATH
-"""
+"""Convert the user's handwriting video to a Canvas dot atlas (Pillow + FFmpeg)."""
 import argparse
 import hashlib
+import json
 import pathlib
 import subprocess
-
+from PIL import Image, ImageOps
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=pathlib.Path)
 parser.add_argument('--ffmpeg', default='ffmpeg')
 args = parser.parse_args()
 target = pathlib.Path(__file__).resolve().parents[1] / 'frontend/src/assets'
-# Locked crop across every frame keeps the writing anchored, with room for flourishes.
-filters = 'crop=900:324:510:378,scale=600:216'
-subprocess.run([args.ffmpeg, '-v', 'error', '-y', '-i', str(args.source),
-    '-an', '-vf', filters, '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p',
-    '-movflags', '+faststart', str(target / 'lantern-handwriting.mp4')], check=True)
-subprocess.run([args.ffmpeg, '-v', 'error', '-y', '-ss', '5.5', '-i', str(args.source),
-    '-vf', filters, '-frames:v', '1', '-c:v', 'libwebp', '-lossless', '1',
-    str(target / 'lantern-handwriting-still.webp')], check=True)
-print('Source SHA256:', hashlib.sha256(args.source.read_bytes()).hexdigest())
+width, height, columns, fps = 240, 86, 12, 24
+result = subprocess.run([args.ffmpeg, '-v', 'error', '-i', str(args.source), '-an', '-vf', f'fps={fps},crop=900:324:510:378,scale={width}:{height}', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'], capture_output=True, check=True)
+size = width * height
+count = len(result.stdout) // size
+atlas = Image.new('L', (width * columns, height * ((count + columns - 1) // columns)))
+for index in range(count):
+    frame = Image.frombytes('L', (width, height), result.stdout[index * size:(index + 1) * size])
+    frame = ImageOps.invert(frame).point(lambda value: 0 if value < 10 else value)
+    atlas.paste(frame, ((index % columns) * width, (index // columns) * height))
+atlas.convert('RGB').save(target / 'handwriting-atlas.webp', lossless=True, method=6)
+metadata = dict(width=width, height=height, columns=columns, frames=count, fps=fps, source='User-provided Doubao AI-generated lantern-handwriting-1080p.mp4', sourceSha256=hashlib.sha256(args.source.read_bytes()).hexdigest())
+(target / 'handwriting-atlas.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+print(f'{count} frames; {(target / "handwriting-atlas.webp").stat().st_size} bytes')

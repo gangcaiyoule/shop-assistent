@@ -1,18 +1,20 @@
-# Welcome logo handwriting
+# Dotted background handwriting
 
 Source: user-provided Doubao AI-generated `lantern-handwriting-1080p.mp4`.
-Original SHA256: `5669593162a5f1851ca3748e50f521503966e3b513c20b0c6b21c49a7a5f5935`.
-This replaces the previous three-dimensional lantern background artwork.
+The source SHA256 and atlas geometry are recorded in `handwriting-atlas.json`.
 
-The six-second, 30 fps source is cropped to a fixed 900 × 324 region and resized
-to 600 × 216. A lossless still of its completed lettering provides an identical
-static fallback. No particle conversion or added rotation is applied.
+The original foreground `lantern-wordmark-hero.png` stays static and unchanged.
+A separate Canvas behind the welcome screen draws a large, faint dot rendition
+of the source writing, then fades away. There is no added floating or rotation.
+The fixed crop preserves the pen path at 24 fps in 240 × 86 sampling cells.
+The six-second writing holds briefly and fades within a 6.8-second appearance.
 
-Run `python scripts/prepare-handwriting.py SOURCE.mp4 --ffmpeg PATH` to rebuild.
-The script prints the original SHA256 for provenance checks.
+Rebuild with Python + Pillow and FFmpeg:
+`python scripts/prepare-handwriting.py SOURCE.mp4 --ffmpeg PATH`.
 
-The welcome mark plays after 600 ms, rests on its completed still, and replays
-on blank home clicks or after 45 idle seconds. Focused input, drafts, hidden
-pages, reduced motion, and leaving the welcome screen stop playback. Under
-reduced motion the video is never requested. Playback and download failures
-leave the still visible. The video is silent and has no interactive controls.
+Playback begins after four idle seconds, or on a blank-space click. There is a
+45-second rest between automatic appearances. Focused input, drafts, hidden
+pages, reduced motion, and leaving home stop it. No video decoder is used at
+runtime; image or Canvas failure leaves the static homepage usable.
+
+Validate with `npm run desktop:build` and `node tests/home-wordmark-ui-smoke.mjs`.
