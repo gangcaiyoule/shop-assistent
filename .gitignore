@@ -11,7 +11,13 @@ design-preview/
 /release/
 /output/
 .idea/
-/docs/
+/docs/*
+!/docs/desktop-usage.md
+!/docs/research-channels.md
+!/docs/submission/
+/docs/submission/*
+!/docs/submission/说明文档.md
+!/docs/submission/evidence/
 /.gudong-venv/
 **/__pycache__/
 *.pyc

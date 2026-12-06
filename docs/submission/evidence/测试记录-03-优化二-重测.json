@@ -1,0 +1,41 @@
+{
+  "startedAt": "2026-12-06T11:42:17.761Z",
+  "model": "deepseek-v4.1-flash-1017",
+  "gateway": "已配置（未记录地址）",
+  "fixture": "docs/fixtures/shop-sales-test.xlsx",
+  "rounds": [
+    {
+      "label": "测试1 · 诉求模糊",
+      "askedAt": "2026-12-06T11:42:17.888Z",
+      "question": "最近生意变差了",
+      "reason": "应追问到品项/时间/指标中的一项，不直接下结论",
+      "answer": "想帮你判断“是不是真的变差、差在哪里”，需要先确定比较口径。可以告诉我这两点：\n\n1. **看哪个品项**：全部商品整体，还是某个具体商品、品类或渠道？\n2. **比较哪两段时间**：例如“最近 7 天 vs 前 7 天”，或“本月 vs 上月”（请写明具体日期）。\n\n你选定后，我会按这个范围拉出销售明细，对比杯数或金额、按日趋势和品项拆分，定位下滑主要集中在哪天、哪个品项，而不是只看一个总数。",
+      "tools": [],
+      "status": "completed",
+      "finishedAt": "2026-12-06T11:42:22.323Z"
+    }
+  ],
+  "workbook": {
+    "fileId": "de59a521-21be-4870-9501-d8972261dad8",
+    "sheetId": "1",
+    "revision": "8f96b81ad43416fb6aff463df3eed87a29c8e3b7f7c8acadab5c511487c8b126",
+    "sheets": [
+      {
+        "sheetId": "1",
+        "name": "销售明细",
+        "headerRow": 3,
+        "rowCount": 41,
+        "columnCount": 7
+      },
+      {
+        "sheetId": "2",
+        "name": "商品清单",
+        "headerRow": 1,
+        "rowCount": 2,
+        "columnCount": 3
+      }
+    ]
+  },
+  "status": "completed",
+  "finishedAt": "2026-12-06T11:42:22.324Z"
+}
