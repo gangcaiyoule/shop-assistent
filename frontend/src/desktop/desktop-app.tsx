@@ -445,7 +445,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       <ResizablePanelGroup className="desktop-content-panels" resizeTargetMinimumSize={dividerTargetSize} onLayoutChanged={assistant.saveWidth}>
       <ResizablePanel minSize={dockVisible && !assistantOverlay ? '360px' : undefined} className="desktop-module-pane" style={{ overflow: 'hidden' }}>
       {page === 'chat' && <div className="desktop-chat-layout">
-        <HomeWordmark active={!chat.messages.length && !chat.restoring && !chat.historyError && !chat.sending && !chat.draft.trim()} />
+        <HomeWordmark active={!chat.messages.length && !chat.restoring && !chat.historyError && !chat.sending} suppressPlayback={!!chat.draft.trim()} />
         <DiagnosisChat key={chat.snapshot?.current?.id ?? 'draft'} {...chatProps} messages={chat.messages}
           composerPlaceholder={chat.messages.length === 0 ? '问问店里的经营情况…' : undefined}
           welcome={<div className="chat-hero">

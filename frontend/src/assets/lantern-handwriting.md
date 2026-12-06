@@ -13,8 +13,9 @@ Rebuild with Python + Pillow and FFmpeg:
 `python scripts/prepare-handwriting.py SOURCE.mp4 --ffmpeg PATH`.
 
 Playback begins after four idle seconds, or on a blank-space click. There is a
-45-second rest between automatic appearances. Focused input, drafts, hidden
-pages, reduced motion, and leaving home stop it. No video decoder is used at
+45-second rest between automatic appearances. Focused input and drafts block
+new appearances while the current writing finishes naturally. Hidden pages,
+reduced motion, and leaving home stop it. No video decoder is used at
 runtime; image or Canvas failure leaves the static homepage usable.
 
 Validate with `npm run desktop:build` and `node tests/home-wordmark-ui-smoke.mjs`.

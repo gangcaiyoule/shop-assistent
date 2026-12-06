@@ -7,8 +7,16 @@ const CONTROLS = 'button,a,input,textarea,select,label,[contenteditable],[role="
 const DURATION = 6800
 
 /** Decorative home artwork. No React state or video decoder runs for individual frames. */
-export function HomeWordmark({ active }: { active: boolean }) {
+export function HomeWordmark({ active, suppressPlayback }: { active: boolean; suppressPlayback: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const suppressed = useRef(suppressPlayback)
+  const resumeIdle = useRef<(() => void) | undefined>(undefined)
+
+  useEffect(() => {
+    const wasSuppressed = suppressed.current
+    suppressed.current = suppressPlayback
+    if (wasSuppressed && !suppressPlayback) resumeIdle.current?.()
+  }, [suppressPlayback])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -31,6 +39,8 @@ export function HomeWordmark({ active }: { active: boolean }) {
     let height = 0
 
     const eligible = () => !disposed && !failed && !media.matches && !document.hidden && visible && width > 0 && height > 0
+    // Input blocks a new appearance, but never interrupts an existing one.
+    const canStart = () => eligible() && !suppressed.current
       && !host.querySelector('textarea:focus,input:focus,[contenteditable="true"]:focus')
     const clear = () => ctx.clearRect(0, 0, width, height)
     function stop() {
@@ -42,7 +52,7 @@ export function HomeWordmark({ active }: { active: boolean }) {
     }
     function schedule(delay: number) {
       clearTimeout(timer)
-      if (eligible()) timer = window.setTimeout(play, delay)
+      if (canStart()) timer = window.setTimeout(play, delay)
     }
     function paint(now: number) {
       animation = 0
@@ -79,13 +89,13 @@ export function HomeWordmark({ active }: { active: boolean }) {
       animation = requestAnimationFrame(paint)
     }
     function begin() {
-      if (!eligible()) return
+      if (!canStart()) return
       start = performance.now()
       previous = -Infinity
       animation = requestAnimationFrame(paint)
     }
     function play() {
-      if (!eligible() || start !== undefined || loading) return
+      if (!canStart() || start !== undefined || loading) return
       clearTimeout(timer)
       if (pixels) { begin(); return }
       loading = true
@@ -126,21 +136,24 @@ export function HomeWordmark({ active }: { active: boolean }) {
       play()
     }
     function onFocus(event: FocusEvent) {
-      if (event.target instanceof Element && event.target.matches('textarea,input,[contenteditable]')) stop()
+      if (event.target instanceof Element && event.target.matches('textarea,input,[contenteditable]')) clearTimeout(timer)
     }
+    function onBlur() { if (start === undefined) schedule(4000) }
+    resumeIdle.current = () => { if (start === undefined) schedule(4000) }
     const size = new ResizeObserver(resize)
     const intersection = new IntersectionObserver(([entry]) => { visible = entry?.isIntersecting ?? false; reset() })
     size.observe(canvas)
     intersection.observe(canvas)
     host.addEventListener('click', click)
     host.addEventListener('focusin', onFocus)
-    host.addEventListener('focusout', reset)
+    host.addEventListener('focusout', onBlur)
     document.addEventListener('visibilitychange', reset)
     media.addEventListener('change', reset)
     resize()
     schedule(4000)
     return () => {
       disposed = true
+      resumeIdle.current = undefined
       stop()
       image.onload = image.onerror = null
       image.removeAttribute('src')
@@ -149,7 +162,7 @@ export function HomeWordmark({ active }: { active: boolean }) {
       intersection.disconnect()
       host.removeEventListener('click', click)
       host.removeEventListener('focusin', onFocus)
-      host.removeEventListener('focusout', reset)
+      host.removeEventListener('focusout', onBlur)
       document.removeEventListener('visibilitychange', reset)
       media.removeEventListener('change', reset)
     }
