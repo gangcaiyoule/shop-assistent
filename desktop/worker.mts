@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { access, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
+import { taskResearchOnly, taskExecutionMessage } from './agent-policy.mjs'
 import { SteeringInput } from './steering.mjs'
 import { channelResponseSchema, channelResponseText, type ChannelResponse } from './channel-recovery.mjs'
 import type { Conversation } from './chat-contract.js'
@@ -103,13 +104,14 @@ const tasks = createTaskService(profile, {
   },
   onChanged: (event) => reply({ taskEvent: event }),
   notify: notifyTask,
-  async execute(task, run, signal) {
+  async execute(task, run, signal, progress) {
     backgroundRuns += 1
     const controller = new AbortController()
     const abort = () => controller.abort(signal.reason ?? new Error('任务已停止。'))
     if (signal.aborted) abort()
     else signal.addEventListener('abort', abort, { once: true })
     const turn: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
+    const emit = (event: Parameters<typeof applyEvent>[1]) => { applyEvent(turn, event); progress(event) }
     try {
       // A save may have started after the scheduler's canRun check. Reserve the reader first,
       // then await that existing write before reading revisions or making SDK input copies.
@@ -123,21 +125,21 @@ const tasks = createTaskService(profile, {
       // A recurring task reads the latest saved data with its original range and filters.
       const references = await prepareReferences(workbooks, task.references ?? [], undefined, true)
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: task.workspaceId, runId: run.id, taskId: task.id }, cwd: directory, allowedRoots: [directory], signal: controller.signal,
-        emit(event) { applyEvent(turn, event) } })
+        emit })
       await runAgent({
         workspace: directory, configDir: taskConfig, controller, previous: [],
-        message: `这是定时任务「${task.title}」。原始工作文件夹是 ${JSON.stringify(workspace.path)}，可从该目录读取业务文件。当前目录是本次任务的独立执行目录，生成结果放在当前目录的 outputs 中。\n\n${task.prompt}`,
+        message: taskExecutionMessage(task, workspace.path), researchOnly: taskResearchOnly(task),
         references, webEnabled: task.webEnabled !== false, workbooks, workbookPaths: workbookPaths(references),
         workbookIds: [...new Set(references.flatMap((reference) => reference.kind === 'table' ? [reference.context.fileId] : reference.sources.map((source) => source.fileId)))],
         extraTools: publishing.tools, research, dataRegistry: publishing.registry,
-        emit(event) { applyEvent(turn, event) },
+        emit,
       })
       turn.finished = true
-      return { output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
+      return { output: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, error: taskToolFailure(turn) }
     } catch (error) {
       completeInterruptedTools(turn)
       return {
-        output: turn.answer, tools: turn.tools, charts: turn.charts, artifacts: turn.artifacts,
+        output: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts,
         error: controller.signal.aborted ? String(controller.signal.reason?.message ?? '任务已停止。') : error instanceof Error ? error.message : '任务执行失败。',
       }
     } finally {
@@ -435,7 +437,16 @@ parent.on('message', async ({ data }: { data: Request }) => {
         const run = active.get(data.runId)
         if (!run || run.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
         if (!run.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
-        run.steering.submit(data.messageId, data.message)
+        const raw = chatSendOptionsSchema.parse({ references: data.references }).references ?? []
+        const resources = conversationResources(run.conversation!, { references: raw })
+        const available = await attachments.available(resources.attachmentIds)
+        const store = createAvailableWorkbookStore(workbooks, available, resources.workbookIds)
+        const references = await prepareReferences(store, raw)
+        const context = references.length ? await run.steering.prepareReferences?.(references) : undefined
+        if (references.length && !context) throw new Error('数据工具正在准备，请稍后重试。')
+        run.controller.signal.throwIfAborted()
+        run.steering.submit(data.messageId, data.message, references, context)
+        run.conversation!.resources = conversationResources(run.conversation!, { references })
         break
       }
       case 'cancel': active.get(data.runId)?.controller.abort(new Error('已停止回复。')); break

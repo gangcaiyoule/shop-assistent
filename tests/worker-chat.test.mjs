@@ -196,3 +196,34 @@ test('a failed optional output recovery keeps the original conversation readable
   assert.equal((await h.request({ action: 'openConversation', conversationId: id })).current.id, id)
   assert.equal(await readFile(path, 'utf8'), original)
 })
+
+
+test('mid-run references are validated, delivered with metadata, and retained for follow-up turns', async (t) => {
+  const h = await fixture(t)
+  const preview = (await h.request({ action: 'data', command: { method: 'pickWorkbook', filePath: join(root, 'docs/fixtures/shop-sales-test.xlsx') } })).data
+  const imported = (await h.request({ action: 'data', command: { method: 'commitImport', input: { previewId: preview.previewId, sheets: preview.sheets.map(({ sheetId, headerRow }) => ({ sheetId, headerRow })) } } })).data
+  const reference = { id: randomUUID(), kind: 'table', revision: imported.revision, context: { fileId: imported.fileId, sheetId: imported.sheets[0].sheetId, range: 'A4:F7', revision: imported.revision } }
+  let prepared
+  h.onExecute(async ({ steering }) => {
+    steering.prepareReferences = async (refs) => { prepared = refs; return JSON.stringify(refs) }
+    const messageId = randomUUID()
+    const runId = h.calls.at(-1).steering === steering ? h.replies.findLast((reply) => reply.event?.type === 'message_accepted').runId : undefined
+    await assert.rejects(h.request({ action: 'steer', runId, messageId, message: '分析选区', references: [{ ...reference, revision: '0'.repeat(64) }] }), /已修改/)
+    assert.equal(prepared, undefined)
+    await h.request({ action: 'steer', runId, messageId, message: '分析选区', references: [reference] })
+    assert.deepEqual(prepared, [reference])
+    const stream = steering.stream({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: 'initial' } })
+    await stream.next()
+    assert.match((await stream.next()).value.message.content, /A4:F7/)
+    steering.observe({ type: 'assistant', user_message_uuid: messageId })
+    steering.close()
+  })
+  await h.send('先调研')
+  const current = (await h.request({ action: 'history' })).current
+  assert.deepEqual(current.resources.references, [reference])
+  assert.deepEqual(current.turns[0].steering[0].references, [reference])
+  assert.equal(current.turns[0].steering[0].status, 'received')
+  h.onExecute(async () => {})
+  await h.send('接着画图')
+  assert.deepEqual(h.calls.at(-1).availableReferences, [reference])
+})

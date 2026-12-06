@@ -87,3 +87,29 @@ test('chart selections preserve selected rows separately from broader source lin
   assert.ok(chart.chartId)
   assert.deepEqual(events.find((event) => event.type === 'chart_ready').chart.result.rows, references[0].rows)
 })
+
+
+test('running tools accept new table and chart references without losing earlier query results', async (t) => {
+  const { store } = await setup(t)
+  const file = await imported(store, 'docs/fixtures/shop-sales-test.xlsx')
+  const second = await imported(store, 'docs/fixtures/shop-sales-test.xlsx')
+  const runtime = await createDataTools(store, [], new AbortController().signal, () => {})
+  assert.deepEqual((await invoke(runtime.tools, 'list_workbooks', {})).workbooks, [])
+  const ref = { id: 'steered', kind: 'table', revision: file.revision, context: { fileId: file.fileId, sheetId: file.sheets[0].sheetId, range: 'A4:F7', rowIds: [4, 6], filters: [], revision: file.revision } }
+  await assert.rejects(runtime.addReferences([{ ...ref, revision: '0'.repeat(64) }], store), /已修改/)
+  assert.deepEqual((await invoke(runtime.tools, 'list_workbooks', {})).workbooks, [], 'invalid references must not change the running scope')
+  const context = await runtime.addReferences([ref], store)
+  assert.match(context, /A4:F7/)
+  const listed = await invoke(runtime.tools, 'list_references', {})
+  assert.equal(listed.references[0].current, true)
+  const result = await invoke(runtime.tools, 'query_table', { referenceId: ref.id, groupBy: ['A'], metric: { op: 'count' } })
+  assert.equal(result.matchedRows, 2)
+  const chartRef = { id: 'chart-steered', kind: 'chart', chartId: 'original-chart', title: '图表选点', resultId: 'chart-result', columns: [{ key: 'x', label: '日期', kind: 'text' }, { key: 'y', label: '杯数', kind: 'number' }], rows: [{ x: '周一', y: 12 }], sources: [] }
+  const next = { ...ref, id: 'other-file', context: { ...ref.context, fileId: second.fileId, sheetId: second.sheets[0].sheetId, revision: second.revision }, revision: second.revision }
+  await runtime.addReferences([chartRef, next], store)
+  assert.equal((await invoke(runtime.tools, 'list_workbooks', {})).workbooks.length, 2)
+  assert.deepEqual((await invoke(runtime.tools, 'read_chart_reference', { referenceId: chartRef.id, offset: 0, limit: 100 })).rows, chartRef.rows)
+  assert.equal((await invoke(runtime.tools, 'query_table', { referenceId: next.id, metric: { op: 'count' } })).matchedRows, 2)
+  const chart = await invoke(runtime.tools, 'create_chart', { resultId: result.resultId, type: 'bar', title: '中途引用统计', xKey: 'A', yKey: 'value' })
+  assert.equal(chart.isError, undefined, JSON.stringify(chart))
+})

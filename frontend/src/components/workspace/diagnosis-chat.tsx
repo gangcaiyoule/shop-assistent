@@ -150,7 +150,7 @@ function ChatTurn({ message, question, onRetry, onOpenChart, disabled, contextLa
   </Message>
 }
 
-function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
+export function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onOpenResearch?: (refId: string) => Promise<void> }) {
   const [processOpen, setProcessOpen] = useTraceOpen(`process:${message.tools?.[0]?.call_id ?? message.id}`)
   const process = (children: ReactNode) => <TraceCollapsible data-process={message.id} open={processOpen} onOpenChange={setProcessOpen}>
     <TraceCollapsibleTrigger><TraceLine><TraceTitle>查看执行过程</TraceTitle></TraceLine></TraceCollapsibleTrigger>
@@ -178,6 +178,7 @@ function AssistantParts({ message, onOpenResearch }: { message: ChatMessage; onO
     ? <AssistantMarkdown key={index} text={group.text} pending={message.pending && index === groups.length - 1} />
     : group.type === 'steering' ? <Message key={`steering:${group.id}`} align="end" aria-label="已接入的引导消息" className="steering-message"><MessageContent>
       <Bubble variant="muted" align="end"><BubbleContent>{message.steering?.find((entry) => entry.id === group.id)?.text}</BubbleContent></Bubble>
+      <ContextReferences references={message.steering?.find((entry) => entry.id === group.id)?.references ?? []} />
       <MessageFooter>已接入</MessageFooter>
     </MessageContent></Message>
     : <ToolCallList key={`tools:${group.calls[0].call_id}`} calls={group.calls} pending={message.pending} awaitingResponse={message.pending && index === groups.length - 1} onOpenResearch={onOpenResearch} />)
@@ -205,7 +206,7 @@ function Composer({
     event.preventDefault()
     if (!canSubmit) return
     if (sending) {
-      if (onSteer && !staged && draft.trim()) { setStaged(draft.trim()); onDraft('') }
+      if (onSteer && !staged) { setStaged(draft.trim() || '请分析附上的数据。'); onDraft('') }
     } else onSend(draft)
   }
 
@@ -248,7 +249,7 @@ function Composer({
         }}>
           {composerActions}
           {composerContext}
-          {sending && onSteer && <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!canSubmit || !draft.trim() || !!staged}>暂存引导</InputGroupButton>}
+          {sending && onSteer && <InputGroupButton type="submit" variant="ghost" size="sm" disabled={!canSubmit || !!staged}>暂存引导</InputGroupButton>}
           {sending && onCancel ? <InputGroupButton className="send-button" type="button" size="icon-sm" variant="default" aria-label="停止回复" onClick={onCancel}>
             <Square size={15} aria-hidden="true" />
           </InputGroupButton> : <InputGroupButton className="send-button" type="submit" size="icon-sm" variant="default" aria-label="发送问题" title="Enter 发送，Shift + Enter 换行" disabled={!canSubmit}>

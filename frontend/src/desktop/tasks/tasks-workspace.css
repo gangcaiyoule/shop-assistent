@@ -50,7 +50,8 @@
 .dianzhi-task-run-times dt { color: var(--muted-foreground); }
 .dianzhi-task-run-times dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .dianzhi-task-run-request { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; color: var(--ink-soft); padding: 12px 14px; background: var(--secondary); border-radius: 6px; }
-.dianzhi-task-run-output { min-width: 0; overflow-wrap: anywhere; }
+.dianzhi-task-run-output { display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.dianzhi-task-run-activity { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.7; }
 .dianzhi-task-run-output .assistant-text { max-width: 75ch; }
 .dianzhi-task-run-output pre { max-width: 100%; overflow-x: auto; }
 .dianzhi-task-run-waiting { font-size: 13px; line-height: 1.7; color: var(--muted-foreground); }

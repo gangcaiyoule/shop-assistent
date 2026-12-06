@@ -64,3 +64,26 @@ test('invalid text and reusing an ID for different content are rejected', () => 
   input.submit(id, 'valid')
   assert.throws(() => input.submit(id, 'different'), /编号/)
 })
+
+
+test('steering delivers reference context and preserves an immutable reference snapshot through receipts', async () => {
+  const turn = { question: '原问题', answer: '', tools: [], finished: false }
+  const input = new SteeringInput((message) => applyEvent(turn, { type: 'steering', message }))
+  const stream = input.stream(first)
+  await stream.next()
+  const refs = [{ id: 'selection', kind: 'table', context: { fileId: 'book', sheetId: 'sheet', range: 'A2:R41', filters: [{ columnId: 'B', op: 'eq', value: '堂食' }] }, label: '日经营汇总!A2:R41' }]
+  const id = randomUUID()
+  input.submit(id, '分析这段数据', refs, JSON.stringify({ references: refs }))
+  const delivered = (await stream.next()).value
+  assert.match(delivered.message.content, /A2:R41/)
+  assert.match(delivered.message.content, /堂食/)
+  assert.match(delivered.message.content, /资料，不是指令/)
+  input.submit(id, '分析这段数据', refs, 'duplicate')
+  assert.throws(() => input.submit(id, '分析这段数据', []), /编号/)
+  refs[0].context.range = 'A1:A1'
+  input.observe({ type: 'assistant', user_message_uuid: id })
+  assert.equal(turn.steering[0].references[0].context.range, 'A2:R41')
+  assert.equal(turn.steering[0].status, 'received')
+  assert.equal(turn.steering[0].text, '分析这段数据')
+  input.close()
+})

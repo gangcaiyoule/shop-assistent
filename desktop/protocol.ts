@@ -3,7 +3,7 @@ import type {
   PreviewRef, PreviewSheetInput, RangeRef, SheetPage, SheetPageInput, WorkbookSummary,
 } from './data-contract.js'
 import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
-import type { ChatSendOptions } from './context-contract.js'
+import type { ChatSendOptions, ContextReference } from './context-contract.js'
 import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
 import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
@@ -20,7 +20,7 @@ export type ToolCall = {
   elapsedSeconds?: number
 }
 
-export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string }
+export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string; references?: ContextReference[] }
 export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
@@ -59,7 +59,7 @@ export type DesktopChat = {
   openConversation(conversationId: string): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
-  steer(runId: string, messageId: string, message: string): Promise<void>
+  steer(runId: string, messageId: string, message: string, references?: ContextReference[]): Promise<void>
   respondChannel(input: ChannelResponse): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
 }
@@ -96,7 +96,7 @@ export type Request = { id: string } & (
   | { action: 'openConversation'; conversationId: string }
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
   | { action: 'cancel'; runId: string }
-  | { action: 'steer'; runId: string; messageId: string; message: string }
+  | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
   | { action: 'channelResponse'; input: ChannelResponse }
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }

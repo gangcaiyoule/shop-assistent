@@ -1,11 +1,12 @@
-import { createSdkMcpServer, query, type SDKUserMessage, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, query, type SDKUserMessage, type SdkMcpToolDefinition, type HookInput } from '@anthropic-ai/claude-agent-sdk'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createDataTools, type DataResultRegistry } from './data-tools.mjs'
 import { combineWorkbookStores } from './attachment-workbook.mjs'
 import { attachmentSources, createAttachmentTools } from './attachment-tools.mjs'
-import { builtinTools, prepareShell } from './shell-environment.mjs'
+import { prepareShell } from './shell-environment.mjs'
+import { agentBuiltinTools, sdkFailureMessage, researchOutputAllowed } from './agent-policy.mjs'
 import { createSdkEventHandler } from './sdk-events.mjs'
 import { createSdkProcessOwner } from './sdk-process.mjs'
 import type { SteeringInput } from './steering.mjs'
@@ -36,6 +37,7 @@ const chatPrompt = [
 ].join('\n')
 const dataGuidance = [
   '数字来自可回查的查询结果或脚本实际计算，引用历史结果时说明数据版本与统计范围。分清日期覆盖、空值和真实的 0。销售表能说明变化集中在哪里，确定缺货或促销原因需要额外证据。',
+  '用户的问题缺少分析对象或时间范围时（例如只说“最近生意变差了”），先追问一项最必要的信息：先看哪个品项、比较哪一段时间；这一轮不要调用查询、读取或统计工具，也不要用脚本先取数再下结论。会话中已经确定品项与周期时直接沿用，不再重复追问；用户说“你看着办”时才自行选择并说明所选范围。',
   '当前筛选条件属于统计范围，查询工具会自动沿用。回复时说明统计范围，不将历史结论当作最新数据，数据修改后重新查询。',
   '多段引用用 referenceId 分别查询，多工作簿用 fileId 选择。本轮有选区时默认selection保留范围和非连续行；无新选区时默认workbook使用会话关联文件。历史片段可显式referenceId找回；补取前期对照可用scope=workbook扩大行范围并沿用当前引用筛选，说明取数范围。维度列可按同一批行补读。',
   'inputPaths 是经营数据当前已保存版本的本轮副本，附件 path 是真实上传文件，均可用 Shell/脚本直接读取。Excel 附件自动识别表头仅供便捷读取，脚本可按实际文件自定 header。不要修改原始附件或工作簿存储；新文件另存 outputs。',
@@ -43,6 +45,7 @@ const dataGuidance = [
 ].join('\n')
 
 type Options = {
+  researchOnly?: boolean
   steering?: SteeringInput
   message: string
   previous: Turn[]
@@ -65,7 +68,7 @@ type Options = {
   dataRegistry?: DataResultRegistry
 }
 
-export function agentTools(webEnabled = true) { return [...builtinTools, ...(webEnabled ? ['WebSearch', 'WebFetch'] : [])] }
+export const agentTools = agentBuiltinTools
 
 /** Image blocks reach the vision model; filenames and prose alone are not image input. */
 export async function* agentUserMessage(text: string, attachments: ResolvedAttachment[], sessionId = ''): AsyncGenerator<SDKUserMessage> {
@@ -77,7 +80,7 @@ export async function* agentUserMessage(text: string, attachments: ResolvedAttac
   ] } }
 }
 
-export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, steering }: Options) {
+export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, steering, researchOnly = false }: Options) {
   if (!process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
     throw new Error('尚未配置模型凭据。请按项目 README 配置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。')
   }
@@ -101,10 +104,17 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     inputPaths[id] = inputPath
   }
   const workbook = await createDataTools(store, contexts, controller.signal, emit, references, { workbookIds: [...authorizedIds, ...attachedIds], inputPaths, registry: dataRegistry, availableReferences })
+  if (steering) steering.prepareReferences = async (next) => {
+    const ids = [...new Set([...authorizedIds, ...next.flatMap((ref) => ref.kind === 'table' ? [ref.context.fileId] : ref.sources.map((source) => source.fileId))])]
+    const nextStore = combineWorkbookStores(workbooks ?? data?.store, ids, attachedWorkbooks)
+    const context = await workbook.addReferences(next, nextStore)
+    authorizedIds.splice(0, authorizedIds.length, ...ids)
+    return context
+  }
   const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...extraTools,
     ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, createSuningDecider({ workspace, configDir, env }), createXianyuDecider({ workspace, configDir, env }))] : [])]
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
-  const xhs = webEnabled && research ? await research.xhs.agentConfig() : undefined
+  const xhs = !researchOnly && webEnabled && research ? await research.xhs.agentConfig() : undefined
   const current = [
     webEnabled ? '本轮允许联网搜索与网页阅读。' : '本轮联网搜索已关闭，不要搜索或抓取网页。',
     `当前会话工作簿与引用（资料）：${workbook.promptContext}`,
@@ -141,12 +151,19 @@ export async function runAgent({ message, previous, sessionId, workspace, config
         spawnClaudeCodeProcess: processes.spawn,
         ...(sessionId ? { resume: sessionId } : {}),
         ...(process.env.CLAUDE_MODEL ? { model: process.env.CLAUDE_MODEL } : {}),
-        tools: agentTools(webEnabled),
-        allowedTools: [...agentTools(webEnabled), ...tools.map(({ name }) => `mcp__desktop__${name}`), ...(xhs ? XHS_AGENT_TOOLS.map((name) => `mcp__xiaohongshu__${name}`) : [])],
-        ...(!webEnabled ? { disallowedTools: ['WebSearch', 'WebFetch'] } : {}),
+        tools: agentTools(webEnabled, researchOnly),
+        allowedTools: [...agentTools(webEnabled, researchOnly), ...tools.map(({ name }) => `mcp__desktop__${name}`), ...(xhs ? XHS_AGENT_TOOLS.map((name) => `mcp__xiaohongshu__${name}`) : [])],
+        disallowedTools: [...(!webEnabled ? ['WebSearch', 'WebFetch'] : []), ...(researchOnly ? ['Bash', 'Read', 'Edit', 'Glob', 'Grep', 'Task', 'Agent', 'TaskOutput', 'TaskStop'] : [])],
         permissionMode: 'dontAsk',
         mcpServers: { desktop: mcp, ...(xhs ? { xiaohongshu: xhs } : {}) },
-        hooks: { PreToolUse: [{ matcher: 'mcp__xiaohongshu__.*', hooks: [async (input) => {
+        hooks: { PreToolUse: [
+          ...(researchOnly ? [{ matcher: 'Write', hooks: [async (input: HookInput) => {
+            if (input.hook_event_name !== 'PreToolUse') return {}
+            const filePath = (input.tool_input as { file_path?: unknown }).file_path
+            if (!researchOutputAllowed(workspace, filePath)) return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: '网络调研仅可将新文件写入本次执行目录的 outputs。' } }
+            return {}
+          }] }] : []),
+          { matcher: 'mcp__xiaohongshu__.*', hooks: [async (input) => {
           if (input.hook_event_name !== 'PreToolUse') return {}
           const name = input.tool_name.replace(/^mcp__xiaohongshu__/, '')
           const allowed = !!xhs && XHS_AGENT_TOOLS.includes(name)
@@ -166,7 +183,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
       steering?.observe(event)
       handleEvent(event)
       if (event.type === 'result') {
-        if (event.subtype !== 'success' || event.is_error) throw new Error('模型未能完成这轮回复，请重试。')
+        if (event.subtype !== 'success' || event.is_error) throw new Error(sdkFailureMessage(event))
         if (sessionId && event.session_id !== sessionId) throw new Error('无法续接模型会话，请重试。')
         if (steering?.pending) continue
         steering?.close()

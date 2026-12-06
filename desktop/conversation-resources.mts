@@ -29,7 +29,10 @@ export function conversationResources(conversation: Pick<Conversation, 'resource
       if (record.workbook) workbookIds.add(record.workbook.fileId)
     }
   }
-  if (!conversation.resources) for (const turn of conversation.turns) accept(turn.options, turn.context, turn.attachments)
+  if (!conversation.resources) for (const turn of conversation.turns) {
+    accept(turn.options, turn.context, turn.attachments)
+    for (const message of turn.steering ?? []) if (message.status === 'received') accept({ references: message.references })
+  }
   accept(options, context, records)
   if (workbookIds.size > 128 || attachmentIds.size > 128) throw new Error('这段对话关联的文件已达上限，请新建对话继续。')
   return { workbookIds: [...workbookIds], attachmentIds: [...attachmentIds], references: references.slice(-64) }

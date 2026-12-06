@@ -307,7 +307,17 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     draft: chat.draft,
     onDraft: chat.setDraft,
     onCancel: chat.cancel,
-    onSteer: chat.steer,
+    onSteer: async (message: string) => {
+      if (attachments.items.length) { setReferenceError('中途引导暂不支持附件，请在本轮结束后发送附件。'); return false }
+      if (routingTaskChart.current || chat.restoring) return false
+      const submitted = structuredClone(references)
+      const accepted = await chat.steer(message, submitted)
+      if (accepted) {
+        setReferences((current) => current.filter((ref) => !submitted.some((sent) => sent.id === ref.id)))
+        setReferenceError(null)
+      }
+      return accepted
+    },
     onRestore: chat.retryHistory,
     onRetry: (question: typeof chat.messages[number]) => { submittedInputs.current = null; return chat.send(question.text, question.context, question.options, question.attachments) },
     onOpenChart: openChart,

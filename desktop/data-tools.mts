@@ -45,6 +45,7 @@ function shorten(value: CellValue) {
 }
 
 export async function createDataTools(store: WorkbookStore, context: DataContext | DataContext[], signal: AbortSignal, emit: (event: ChatEvent) => void, references: ContextReference[] = [], options: DataToolOptions = {}) {
+  references = structuredClone(references)
   const contexts = Array.isArray(context) ? context : [context]
   const availableReferences = [...new Map([...(options.availableReferences ?? []), ...references].map((reference) => [reference.id, reference])).values()]
   const tableRefs = references.filter((reference) => reference.kind === 'table')
@@ -223,5 +224,34 @@ export async function createDataTools(store: WorkbookStore, context: DataContext
     workbooks, references: scopes,
     charts: references.filter((entry) => entry.kind === 'chart').map((entry) => ({ ...entry, totalRows: entry.rows.length, rows: entry.rows.slice(0, 12) })),
   })
-  return { tools, promptContext }
+  async function addReferences(next: ContextReference[], nextStore: WorkbookStore) {
+    signal.throwIfAborted()
+    const nextIds = new Set([...workbooks.map((file) => file.fileId), ...next.flatMap((ref) => ref.kind === 'table' ? [ref.context.fileId] : ref.sources.map((source) => source.fileId))])
+    const summaries = (await nextStore.listWorkbooks()).filter((file) => nextIds.has(file.fileId))
+    if (summaries.length !== nextIds.size) throw new Error('引用的工作簿已找不到，请重新选择。')
+    for (const ref of next) for (const source of ref.kind === 'table' ? [ref.context] : ref.sources) {
+      const file = summaries.find((file) => file.fileId === source.fileId)
+      if (!file?.sheets.some((sheet) => sheet.sheetId === source.sheetId)) throw new Error('引用的工作表已找不到，请重新选择。')
+      if (ref.kind === 'table' && (ref.revision ?? ref.context.revision) && (ref.revision ?? ref.context.revision) !== file.revision) throw new Error('引用的数据已修改，请重新选择后提问。')
+    }
+    signal.throwIfAborted()
+    store = nextStore
+    workbooks.splice(0, workbooks.length, ...summaries)
+    for (const ref of next) {
+      const previous = references.findIndex((entry) => entry.id === ref.id)
+      if (previous >= 0) references.splice(previous, 1)
+      references.push(structuredClone(ref))
+      const old = availableReferences.findIndex((entry) => entry.id === ref.id)
+      if (old >= 0) availableReferences.splice(old, 1)
+      availableReferences.push(structuredClone(ref))
+      if (ref.kind === 'table') {
+        const scope = { id: ref.id, context: { ...ref.context, revision: ref.revision ?? ref.context.revision } }
+        const oldScope = scopes.findIndex((entry) => entry.id === ref.id)
+        if (oldScope >= 0) scopes.splice(oldScope, 1)
+        scopes.push(scope)
+      } else resultCache.set(ref.resultId, { result: { resultId: ref.resultId, columns: ref.columns, rows: ref.rows, sources: ref.sources, scope: '用户选中的图表数据' } })
+    }
+    return JSON.stringify({ workbooks: summaries, references: next })
+  }
+  return { tools, promptContext, addReferences }
 }

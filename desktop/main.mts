@@ -358,10 +358,10 @@ if (!app.requestSingleInstanceLock()) {
           : { id: randomUUID(), action, conversationId: target })
       })
     }
-    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown) => {
+    ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown, references: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
-        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message) })
+        message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message), references: chatSendOptionsSchema.parse({ references }).references })
     })
     ipcMain.handle('chat:channelResponse', (event, input: unknown) => {
       senderWindow(event)

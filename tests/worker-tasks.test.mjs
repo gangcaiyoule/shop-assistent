@@ -15,7 +15,7 @@ const oldRevision = 'a'.repeat(64), newRevision = 'b'.repeat(64)
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done }); return { promise, resolve } }
 async function flushMicrotasks() { for (let count = 0; count < 100; count += 1) await Promise.resolve() }
 
-async function fixture(t, { blockTaskValidation = false, notificationError } = {}) {
+async function fixture(t, { blockTaskValidation = false, notificationError, agentGate } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-worker-tasks-'))
   const profile = join(directory, 'profile'), workspace = join(profile, 'workspace')
   await mkdir(workspace, { recursive: true })
@@ -57,6 +57,12 @@ async function fixture(t, { blockTaskValidation = false, notificationError } = {
     './agent.mjs': { async runAgent(options) {
       agentCalls.push({ ...options, savingAtStart: saving })
       options.controller.signal.throwIfAborted()
+      if (agentGate) {
+        options.emit({ type: 'assistant_delta', text: '正在搜索原料行情。' })
+        options.emit({ type: 'tool_start', call_id: 'search', tool: 'WebSearch', input: { query: '咖啡豆价格' } })
+        await agentGate
+        options.emit({ type: 'tool_result', call_id: 'search', tool: 'WebSearch', input: {}, result: '公开报价', ok: true })
+      }
       options.emit({ type: 'assistant_delta', text: '检查完成。' })
       return `task-sdk-${agentCalls.length}`
     } },
@@ -198,4 +204,26 @@ test('worker records desktop notification acknowledgement and failure without ch
       assert.equal(h.notifications[0].notification.taskId, task.id)
     })
   }
+})
+
+
+test('worker forwards real-time task events and keeps unreferenced market research out of local files', async (t) => {
+  const gate = deferred()
+  t.after(() => gate.resolve())
+  const h = await fixture(t, { agentGate: gate.promise })
+  const task = await h.task({ method: 'save', input: { ...h.taskInput, title: '调研原料价格', prompt: '去调研一下我们咖啡店原料价格是否有变化，有什么应对策略', references: [] } })
+  const run = await h.task({ method: 'runNow', id: task.id })
+  const progress = await h.waitRun(run.id, (run) => run.status === 'running' && run.tools.length > 0)
+  assert.match(progress.output, /正在搜索/)
+  assert.equal(progress.tools[0].result, undefined)
+  assert.deepEqual(progress.parts.map((part) => part.type), ['text', 'tool'])
+  assert.equal(h.agentCalls[0].researchOnly, true)
+  assert.ok(!h.agentCalls[0].message.includes(h.workspace))
+  assert.deepEqual(h.agentCalls[0].workbookIds, [])
+  assert.match((await h.task({ method: 'runs' }))[0].output, /正在搜索/)
+  gate.resolve()
+  const final = await h.waitRun(run.id)
+  assert.equal(final.status, 'succeeded')
+  assert.deepEqual(final.parts.map((part) => part.type), ['text', 'tool', 'text'])
+  assert.equal(final.tools[0].ok, true)
 })

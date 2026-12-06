@@ -169,17 +169,17 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     try { await api.cancel(run.id) } catch (error) { setActionError(failure(error, '无法停止回复')) }
   }
 
-  async function steer(text: string) {
+  async function steer(text: string, references?: ChatSendOptions['references']) {
     const run = currentRun()
     const version = viewVersion.current
     if (!text.trim() || run?.steeringBusy) return false
     setActionError(null)
     try {
       if (!run) {
-        return await new Promise<boolean>(resolve => { void send(text, undefined, undefined, undefined, resolve) })
+        return await new Promise<boolean>(resolve => { void send(text, undefined, { references }, undefined, resolve) })
       }
       run.steeringBusy = true
-      await api.steer(run.id, crypto.randomUUID(), text)
+      await api.steer(run.id, crypto.randomUUID(), text, references)
       return true
     } catch (error) {
       if (version === viewVersion.current) setActionError(failure(error, '引导消息未发送，请重试。'))
