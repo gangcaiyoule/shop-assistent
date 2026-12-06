@@ -19,3 +19,15 @@ reduced motion, and leaving home stop it. No video decoder is used at
 runtime; image or Canvas failure leaves the static homepage usable.
 
 Validate with `npm run desktop:build` and `node tests/home-wordmark-ui-smoke.mjs`.
+
+## Thinking and tool execution
+
+The same preparation script also exports `lantern-handwriting-running.png`, a
+transparent animated PNG. Small `LanternMark` indicators use its alpha as a
+CSS mask so the continuous handwriting inherits the surrounding status color.
+One cycle writes for about 4.3 seconds, holds for 0.6 seconds, fades, and repeats.
+There is no React animation loop. Reduced motion, forced colors, or unsupported
+CSS masks select the existing static wordmark. Browser image caching owns the
+animation clock, so mounting another indicator need not restart at frame one.
+
+Validate with `node tests/thinking-handwriting-ui-smoke.mjs` after building.

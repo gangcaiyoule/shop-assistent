@@ -1,49 +1,25 @@
-/*
- * 标志的工作态：一条柔边挡板从 wordmark 上滑走，字像被写出来一样从左到右显形。
- *
- * 挡板用不透明色块而不是 CSS mask：位移是纯 transform，走合成层，这一行永远
- * 不重绘。代价是要求背后是不透明底色，两处调用（消息流、工具行）都在
- * --background 上。将来若放到灰底或图上，要退回 mask-image。
- */
 .lantern-mark {
   position: relative;
   display: inline-flex;
   flex: none;
-  overflow: hidden;
-  /* 560ms 写完，停到 2.7s，最后 300ms 淡掉，下一轮从零开始。 */
-  animation: lantern-mark-hold 3s cubic-bezier(.25, 1, .5, 1) infinite;
+  aspect-ratio: 240 / 86;
 }
-
 .lantern-mark > img {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
 }
-
-.lantern-mark::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -5px;
-  width: calc(100% + 5px);
-  /* 左端透明、5px 处实心：挡板前沿是软的，露出来的是墨迹而不是被擦掉。 */
-  background: linear-gradient(to right, transparent 0, var(--background) 5px);
-  animation: lantern-mark-wipe 3s cubic-bezier(.45, .05, .3, 1) infinite;
-}
-
-@keyframes lantern-mark-wipe {
-  0%    { transform: translateX(0); }
-  18.7% { transform: translateX(100%); }
-  100%  { transform: translateX(100%); }
-}
-
-@keyframes lantern-mark-hold {
-  0%, 90% { opacity: 1; }
-  100%    { opacity: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lantern-mark { animation: none; }
-  .lantern-mark::after { display: none; }
+.lantern-mark-writing { display: none; }
+@supports (mask-image: url('')) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .lantern-mark > img { visibility: hidden; }
+    .lantern-mark-writing {
+      display: block;
+      position: absolute;
+      inset: 0;
+      background: currentColor;
+      mask: url('../../assets/lantern-handwriting-running.png') center / 100% 100% no-repeat;
+    }
+  }
 }
