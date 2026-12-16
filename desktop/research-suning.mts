@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core'
 import type { ResearchInput, ResearchItem, ResearchSourceResult } from './research-contract.js'
 import type { ResearchBrowserRuntime } from './research-playwright.mjs'
 import { ResearchError } from './research-runtime.mjs'
+import type { TarsPageRunner } from './research-tars-contract.js'
 
 export function suningProductUrl(target: string) {
   let url: URL
@@ -134,7 +135,7 @@ async function reviewCandidates(page: Page) {
 }
 
 export async function researchSuning(input: ResearchInput, options: {
-  browser: ResearchBrowserRuntime; signal: AbortSignal; target?: string; ref: (url: string) => string; decide?: SuningDecide
+  browser: ResearchBrowserRuntime; signal: AbortSignal; target?: string; ref: (url: string) => string; decide?: SuningDecide; tars?: TarsPageRunner
   timeoutMs?: number; settleMs?: number
 }): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
   if (!['search', 'read', 'comments'].includes(input.action)) throw new ResearchError('BAD_INPUT', '苏宁调研动作无效。')
@@ -188,7 +189,18 @@ export async function researchSuning(input: ResearchInput, options: {
       }
       let data = await snapshot()
       validate(data)
-      if (action === 'comments') {
+      if (options.tars) {
+        await options.tars({ page, source: 'suning', input, signal, observe: async () => {
+          const next = await snapshot()
+          validate(next)
+          const count = action === 'comments' ? next.comments.length : next.products.length
+          const confirmedEmpty = next.emptyConfirmed && (action !== 'comments' || (reviewStatus !== undefined && reviewStatus >= 200 && reviewStatus < 300))
+          return { count, ready: action === 'read' ? next.loaded : count >= limit, empty: confirmedEmpty }
+        } })
+        data = await snapshot()
+        validate(data)
+      }
+      if (action === 'comments' && !options.tars) {
         const attempted = new Set<string>()
         for (let step = 0; step < 4; step++) {
           signal.throwIfAborted()
@@ -251,6 +263,7 @@ export async function researchSuning(input: ResearchInput, options: {
       if (action !== 'comments' && items.some((item) => !item.price)) warnings.push('部分商品未读到展示价格，已留空。')
       if (action !== 'comments' && items.some((item) => !item.shop)) warnings.push('部分商品未读到店铺，已留空。')
       if (limit < requestedLimit) warnings.push('本次最多返回 ' + limit + ' 条，请求数量为 ' + requestedLimit + ' 条。')
+      if (options.tars && action !== 'read' && items.length < limit) warnings.push('浏览器执行结束，实际取得 ' + items.length + ' 条，请求 ' + requestedLimit + ' 条；数量不足不代表平台没有更多资料。')
       if (items.some((item) => item.truncated)) warnings.push('部分评价超过 2000 字，已标记截断。')
       return { items, scope: action === 'search' ? 'search_results' : action === 'read' ? 'product_details' : 'loaded_comments',
         completeness: 'partial', requestedLimit: action === 'read' ? undefined : requestedLimit, returnedCount: items.length, warnings,

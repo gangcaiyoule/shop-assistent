@@ -27,7 +27,8 @@
     "test:xianyu-store:ui": "npm run desktop:build && node tests/gudong-desktop-smoke.mjs",
     "xhs:install": "tsc -p desktop/tsconfig.json && node scripts/install-xhs.mjs",
     "test:xhs": "tsc -p desktop/tsconfig.json && node --test tests/xiaohongshu.test.mjs",
-    "test:xhs:smoke": "tsc -p desktop/tsconfig.json && node scripts/xhs-smoke.mjs"
+    "test:xhs:smoke": "tsc -p desktop/tsconfig.json && node scripts/xhs-smoke.mjs",
+    "test:tars": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/research-tars.test.mjs"
   },
   "keywords": [],
   "author": "",
@@ -35,6 +36,8 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.318",
     "@jackwener/opencli": "2.0.3",
+    "@tarko/agent": "0.3.1",
+    "@tarko/model-provider": "0.3.1",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",
     "playwright-core": "1.65.1",

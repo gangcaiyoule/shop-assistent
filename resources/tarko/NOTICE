@@ -1,0 +1,8 @@
+Agent TARS / Tarko
+Copyright (c) 2025 Bytedance, Inc. and its affiliates.
+Licensed under the Apache License, Version 2.0.
+Upstream: https://github.com/bytedance/UI-TARS-desktop
+
+This distribution uses unmodified published @tarko/agent@0.3.1 and
+@tarko/model-provider@0.3.1 with the dependencies locked in package-lock.json.
+Lantern's Playwright adapter is separately implemented in desktop/research-tars-*.

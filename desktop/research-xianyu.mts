@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ResearchInput, ResearchItem, ResearchSourceResult } from './research-contract.js'
 import type { ResearchBrowserRuntime } from './research-playwright.mjs'
 import { ResearchError } from './research-runtime.mjs'
+import type { TarsPageRunner } from './research-tars-contract.js'
 
 export function xianyuProductUrl(target: string): string {
   let url: URL
@@ -113,7 +114,7 @@ export function collectXianyuPage(task: 'search' | 'read', expected: string, lim
 }
 
 export async function researchXianyu(input: ResearchInput, options: {
-  browser: ResearchBrowserRuntime; signal: AbortSignal; target?: string; ref: (url: string) => string; decide?: XianyuDecide
+  browser: ResearchBrowserRuntime; signal: AbortSignal; target?: string; ref: (url: string) => string; decide?: XianyuDecide; tars?: TarsPageRunner
   timeoutMs?: number; settleMs?: number
 }): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
   if (input.kind !== 'product' || !['search', 'read'].includes(input.action)) throw new ResearchError('UNSUPPORTED', '闲鱼仅支持商品搜索和详情。')
@@ -158,10 +159,21 @@ export async function researchXianyu(input: ResearchInput, options: {
         return data
       }
       let data = await settle()
-      let searchSubmitted = task === 'read'
       const products = new Map<string, z.infer<typeof productSchema>>()
+      if (options.tars) {
+        await options.tars({ page, source: 'xianyu', input, signal, observe: async () => {
+          const next = await observe()
+          for (const row of next.products) products.set(row.id, row)
+          const ready = task === 'read'
+            ? products.size > 0 && !next.candidates.some(candidate => candidate.action === 'expand')
+            : products.size >= limit
+          return { count: products.size, ready, empty: next.emptyConfirmed }
+        } })
+        data = await observe()
+      }
+      let searchSubmitted = task === 'read' || (!!options.tars && new URL(page.url()).pathname === '/search' && new URL(page.url()).searchParams.get('q') === expected)
       const attempted = new Set<string>()
-      for (let step = 0; step < 5; step++) {
+      for (let step = 0; !options.tars && step < 5; step++) {
         for (const row of data.products) products.set(row.id, row)
         if (data.emptyConfirmed || (products.size >= limit && searchSubmitted)) break
         const candidates = data.candidates.filter(c => c.action === 'scroll' || !attempted.has(c.action + ':' + c.id))
@@ -204,6 +216,7 @@ export async function researchXianyu(input: ResearchInput, options: {
       const warnings = ['闲鱼标价不代表成交价或完整设备价格，需核对型号、成色、配件、定金、运费和自提条件；想要数不代表销量。', '仅采集网页文字和已加载商品，不包含图片理解、卖家信用评价或留言。']
       if (items.some(row => !row.price)) warnings.push('部分商品未读到明确标价，已留空。')
       if (requestedLimit > limit) warnings.push('本次最多返回 ' + limit + ' 条商品。')
+      if (options.tars && task === 'search' && items.length < limit) warnings.push('浏览器执行结束，实际取得 ' + items.length + ' 条，请求 ' + requestedLimit + ' 条；数量不足不代表平台没有更多商品。')
       return { items, scope: task === 'search' ? 'search_results' : 'product_details', completeness: 'partial', requestedLimit: task === 'search' ? requestedLimit : undefined, returnedCount: items.length, warnings }
     })
   } catch (error) {

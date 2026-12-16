@@ -15,6 +15,7 @@ import { suningProductUrl, researchSuning, type SuningDecide } from './research-
 import { xianyuProductUrl, researchXianyu, type XianyuDecide } from './research-xianyu.mjs'
 import { createXhsRuntime, XHS_PROFILE, type XhsRuntime } from './xiaohongshu-runtime.mjs'
 import { researchXiaohongshu } from './research-xiaohongshu.mjs'
+import type { TarsPageRunner } from './research-tars-contract.js'
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const valueText = (value: unknown, limit = 1000) => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, limit) : ''
@@ -338,7 +339,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     nextJdRequest = now() + (options.searchInterval ?? 10_000)
     return researchJd(input, { run: (args, opts) => run(args, { ...opts, source: 'jd' }), profileId: binding, signal, target, ref: (url) => ref('jd', url, 'product') })
   }
-  async function suning(input: ResearchInput, signal: AbortSignal, decide?: SuningDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function suning(input: ResearchInput, signal: AbortSignal, decide?: SuningDecide, tars?: TarsPageRunner): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '苏宁渠道支持商品搜索、详情和网页评价样本。')
     if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '苏宁当前不支持排序、发布日期或回复筛选。')
     if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
@@ -350,9 +351,9 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先在调研渠道打开苏宁，由本人登录后重试。')
     await delay(Math.max(0, nextSuningRequest - now()), undefined, { signal })
     nextSuningRequest = now() + (options.searchInterval ?? 10_000)
-    return researchSuning(input, { browser, signal, target, decide, ref: (url) => ref('suning', url, 'product') })
+    return researchSuning(input, { browser, signal, target, decide, tars, ref: (url) => ref('suning', url, 'product') })
   }
-  async function xianyu(input: ResearchInput, signal: AbortSignal, decide?: XianyuDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function xianyu(input: ResearchInput, signal: AbortSignal, decide?: XianyuDecide, tars?: TarsPageRunner): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product' || input.action === 'comments') throw new ResearchError('UNSUPPORTED', '闲鱼当前支持商品搜索和详情，尚不支持评价或留言。')
     if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '闲鱼当前不支持排序、日期或回复筛选。')
     if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
@@ -369,7 +370,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请在调研渠道打开闲鱼，由本人登录后重试。')
     await delay(Math.max(0, nextXianyuRequest - now()), undefined, { signal })
     nextXianyuRequest = now() + (options.searchInterval ?? 10_000)
-    return researchXianyu(input, { browser: xianyuBrowser, signal, target, decide, ref: (url) => ref('xianyu', url, 'product') })
+    return researchXianyu(input, { browser: xianyuBrowser, signal, target, decide, tars, ref: (url) => ref('xianyu', url, 'product') })
   }
   async function bilibili(input: ResearchInput, signal: AbortSignal) {
     if (input.kind !== 'video') throw new ResearchError('UNSUPPORTED', 'B站支持视频搜索、详情、评论和字幕，请使用 kind=video。')
@@ -383,7 +384,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     nextBilibiliRequest = now() + (options.searchInterval ?? 10_000)
     return researchBilibili(input, { run, profileId: channel.profileId!, signal, target, ref: (url) => ref('bilibili', url, 'video') })
   }
-  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide): Promise<ResearchResult> {
+  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide, tars?: TarsPageRunner): Promise<ResearchResult> {
     const input = researchInputSchema.parse(value)
     await load()
     if (input.action === 'sources') return { action: input.action, status: 'success', sourceResults: [], channels: channels() }
@@ -416,7 +417,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
           if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning' && source !== 'xianyu' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
           if (input.action === 'subtitle' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', '字幕动作当前仅支持B站。')
           if (source !== 'bilibili' && (input.page !== undefined || input.language !== undefined || input.parentCommentId !== undefined || input.subtitleOffset !== undefined)) throw new ResearchError('BAD_INPUT', '分P、字幕语言和父评论参数仅用于B站。')
-          const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
+          const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide, tars) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide, tars) : xiaohongshu(input, signal))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
           await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })

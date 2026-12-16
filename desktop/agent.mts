@@ -17,6 +17,7 @@ import type { ChatEvent, Turn } from './protocol.js'
 import type { ContextReference } from './context-contract.js'
 import type { ResolvedAttachment } from './attachment-store.mjs'
 import { createSuningDecider, createXianyuDecider } from './research-browser-agent.mjs'
+import { createTarsPageRunner } from './research-tars-runtime.mjs'
 import { XHS_AGENT_TOOLS, XHS_WRITE_TOOLS } from './xiaohongshu-runtime.mjs'
 
 const chatPrompt = [
@@ -111,8 +112,12 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     authorizedIds.splice(0, authorizedIds.length, ...ids)
     return context
   }
+  const tarsEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
+  const tars = research && tarsEnv.SHOP_RESEARCH_TARS === '1'
+    ? createTarsPageRunner({ env: tarsEnv, emit, maxSteps: Number(tarsEnv.SHOP_RESEARCH_TARS_MAX_STEPS) || 8 })
+    : undefined
   const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...extraTools,
-    ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, createSuningDecider({ workspace, configDir, env }), createXianyuDecider({ workspace, configDir, env }))] : [])]
+    ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, createSuningDecider({ workspace, configDir, env }), createXianyuDecider({ workspace, configDir, env }), tars)] : [])]
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
   const xhs = !researchOnly && webEnabled && research ? await research.xhs.agentConfig() : undefined
   const current = [

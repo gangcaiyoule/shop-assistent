@@ -16,6 +16,8 @@ files:
 extraResources:
   - from: resources/xiaohongshu
     to: xiaohongshu
+  - from: resources/tarko
+    to: tarko
 win:
   target: nsis
   signAndEditExecutable: false

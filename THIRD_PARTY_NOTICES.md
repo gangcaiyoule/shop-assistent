@@ -16,3 +16,11 @@ Node.js is installed separately from the npm registry. Its license and notices a
 ## Chart.js 4.5.1
 
 `integrations/gudong/assets/chart.umd.js` is the unmodified UMD build from the npm `chart.js@4.5.1` package, licensed under MIT. Its full license is retained in `integrations/gudong/assets/chart.LICENSE.md`. The desktop host serves this copy in place of upstream's unversioned blocking CDN script so the workbench can load without CDN access.
+
+## Agent TARS / Tarko 0.3.1
+
+- Upstream: https://github.com/bytedance/UI-TARS-desktop/tree/main/multimodal/tarko
+- Reused module: `@tarko/agent@0.3.1`, the multimodal agent loop inherited by Agent TARS through `MCPAgent`. Related `@tarko/*` dependency versions and registry integrity hashes are pinned in `package-lock.json`.
+- Copyright (c) 2025 Bytedance, Inc. and its affiliates. SPDX-License-Identifier: Apache-2.0, as declared in the published module sources.
+- Lantern uses the published package without modifying it. `desktop/research-tars-*` implements Lantern's own Playwright page adapter and restricted research tools. It does not bundle the complete Agent TARS application or reuse its Puppeteer browser operator.
+- The published package's original source copyright and SPDX headers remain in the installed dependency and packaged application. Apache-2.0 text is retained in `resources/tarko/LICENSE` and attribution in `resources/tarko/NOTICE`.
