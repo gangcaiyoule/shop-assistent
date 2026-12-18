@@ -7,6 +7,12 @@ import type { ChatEvent } from './protocol.js'
 import type { XianyuDecide } from './research-xianyu.mjs'
 import type { SuningDecide } from './research-suning.mjs'
 
+export type ResearchChildAgentRunner = (input: {
+  task: ResearchTask
+  signal: AbortSignal
+  emit: (event: ChatEvent) => void
+}) => Promise<ResearchResult>
+
 const WORKER_TIMEOUT_MS = 90_000
 
 function resultError(result: ResearchResult) {
@@ -29,7 +35,7 @@ function taskResult(task: ResearchTask, result: ResearchResult, startedAt: numbe
   }
 }
 
-async function runWorker(task: ResearchTask, service: ResearchService, parentSignal: AbortSignal, emit: (event: ChatEvent) => void, webEnabled: boolean, decide?: SuningDecide, xianyuDecide?: XianyuDecide): Promise<ResearchTaskResult> {
+async function runWorker(task: ResearchTask, service: ResearchService, parentSignal: AbortSignal, emit: (event: ChatEvent) => void, webEnabled: boolean, decide?: SuningDecide, xianyuDecide?: XianyuDecide, childAgent?: ResearchChildAgentRunner): Promise<ResearchTaskResult> {
   const startedAt = Date.now()
   const call_id = randomUUID()
   const controller = new AbortController()
@@ -40,7 +46,17 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
   emit({ type: 'research_task_start', taskId: task.id, role: task.role, source: task.source, objective: task.objective, status: 'running', startedAt: new Date(startedAt).toISOString() })
   emit({ type: 'tool_start', tool: 'research', call_id, input: task.input, researchTaskId: task.id, agentRole: task.role })
   try {
-    const result = await service.execute(task.input, controller.signal, webEnabled, decide, xianyuDecide)
+    const result = await (childAgent
+      ? childAgent({ task, signal: controller.signal, emit: (event) => {
+          if (event.type === 'tool_start' || event.type === 'tool_result') {
+            emit({ ...event, researchTaskId: task.id, agentRole: task.role })
+          } else if (event.type === 'tool_progress') {
+            emit(event)
+          } else if (event.type === 'channel_recovery' || event.type === 'research_task_start' || event.type === 'research_task_result') {
+            emit(event)
+          }
+        } })
+      : service.execute(task.input, controller.signal, webEnabled, decide, xianyuDecide))
     const finishedAt = Date.now()
     const output = taskResult(task, result, startedAt, finishedAt)
     emit({ type: 'research_task_result', taskId: task.id, role: task.role, source: task.source, objective: task.objective, status: output.status, startedAt: output.startedAt, finishedAt: output.finishedAt })
@@ -64,8 +80,8 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
   }
 }
 
-export function createResearchOrchestratorTool(service: ResearchService, signal: AbortSignal, emit: (event: ChatEvent) => void, webEnabled: boolean, decide?: SuningDecide, xianyuDecide?: XianyuDecide) {
-  return tool('research_orchestrator', '将两个到六个相互独立的只读市场调研任务并行执行，并返回结构化 ResearchBundle。每个任务必须指定唯一 id、角色、渠道和完整 research 输入。只用于多渠道调研，不用于发布、评论回复或闲鱼托管写入。', researchOrchestratorInputSchema.shape, async (raw) => {
+export function createResearchOrchestratorTool(service: ResearchService, signal: AbortSignal, emit: (event: ChatEvent) => void, webEnabled: boolean, decide?: SuningDecide, xianyuDecide?: XianyuDecide, childAgent?: ResearchChildAgentRunner) {
+  return tool('research_orchestrator', '自动创建两个到六个独立的只读研究子 Agent，并行执行后返回结构化 ResearchBundle。每个任务必须指定唯一 id、角色、渠道和完整 research 输入。只用于多渠道或多主题调研，不用于发布、评论回复或闲鱼托管写入。', researchOrchestratorInputSchema.shape, async (raw) => {
     const call_id = randomUUID()
     emit({ type: 'tool_start', tool: 'research_orchestrator', call_id, input: raw })
     try {
@@ -79,7 +95,7 @@ export function createResearchOrchestratorTool(service: ResearchService, signal:
         return { ...entry, source: entry.source as ResearchTask['source'], input }
       })
       const startedAt = Date.now()
-      const results = await Promise.all(tasks.map((task) => runWorker(task, service, signal, emit, webEnabled, decide, xianyuDecide)))
+      const results = await Promise.all(tasks.map((task) => runWorker(task, service, signal, emit, webEnabled, decide, xianyuDecide, childAgent)))
       const finishedAt = Date.now()
       const bundle: ResearchBundle = {
         tasks: results, completed: results.filter((result) => result.status === 'succeeded').length,
