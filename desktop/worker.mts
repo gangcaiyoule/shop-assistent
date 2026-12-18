@@ -23,7 +23,7 @@ import { createResearchService } from './research-service.mjs'
 import { createResearchPlaywright } from './research-playwright.mjs'
 import { createGudongRuntime } from './gudong-runtime.mjs'
 import { researchCommandSchema } from './research-contract.js'
-import type { TaskCommand, TaskDefinition, TaskInput, TaskRun } from './task-contract.js'
+import type { TaskCommand, TaskDefinition, TaskInput, TaskNotification, TaskRun } from './task-contract.js'
 import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
 
 const parent = process.parentPort
@@ -91,8 +91,13 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
     reply({ notificationId, notification: {
       title: `${task.title} · ${run.status === 'succeeded' ? '已完成' : '执行失败'}`,
       body: (run.error || run.output || '执行记录已更新。').replace(/[#*`]/g, '').slice(0, 180),
-      taskId: task.id, runId: run.id,
-    } })
+      taskId: task.id,
+      runId: run.id,
+      status: run.status,
+      output: run.output,
+      error: run.error,
+      artifacts: run.artifacts?.map(({ id, name, kind }) => ({ id, name, kind })),
+    } satisfies TaskNotification })
   })
 }
 

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ChatEvent, DesktopAPI } from './protocol.js'
 import type { TaskEvent } from './task-contract.js'
+import type { FeishuSaveInput, FeishuStatus } from './feishu/contract.js'
 
 const api: DesktopAPI = {
   frame: {
@@ -81,6 +82,17 @@ const api: DesktopAPI = {
       const receive = (_event: Electron.IpcRendererEvent, event: TaskEvent) => listener(event)
       ipcRenderer.on('task:event', receive)
       return () => ipcRenderer.removeListener('task:event', receive)
+    },
+  },
+  feishu: {
+    status: () => ipcRenderer.invoke('feishu:request', { method: 'status' }),
+    save: (input: FeishuSaveInput) => ipcRenderer.invoke('feishu:request', { method: 'save', input }),
+    approve: (openId: string) => ipcRenderer.invoke('feishu:request', { method: 'approve', openId }),
+    dismiss: (openId: string) => ipcRenderer.invoke('feishu:request', { method: 'dismiss', openId }),
+    onState(listener) {
+      const receive = (_event: Electron.IpcRendererEvent, status: FeishuStatus) => listener(status)
+      ipcRenderer.on('feishu:state', receive)
+      return () => ipcRenderer.removeListener('feishu:state', receive)
     },
   },
 }

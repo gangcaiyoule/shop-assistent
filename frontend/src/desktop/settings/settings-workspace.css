@@ -1,0 +1,60 @@
+.dianzhi-settings-workspace { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; min-width: 0; background: var(--background); color: var(--foreground); }
+.dianzhi-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 10px 28px; border-bottom: 1px solid var(--border); font-size: 15px; font-weight: 600; }
+.dianzhi-settings-header > span { display: flex; align-items: center; gap: 9px; }
+.dianzhi-settings-header > span svg { width: 18px; height: 18px; color: var(--ink-soft); }
+.dianzhi-settings-header-actions { display: flex; align-items: center; gap: 8px; }
+.dianzhi-settings-scroll { flex: 1; min-height: 0; min-width: 0; overflow: auto; container: settings-content / inline-size; }
+.dianzhi-settings-content { display: flex; flex-direction: column; gap: 22px; min-width: 0; width: min(100%, 820px); margin: 0 auto; padding: 30px 32px 44px; }
+.dianzhi-settings-heading h1 { margin: 0; font-size: 23px; font-weight: 700; letter-spacing: -.025em; line-height: 1.35; }
+.dianzhi-settings-heading p { margin-top: 7px; color: var(--muted-foreground); font-size: 13px; line-height: 1.65; }
+
+.dianzhi-settings-section { display: flex; flex-direction: column; gap: 18px; min-width: 0; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius); }
+.dianzhi-settings-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; min-width: 0; }
+.dianzhi-settings-section-head h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.dianzhi-settings-section-head p { margin-top: 6px; max-width: 62ch; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.65; }
+.dianzhi-settings-section-head > div { min-width: 0; }
+
+.dianzhi-settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; background: var(--secondary); border-radius: 8px; }
+.dianzhi-settings-toggle strong { font-size: 13.5px; font-weight: 600; }
+.dianzhi-settings-toggle p { margin-top: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
+
+.dianzhi-settings-fields { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.dianzhi-settings-fields [data-slot="field-description"] { font-size: 12px; line-height: 1.65; }
+.dianzhi-settings-fields [data-slot="field"] { min-width: 0; }
+
+.dianzhi-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.dianzhi-settings-label { color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+.dianzhi-settings-pending ul { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.dianzhi-settings-pending li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; }
+.dianzhi-settings-pending li > div:first-child { min-width: 0; }
+.dianzhi-settings-pending code, .dianzhi-settings-people code { font-size: 12px; overflow-wrap: anywhere; }
+.dianzhi-settings-pending p { margin-top: 5px; color: var(--muted-foreground); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.dianzhi-settings-row-actions { display: flex; flex: none; gap: 6px; }
+
+.dianzhi-settings-people { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.dianzhi-settings-people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 8px 12px; background: var(--secondary); border-radius: 6px; }
+.dianzhi-settings-people code { min-width: 0; }
+.dianzhi-settings-empty { color: var(--muted-foreground); font-size: 12.5px; line-height: 1.7; }
+
+.dianzhi-settings-steps { display: flex; flex-direction: column; gap: 14px; margin: 0; padding-left: 18px; }
+.dianzhi-settings-steps li { padding-left: 2px; font-size: 13px; line-height: 1.7; }
+.dianzhi-settings-steps strong { font-weight: 600; }
+.dianzhi-settings-steps p { margin-top: 3px; color: var(--muted-foreground); font-size: 12.5px; }
+.dianzhi-settings-steps a { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; color: var(--brand-accent); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
+.dianzhi-settings-steps a svg { width: 14px; height: 14px; }
+
+.dianzhi-settings-note { display: flex; align-items: flex-start; gap: 8px; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.7; }
+.dianzhi-settings-note svg { width: 15px; height: 15px; margin-top: 2px; flex: none; }
+
+@container settings-content (max-width: 640px) {
+  .dianzhi-settings-content { padding: 24px 18px 34px; gap: 18px; }
+  .dianzhi-settings-heading h1 { font-size: 21px; }
+  .dianzhi-settings-section { padding: 18px 16px; }
+  .dianzhi-settings-toggle { align-items: flex-start; }
+  .dianzhi-settings-pending li { flex-direction: column; align-items: stretch; }
+  .dianzhi-settings-row-actions { justify-content: flex-end; }
+}
+
+@media (max-width: 640px) {
+  .dianzhi-settings-header { padding-inline: 18px; }
+}

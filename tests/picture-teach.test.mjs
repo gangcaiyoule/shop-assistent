@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import ts from 'typescript'
 
-const source = await readFile(new URL('../frontend/src/components/workspace/picture-teach-model.ts', import.meta.url), 'utf8')
+const source = await readFile(new URL('../desktop/picture-parts.ts', import.meta.url), 'utf8')
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const { splitPictureParts } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
 
