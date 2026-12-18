@@ -69,6 +69,7 @@ async function fixture(t) {
 }
 
 const texts = (calls) => calls.replies.filter((reply) => reply.content.kind === 'text').map((reply) => reply.content.text)
+const rendered = (calls) => calls.replies.map((reply) => reply.content.kind === 'card' ? JSON.stringify(reply.content.card) : reply.content.text).join('\n')
 
 test('starts disabled and connects after a valid save', async (t) => {
   const { channel, calls } = await fixture(t)
@@ -112,7 +113,11 @@ test('authorized messages run through the shared chat pipeline once', async (t) 
   await flush()
   assert.equal(calls.chats.length, 1)
   assert.equal(calls.chats[0].text, '本周销量为什么下降')
-  assert.match(texts(calls).at(-1) ?? '', /收到：本周销量为什么下降/)
+  assert.match(rendered(calls), /收到：本周销量为什么下降/)
+  const answer = calls.replies.filter((reply) => reply.content.kind === 'card').at(-1)
+  assert.equal(answer.content.card.schema, '2.0')
+  assert.equal(answer.content.card.body.elements[0].tag, 'markdown')
+  assert.match(answer.content.card.body.elements[0].content, /^收到：/)
 
   // Feishu retries a push when the first attempt times out; the message id must be deduplicated.
   emit(event)
@@ -162,6 +167,7 @@ test('scheduled task reports go to the last chat and fall back to text', async (
   assert.equal(card.delivered, true)
   assert.equal(calls.sends.at(-1).chatId, CHAT)
   assert.equal(calls.sends.at(-1).content.kind, 'card')
+  assert.equal(calls.sends.at(-1).content.card.schema, '2.0')
   assert.match(JSON.stringify(calls.sends.at(-1).content.card), /日报\.xlsx/)
 
   setFailCard(true)

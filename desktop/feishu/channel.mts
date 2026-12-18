@@ -4,7 +4,7 @@ import type { FeishuConnectionState, FeishuPendingRequest, FeishuSaveInput, Feis
 import { FeishuConfigStore, appIdPattern, defaultFeishuConfig, openIdPattern, type StoredFeishuConfig } from './config.mjs'
 import { parseInbound, type FeishuInbound } from './inbound.mjs'
 import { helpText, parseCommand, resolveTask, taskListText } from './commands.mjs'
-import { chunkText, errorText, taskCard, taskText } from './format.mjs'
+import { answerCard, chunkText, errorText, taskCard, taskText } from './format.mjs'
 import type { FeishuTransport } from './transport.mjs'
 
 export type FeishuNotifyResult = { delivered: boolean; skipped?: boolean; error?: string }
@@ -295,7 +295,7 @@ export class FeishuChannel {
       const result = this.answers.get(runId)
       const parts = [result?.text.trim() ?? '']
       if (result?.artifacts.length) parts.push(`生成文件：${result.artifacts.join('、')}（可在桌面端查看）`)
-      await this.replyLong(inbound.messageId, parts.filter(Boolean).join('\n\n') || '已完成，但没有生成文字结果。')
+      await this.replyAnswer(inbound.messageId, parts.filter(Boolean).join('\n\n') || '已完成，但没有生成文字结果。')
     } catch (error) {
       await this.safeReply(inbound.messageId, `这次没能完成：${errorText(error)}`)
     } finally {
@@ -328,6 +328,17 @@ export class FeishuChannel {
     const transport = this.transport
     if (!transport) return
     await transport.reply(messageId, { kind: 'text', text })
+  }
+
+  /** Answers go out as Markdown cards so headings and tables survive Feishu. */
+  private async replyAnswer(messageId: string, text: string): Promise<void> {
+    const chunks = chunkText(text, 6000)
+    if (!chunks.length) { await this.safeReply(messageId, '已完成。'); return }
+    for (const [index, chunk] of chunks.entries()) {
+      const body = chunks.length > 1 ? `（${index + 1}/${chunks.length}）\n\n${chunk}` : chunk
+      try { await this.transport?.reply(messageId, { kind: 'card', card: answerCard(body) }) }
+      catch { await this.safeReply(messageId, body) }
+    }
   }
 
   private async safeReply(messageId: string, text: string): Promise<void> {

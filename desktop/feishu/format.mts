@@ -34,21 +34,27 @@ export function errorText(error: unknown): string {
   return '飞书接口调用失败。'
 }
 
+/**
+ * Plain text messages render Markdown literally. A JSON 2.0 card renders headings,
+ * tables, lists and code blocks natively, which is what the agent's answers rely on.
+ */
+export function answerCard(text: string): unknown {
+  return {
+    schema: '2.0',
+    body: { elements: [{ tag: 'markdown', content: text }] },
+  }
+}
+
 export function taskCard(input: TaskNotification): unknown {
   const succeeded = input.status === 'succeeded'
   const body = (input.output || input.error || input.body || '').trim()
-  const trimmed = body.length > 3000 ? `${body.slice(0, 3000)}\n…\n（内容较长，完整结果见桌面端执行记录）` : body
-  const elements: unknown[] = []
-  if (trimmed) elements.push({ tag: 'div', text: { tag: 'lark_md', content: trimmed } })
-  if (input.artifacts?.length) {
-    elements.push({ tag: 'div', text: { tag: 'lark_md', content: `生成文件：${input.artifacts.map((artifact) => artifact.name).join('、')}` } })
-  }
-  elements.push({ tag: 'hr' })
-  elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: `店知 · ${succeeded ? '任务完成' : '任务未完成'}` }] })
+  const trimmed = body.length > 5000 ? `${body.slice(0, 5000)}\n…\n（内容较长，完整结果见桌面端执行记录）` : body
+  const content = [trimmed, input.artifacts?.length ? `生成文件：${input.artifacts.map((artifact) => artifact.name).join('、')}` : '']
+    .filter(Boolean).join('\n\n')
   return {
-    config: { wide_screen_mode: true },
+    schema: '2.0',
     header: { template: succeeded ? 'green' : 'red', title: { tag: 'plain_text', content: input.title } },
-    elements,
+    body: { elements: [{ tag: 'markdown', content: content || '执行记录已更新。' }] },
   }
 }
 
