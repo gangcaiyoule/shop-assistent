@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { DesktopTasks, TaskDefinition, TaskEvent, TaskExecutionResult, TaskInput, TaskRun } from '../task-contract.js'
+import type { DesktopTasks, TaskChildRun, TaskDefinition, TaskEvent, TaskExecutionResult, TaskInput, TaskRun } from '../task-contract.js'
 import { nextScheduledAt } from './schedule.js'
 import { parseTaskInput, taskInputSchema } from './validation.js'
 import { outputArtifactSchema } from '../artifact-contract.js'
@@ -21,6 +21,7 @@ export type TaskServiceOptions = {
   abortGraceMs?: number
   maxQueuedRuns?: number
   maxHistory?: number
+  maxConcurrentRuns?: number
 }
 
 export type TaskService = DesktopTasks & {
@@ -49,6 +50,11 @@ const runSchema = z.object({
   })), charts: z.array(z.unknown()).optional(), error: z.string().optional(),
   artifacts: z.array(outputArtifactSchema).max(100).optional(),
   notificationSent: z.boolean().optional(), notificationError: z.string().optional(),
+  children: z.array(z.object({
+    taskId: z.string(), role: z.string(), source: z.string(), objective: z.string().optional(), status: z.enum(['running', 'succeeded', 'partial', 'failed', 'cancelled', 'timeout']),
+    startedAt: instant.optional(), finishedAt: instant.optional(), parentRunId: z.uuid(), kind: z.enum(['research_worker', 'agent_worker', 'synthesis_worker']),
+    output: z.string().optional(), error: z.string().optional(), returnedCount: z.number().int().min(0).optional(), warnings: z.array(z.string()).optional(),
+  })).max(20).optional(),
 })
 const stateSchema = z.object({ version: z.literal(1), tasks: z.array(definitionSchema).max(1000), runs: z.array(runSchema).max(10000) })
 const pending = (run: TaskRun) => run.status === 'queued' || run.status === 'running'
@@ -85,13 +91,14 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
   const now = options.now ?? (() => new Date())
   const maxQueued = options.maxQueuedRuns ?? 20
   const maxHistory = options.maxHistory ?? 200
+  const maxConcurrentRuns = Math.max(1, Math.floor(options.maxConcurrentRuns ?? 1))
   const listeners = new Set<(event: TaskEvent) => void>()
   let state: State | undefined
   let serial: Promise<unknown> = Promise.resolve()
   let timer: ReturnType<typeof setInterval> | undefined
   let started = false, stopping = false, halted = false
   let pumping: Promise<void> | undefined
-  let active: { id: string; controller: AbortController; reason?: 'cancelled' | 'interrupted' | 'timeout' } | undefined
+  const activeRuns = new Map<string, { id: string; controller: AbortController; reason?: 'cancelled' | 'interrupted' | 'timeout'; done: Promise<void> }>()
 
   function emit(event: TaskEvent) {
     for (const listener of [options.onChanged, ...listeners]) {
@@ -168,15 +175,16 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
   }
   function kick() {
     if (!started || stopping || halted || pumping) return
-    pumping = drain().catch((error) => { halted = true; report(error) }).finally(() => {
+    pumping = fill().catch((error) => { halted = true; report(error) }).finally(() => {
       pumping = undefined
-      if (state?.runs.some((run) => run.status === 'queued') && options.canRun?.() !== false) kick()
+      if (activeRuns.size < maxConcurrentRuns && state?.runs.some((run) => run.status === 'queued') && options.canRun?.() !== false) kick()
     })
   }
-  async function drain() {
-    while (started && !stopping && !halted) {
+
+  async function fill() {
+    while (started && !stopping && !halted && activeRuns.size < maxConcurrentRuns && options.canRun?.() !== false) {
       const selected = await locked(async () => {
-        if (stopping || active || options.canRun?.() === false) return
+        if (stopping || activeRuns.size >= maxConcurrentRuns || options.canRun?.() === false) return
         const next = clone(state!)
         const run = next.runs.find((item) => item.status === 'queued')
         if (!run) return
@@ -186,100 +194,107 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
         definition.lastRunAt = run.startedAt; definition.lastStatus = 'running'
         const controller = new AbortController()
         await commit(next, [{ type: 'run', run }, { type: 'changed' }])
-        active = { id: run.id, controller }
         return { run: clone(run), task, controller }
       })
       if (!selected) break
-      const { run, task, controller } = selected
-      if (stopping) { active!.reason = 'interrupted'; controller.abort(new Error('应用正在退出。')) }
-      const timeout = options.executionTimeoutMs && options.executionTimeoutMs > 0 ? setTimeout(() => {
-        if (active?.id === run.id) { active.reason = 'timeout'; controller.abort(new Error('任务超过执行时限，已停止。')) }
-      }, options.executionTimeoutMs) : undefined
-      const live: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
-      let progressTimer: ReturnType<typeof setTimeout> | undefined
-      let acceptingProgress = true, dirty = false
-      let lastActivityAt: string | undefined
-      const flushProgress = () => locked(async () => {
-        if (!dirty || active?.id !== run.id) return
-        dirty = false
-        const next = clone(state!)
-        const target = next.runs.find((item) => item.id === run.id)
-        if (!target || target.status !== 'running') return
-        Object.assign(target, { output: live.answer, tools: clone(live.tools), parts: clone(live.parts), charts: clone(live.charts), artifacts: clone(live.artifacts), lastActivityAt })
-        await commit(next, [{ type: 'run', run: target }])
+      const execution = executeRun(selected.run, selected.task, selected.controller).catch((error) => {
+        halted = true
+        report(error)
       })
-      const progress = (event: ChatEvent) => {
-        if (!acceptingProgress || controller.signal.aborted) return
-        applyEvent(live, event)
-        dirty = true; lastActivityAt = now().toISOString()
-        // Persist and publish at most four snapshots a second while text streams.
-        if (!progressTimer) progressTimer = setTimeout(() => {
-          progressTimer = undefined
-          void flushProgress().catch(report)
-        }, 250)
-      }
-      let execution: Promise<TaskExecutionResult> | undefined
-      let result: TaskExecutionResult | undefined
-      let failure: unknown
-      try {
-        await options.validateTask?.(run.snapshot)
-        if (controller.signal.aborted) throw controller.signal.reason
-        execution = Promise.resolve().then(() => options.execute(clone(task), clone(run), controller.signal, progress))
-        const aborted = new Promise<never>((_, reject) => {
-          if (controller.signal.aborted) reject(controller.signal.reason)
-          else controller.signal.addEventListener('abort', () => reject(controller.signal.reason ?? new Error('任务已停止。')), { once: true })
-        })
-        result = await Promise.race([execution, aborted])
-      } catch (error) { failure = error }
-      finally { if (timeout) clearTimeout(timeout) }
-
-      // Never start a second Agent while a cancelled one still owns its process.
-      if (controller.signal.aborted && execution) {
-        let grace: ReturnType<typeof setTimeout> | undefined
-        const settled = await Promise.race([
-          execution.then((value) => { result ??= value; return true }, () => true),
-          new Promise<false>((resolve) => { grace = setTimeout(() => resolve(false), options.abortGraceMs ?? 5_000) }),
-        ])
-        if (grace) clearTimeout(grace)
-        if (!settled) { halted = true; failure = new Error('任务没有及时停止，请重启应用后再运行任务。') }
-      }
-      acceptingProgress = false
-      if (progressTimer) clearTimeout(progressTimer)
-      await flushProgress()
-      const reason = active?.reason
-      let completed!: TaskRun
-      await locked(async () => {
-        const next = clone(state!)
-        const target = next.runs.find((item) => item.id === run.id)!
-        if (result) { target.output = result.output; target.tools = result.tools ?? target.tools; target.charts = result.charts ?? target.charts; target.artifacts = result.artifacts ?? target.artifacts; target.parts = result.parts ?? target.parts }
-        for (const tool of target.tools) if (tool.result === undefined) { tool.ok = false; tool.result = { error: '调用未完成，本次执行已结束。' } }
-        const allToolsFailed = !!target.tools.length && target.tools.every((tool) => tool.ok === false)
-        target.status = halted ? 'failed' : reason === 'cancelled' ? 'cancelled' : reason === 'interrupted' ? 'interrupted'
-          : failure || result?.error || allToolsFailed ? 'failed' : 'succeeded'
-        target.error = target.status === 'succeeded' ? undefined : halted ? errorText(failure)
-          : reason === 'cancelled' ? '本次执行已取消。' : reason === 'interrupted' ? '应用退出，本次执行已中断。'
-            : reason === 'timeout' ? '任务超过执行时限，已停止。' : result?.error ?? (failure ? errorText(failure) : '所有工具调用均失败，未获得可验证结果。')
-        target.finishedAt = now().toISOString()
-        const definition = next.tasks.find((item) => item.id === target.taskId)
-        if (definition) { definition.lastStatus = target.status; definition.lastRunAt = target.startedAt ?? target.scheduledAt }
-        await commit(next, [{ type: 'run', run: target }, { type: 'changed' }])
-        completed = clone(target)
+      activeRuns.set(selected.run.id, { id: selected.run.id, controller: selected.controller, done: execution })
+      void execution.finally(() => {
+        activeRuns.delete(selected.run.id)
+        kick()
       })
-      active = undefined
-      if (task.notifyOnFinish && options.notify && ['succeeded', 'failed'].includes(completed.status)) {
-        let notificationError: string | undefined
-        try { await options.notify(task, clone(completed)) } catch (error) { notificationError = errorText(error) }
-        await locked(async () => {
-          const next = clone(state!)
-          const target = next.runs.find((item) => item.id === run.id)
-          if (!target) return
-          target.notificationSent = !notificationError; target.notificationError = notificationError
-          await commit(next, [{ type: 'run', run: target }])
-        })
-      }
     }
   }
 
+  async function executeRun(run: TaskRun, task: TaskDefinition, controller: AbortController) {
+    const timeout = options.executionTimeoutMs && options.executionTimeoutMs > 0 ? setTimeout(() => {
+      const active = activeRuns.get(run.id)
+      if (active) { active.reason = 'timeout'; controller.abort(new Error('任务超过执行时限，已停止。')) }
+    }, options.executionTimeoutMs) : undefined
+    const live: Turn = { question: task.prompt, answer: '', tools: [], finished: false }
+    let progressTimer: ReturnType<typeof setTimeout> | undefined
+    let acceptingProgress = true, dirty = false
+    let lastActivityAt: string | undefined
+    const flushProgress = () => locked(async () => {
+      if (!dirty || activeRuns.get(run.id)?.controller !== controller) return
+      dirty = false
+      const next = clone(state!)
+      const target = next.runs.find((item) => item.id === run.id)
+      if (!target || target.status !== 'running') return
+      Object.assign(target, { output: live.answer, tools: clone(live.tools), parts: clone(live.parts), charts: clone(live.charts), artifacts: clone(live.artifacts), children: live.researchTasks?.map((child): TaskChildRun => ({ ...child, parentRunId: run.id, kind: 'research_worker', objective: child.objective ?? child.role })), lastActivityAt })
+      await commit(next, [{ type: 'run', run: target }])
+    })
+    const progress = (event: ChatEvent) => {
+      if (!acceptingProgress || controller.signal.aborted) return
+      applyEvent(live, event)
+      dirty = true; lastActivityAt = now().toISOString()
+      if (!progressTimer) progressTimer = setTimeout(() => {
+        progressTimer = undefined
+        void flushProgress().catch(report)
+      }, 250)
+    }
+    let execution: Promise<TaskExecutionResult> | undefined
+    let result: TaskExecutionResult | undefined
+    let failure: unknown
+    try {
+      await options.validateTask?.(run.snapshot)
+      if (controller.signal.aborted) throw controller.signal.reason
+      execution = Promise.resolve().then(() => options.execute(clone(task), clone(run), controller.signal, progress))
+      const aborted = new Promise<never>((_, reject) => {
+        if (controller.signal.aborted) reject(controller.signal.reason)
+        else controller.signal.addEventListener('abort', () => reject(controller.signal.reason ?? new Error('任务已停止。')), { once: true })
+      })
+      result = await Promise.race([execution, aborted])
+    } catch (error) { failure = error }
+    finally { if (timeout) clearTimeout(timeout) }
+
+    if (controller.signal.aborted && execution) {
+      let grace: ReturnType<typeof setTimeout> | undefined
+      const settled = await Promise.race([
+        execution.then((value) => { result ??= value; return true }, () => true),
+        new Promise<false>((resolve) => { grace = setTimeout(() => resolve(false), options.abortGraceMs ?? 5_000) }),
+      ])
+      if (grace) clearTimeout(grace)
+      if (!settled) { halted = true; failure = new Error('任务没有及时停止，请重启应用后再运行任务。') }
+    }
+    acceptingProgress = false
+    if (progressTimer) clearTimeout(progressTimer)
+    await flushProgress()
+    const reason = activeRuns.get(run.id)?.reason
+    let completed!: TaskRun
+    await locked(async () => {
+      const next = clone(state!)
+      const target = next.runs.find((item) => item.id === run.id)
+      if (!target) return
+      if (result) { target.output = result.output; target.tools = result.tools ?? target.tools; target.charts = result.charts ?? target.charts; target.artifacts = result.artifacts ?? target.artifacts; target.parts = result.parts ?? target.parts; target.children = result.children ?? target.children }
+      for (const tool of target.tools) if (tool.result === undefined) { tool.ok = false; tool.result = { error: '调用未完成，本次执行已结束。' } }
+      const allToolsFailed = !!target.tools.length && target.tools.every((tool) => tool.ok === false)
+      target.status = halted ? 'failed' : reason === 'cancelled' ? 'cancelled' : reason === 'interrupted' ? 'interrupted'
+        : failure || result?.error || allToolsFailed ? 'failed' : 'succeeded'
+      target.error = target.status === 'succeeded' ? undefined : halted ? errorText(failure)
+        : reason === 'cancelled' ? '本次执行已取消。' : reason === 'interrupted' ? '应用退出，本次执行已中断。'
+          : reason === 'timeout' ? '任务超过执行时限，已停止。' : result?.error ?? (failure ? errorText(failure) : '所有工具调用均失败，未获得可验证结果。')
+      target.finishedAt = now().toISOString()
+      const definition = next.tasks.find((item) => item.id === target.taskId)
+      if (definition) { definition.lastStatus = target.status; definition.lastRunAt = target.startedAt ?? target.scheduledAt }
+      await commit(next, [{ type: 'run', run: target }, { type: 'changed' }])
+      completed = clone(target)
+    })
+    if (task.notifyOnFinish && options.notify && ['succeeded', 'failed'].includes(completed.status)) {
+      let notificationError: string | undefined
+      try { await options.notify(task, clone(completed)) } catch (error) { notificationError = errorText(error) }
+      await locked(async () => {
+        const next = clone(state!)
+        const target = next.runs.find((item) => item.id === run.id)
+        if (!target) return
+        target.notificationSent = !notificationError; target.notificationError = notificationError
+        await commit(next, [{ type: 'run', run: target }])
+      })
+    }
+  }
   const service: TaskService = {
     async start() {
       const initialized = await locked(() => {
@@ -313,8 +328,9 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
     async shutdown() {
       stopping = true; started = false
       if (timer) clearInterval(timer)
-      if (active) { active.reason = 'interrupted'; active.controller.abort(new Error('应用正在退出。')) }
+      for (const active of activeRuns.values()) { active.reason = 'interrupted'; active.controller.abort(new Error('应用正在退出。')) }
       await pumping
+      while (activeRuns.size) await Promise.all([...activeRuns.values()].map((run) => run.done))
       await locked(async () => {
         const next = clone(state!), queued = next.runs.filter((run) => run.status === 'queued')
         for (const run of queued) {
@@ -323,7 +339,7 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
         if (queued.length) await commit(next, [...queued.map((run): TaskEvent => ({ type: 'run', run })), { type: 'changed' }])
       })
     },
-    async whenIdle() { await serial; while (pumping) await pumping; await serial },
+    async whenIdle() { await serial; while (pumping || activeRuns.size) { if (pumping) await pumping; else await Promise.all([...activeRuns.values()].map((run) => run.done)) }; await serial },
     async list() { return locked(() => clone(state!.tasks).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) },
     async runs(taskId) { return locked(() => clone(state!.runs.filter((run) => !taskId || run.taskId === taskId)).reverse()) },
     async save(value) {
@@ -396,8 +412,9 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
         if (run.status === 'queued') {
           run.status = 'cancelled'; run.finishedAt = now().toISOString(); run.error = '本次等待已取消。'
           await commit(next, [{ type: 'run', run }, { type: 'changed' }])
-        } else if (run.status === 'running' && active?.id === run.id) {
-          active.reason = 'cancelled'; active.controller.abort(new Error('用户取消了任务。'))
+        } else if (run.status === 'running') {
+          const active = activeRuns.get(run.id)
+          if (active) { active.reason = 'cancelled'; active.controller.abort(new Error('用户取消了任务。')) }
         }
       })
     },

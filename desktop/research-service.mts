@@ -60,6 +60,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   let loading: Promise<void> | undefined
   let managing = false
   let queue: Promise<void> = Promise.resolve()
+  const queues = new Map<string, Promise<void>>()
   let pending = 0
   let nextXhsSearch = 0
   let nextJdRequest = 0
@@ -391,10 +392,15 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     const sources = [...new Set(input.sources ?? [])]
     if (!sources.length) throw new ResearchError('BAD_INPUT', '请指定要调研的渠道。')
     if (input.action !== 'search' && sources.length !== 1) throw new ResearchError('BAD_INPUT', '读取正文或评论时请指定一个渠道。')
-    const previous = queue
+    // Keep overlapping channel operations ordered while allowing disjoint channels to overlap.
+    // A multi-channel request reserves every channel queue together, so two requests that
+    // share only one channel cannot operate that channel concurrently.
+    const queueKeys = [...sources].sort()
+    const previous = Promise.all(queueKeys.map((key) => queues.get(key) ?? Promise.resolve()))
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
-    queue = previous.then(() => gate)
+    const currentQueue = previous.then(() => gate)
+    for (const key of queueKeys) queues.set(key, currentQueue)
     pending++
     let abortWait: (() => void) | undefined
     // A cancelled caller does not execute after waiting behind an existing browser operation.
@@ -435,6 +441,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       if (abortWait) signal.removeEventListener('abort', abortWait)
       pending--
       release()
+      for (const key of queueKeys) if (queues.get(key) === currentQueue) queues.delete(key)
     }
   }
   return { status, command, execute, xhs,
