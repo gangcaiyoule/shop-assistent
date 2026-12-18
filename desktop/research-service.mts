@@ -14,6 +14,7 @@ import { suningProductUrl, researchSuning, type SuningDecide } from './research-
 
 import { xianyuProductUrl, researchXianyu, type XianyuDecide } from './research-xianyu.mjs'
 import { createXhsRuntime, XHS_PROFILE, type XhsRuntime } from './xiaohongshu-runtime.mjs'
+import { createXhsSessionPool, defaultXhsSessionFactory, type XhsSessionPool } from './xiaohongshu-session-pool.mjs'
 import { researchXiaohongshu } from './research-xiaohongshu.mjs'
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -46,23 +47,27 @@ export function safeResearchInput(input: ResearchInput) {
   } catch { return { ...input, target: '无效资料链接' } }
 }
 
-export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xianyuCooldown?: () => Promise<string | undefined>; xhs?: XhsRuntime } = {}) {
+export function createResearchService(profile: string, options: { run?: CliRun; prepare?: () => Promise<void>; openBrowser?: typeof openResearchBrowser; searchInterval?: number; now?: () => number; browser?: ResearchBrowserRuntime; xianyuBrowser?: ResearchBrowserRuntime; xianyuCooldown?: () => Promise<string | undefined>; xhs?: XhsRuntime; xhsPool?: XhsSessionPool; xhsConcurrency?: number } = {}) {
   const runtime = createOpenCliRuntime(profile)
   const xhs = options.xhs ?? createXhsRuntime(profile)
+  const xhsPool = options.xhsPool ?? createXhsSessionPool({
+    profile, base: xhs, maxSessions: options.xhsConcurrency ?? (options.xhs ? 1 : 2),
+    includeBase: !!options.xhs, createSession: options.xhs ? undefined : defaultXhsSessionFactory(profile),
+  })
   const browser = options.browser ?? createResearchPlaywright(profile)
   const xianyuBrowser = options.xianyuBrowser ?? createResearchPlaywright(profile, { source: 'xianyu' })
   const browserFor = (source: ConnectedResearchSource) => source === 'xianyu' ? xianyuBrowser : browser
   const run = options.run ?? runtime.run
   const now = options.now ?? Date.now
   const statePath = join(profile, 'research', 'connection.json')
-  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' | 'video' }>()
+  const refs = new Map<string, { url: string; profileId: string; source: ConnectedResearchSource; kind: 'note' | 'product' | 'video'; sessionId?: string }>()
   let loaded = false
   let loading: Promise<void> | undefined
   let managing = false
   let queue: Promise<void> = Promise.resolve()
   const queues = new Map<string, Promise<void>>()
   let pending = 0
-  let nextXhsSearch = 0
+  const nextXhsSearch = new Map<string, number>()
   let nextJdRequest = 0
   let nextSuningRequest = 0
   let nextXianyuRequest = 0
@@ -226,7 +231,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         clearRefs(command.source)
         Object.assign(channel, { profileId: undefined, state: 'not_configured', message: '已断开' + channel.label + '渠道，浏览器登录资料仍保留。', lastSuccessAt: undefined })
         if (isPlaywrightSource(command.source)) await browserFor(command.source).disconnect()
-        if (command.source === 'xiaohongshu') await xhs.disconnect()
+        if (command.source === 'xiaohongshu') await xhsPool.disconnect()
         await saveBinding()
       } else if (command.method === 'login') {
         const channel = channelStates[command.source]
@@ -281,14 +286,24 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   }
   function clearRefs(source: ConnectedResearchSource) {
     for (const [id, saved] of refs) if (saved.source === source) refs.delete(id)
-    if (source === 'xiaohongshu') xhs.clearReferences()
+    if (source === 'xiaohongshu') void xhsPool.clearReferences()
   }
-  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product' | 'video') {
+  function ref(source: ConnectedResearchSource, url: string, kind: 'note' | 'product' | 'video', sessionId?: string) {
     const refId = randomUUID()
     while (refs.size >= 300) refs.delete(refs.keys().next().value!)
-    refs.set(refId, { url, profileId: channelStates[source].profileId!, source, kind })
+    refs.set(refId, { url, profileId: channelStates[source].profileId!, source, kind, ...(sessionId ? { sessionId } : {}) })
     if (source === 'xiaohongshu') xhs.rememberReference(refId, url)
     return refId
+  }
+  function resolveXhsTarget(kind: 'note', target?: string) {
+    if (!target) throw new ResearchError('BAD_INPUT', '读取资料或评论需要来源链接或搜索结果的 refId。')
+    const saved = refs.get(target)
+    if (saved) {
+      if (saved.source !== 'xiaohongshu' || saved.kind !== kind) throw new ResearchError('BAD_INPUT', '来源引用的渠道或内容类型不匹配，请使用对应渠道的搜索结果。')
+      if (saved.profileId !== channelStates.xiaohongshu.profileId) throw new ResearchError('NOT_FOUND', '浏览器连接已改变，请重新搜索。')
+      return { url: saved.url, sessionId: saved.sessionId }
+    }
+    return { url: noteUrl(target) }
   }
   function resolveTarget(source: ConnectedResearchSource, kind: 'note' | 'product' | 'video', target?: string) {
     if (!target) throw new ResearchError('BAD_INPUT', '读取资料或评论需要来源链接或搜索结果的 refId。')
@@ -314,10 +329,16 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (channel.retryAfter && now() < Date.parse(channel.retryAfter)) throw new ResearchError('RATE_LIMITED', '小红书仍在限流冷却期，请稍后再试。')
     if (channel.state === 'verification_required') throw new ResearchError('PLATFORM_BLOCKED', '请先在小红书专用浏览器中完成验证，再检查登录状态。')
     if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先本人扫码登录小红书，再检查登录状态。')
-    const target = input.action === 'search' ? undefined : resolveTarget('xiaohongshu', 'note', input.target)
-    await delay(Math.max(0, nextXhsSearch - now()), undefined, { signal })
-    nextXhsSearch = now() + (options.searchInterval ?? 10_000)
-    return researchXiaohongshu(input, { runtime: xhs, signal, target, ref: (url) => ref('xiaohongshu', url, 'note') })
+    const resolved = input.action === 'search' ? { url: undefined, sessionId: undefined } : resolveXhsTarget('note', input.target)
+    const lease = await xhsPool.acquire(signal, resolved.sessionId)
+    try {
+      const next = nextXhsSearch.get(lease.session.id) ?? 0
+      await delay(Math.max(0, next - now()), undefined, { signal })
+      nextXhsSearch.set(lease.session.id, now() + (options.searchInterval ?? 10_000))
+      return researchXiaohongshu(input, { runtime: lease.session.runtime, signal, target: resolved.url, ref: (url) => ref('xiaohongshu', url, 'note', lease.session.id) })
+    } finally {
+      lease.release()
+    }
   }
   async function jd(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '京东渠道支持商品搜索、商品详情和商品评价。')
@@ -387,6 +408,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide): Promise<ResearchResult> {
     const input = researchInputSchema.parse(value)
     await load()
+    if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
     if (input.action === 'sources') return { action: input.action, status: 'success', sourceResults: [], channels: channels() }
     if (managing) throw new ResearchError('BUSY', '正在更新浏览器连接，请稍后重试。')
     const sources = [...new Set(input.sources ?? [])]
@@ -395,7 +417,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     // Keep overlapping channel operations ordered while allowing disjoint channels to overlap.
     // A multi-channel request reserves every channel queue together, so two requests that
     // share only one channel cannot operate that channel concurrently.
-    const queueKeys = [...sources].sort()
+    const queueKeys = [...sources].filter((source) => source !== 'xiaohongshu').sort()
     const previous = Promise.all(queueKeys.map((key) => queues.get(key) ?? Promise.resolve()))
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
@@ -413,10 +435,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
         }
       })])
       if (abortWait) signal.removeEventListener('abort', abortWait)
-      signal.throwIfAborted()
+      if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
       const sourceResults: ResearchSourceResult[] = []
       for (const source of sources) {
-        signal.throwIfAborted()
+        if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
         try {
           if (!webEnabled) throw new ResearchError('NETWORK_DISABLED', '本轮联网已关闭，请开启联网后再调研。')
           if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning' && source !== 'xianyu' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
@@ -446,6 +468,6 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
   }
   return { status, command, execute, xhs,
     async channelState(source: ConnectedResearchSource) { await load(); return { ...channelStates[source] } },
-    dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose(), xhs.dispose()]) } }
+    dispose: async () => { await Promise.all([browser.dispose(), xianyuBrowser.dispose(), xhsPool.dispose()]) } }
 }
 export type ResearchService = ReturnType<typeof createResearchService>
