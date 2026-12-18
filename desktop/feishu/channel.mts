@@ -4,7 +4,8 @@ import type { FeishuConnectionState, FeishuPendingRequest, FeishuSaveInput, Feis
 import { FeishuConfigStore, appIdPattern, defaultFeishuConfig, openIdPattern, type StoredFeishuConfig } from './config.mjs'
 import { parseInbound, type FeishuInbound } from './inbound.mjs'
 import { helpText, parseCommand, resolveTask, taskListText } from './commands.mjs'
-import { answerCard, chunkText, errorText, taskCard, taskText } from './format.mjs'
+import { answerCard, chunkText, errorText, taskCard, taskHeaderCard, taskText } from './format.mjs'
+import { splitPictureParts, type PicturePart } from '../picture-parts.js'
 import type { FeishuTransport } from './transport.mjs'
 
 export type FeishuNotifyResult = { delivered: boolean; skipped?: boolean; error?: string }
@@ -21,12 +22,16 @@ export type FeishuChannelOptions = {
   listTasks: () => Promise<TaskDefinition[]>
   runTaskNow: (taskId: string) => Promise<unknown>
   cancelTask: (taskId: string) => Promise<void>
+  /** Renders an `html-preview` diagram to PNG; injected by the Electron main process. */
+  renderPicture?: (html: string) => Promise<Buffer>
   onStatus?: (status: FeishuStatus) => void
   now?: () => Date
   logger?: (message: string, error?: unknown) => void
 }
 
 const maxQuestion = 1000
+
+type FeishuTarget = { messageId: string } | { chatId: string }
 
 const stateNames: Record<FeishuConnectionState, string> = {
   disabled: '已停用', unconfigured: '未配置', connecting: '正在连接', connected: '已连接', reconnecting: '正在重连', failed: '连接失败',
@@ -108,7 +113,7 @@ export class FeishuChannel {
     const request = this.pending.get(value)
     this.pending.delete(value)
     this.publish()
-    if (request) void this.sendText(request.chatId, '授权成功，现在可以直接发消息给我了。').catch((error) => this.options.logger?.('飞书授权回复失败', error))
+    if (request) void this.sendTextToChat(request.chatId, '授权成功，现在可以直接发消息给我了。').catch((error) => this.options.logger?.('飞书授权回复失败', error))
     return this.status()
   }
 
@@ -142,13 +147,24 @@ export class FeishuChannel {
 
   async notifyTask(input: TaskNotification): Promise<FeishuNotifyResult> {
     if (!this.config.enabled || !this.transport) return { delivered: false, skipped: true }
-    if (!this.config.notifyChatId) return { delivered: false, skipped: true, error: '还没有可以通知的飞书会话，先在飞书里发一条消息。' }
+    const chatId = this.config.notifyChatId
+    if (!chatId) return { delivered: false, skipped: true, error: '还没有可以通知的飞书会话，先在飞书里发一条消息。' }
+    const parts = splitPictureParts(input.output || input.error || input.body || '')
+    if (parts.some((part) => part.kind === 'picture')) {
+      try {
+        await this.transport.send(chatId, { kind: 'card', card: taskHeaderCard(input) })
+        await this.sendParts({ chatId }, parts)
+        return { delivered: true }
+      } catch (error) {
+        this.options.logger?.('飞书任务图解发送失败，改发文本', error)
+      }
+    }
     try {
-      await this.transport.send(this.config.notifyChatId, { kind: 'card', card: taskCard(input) })
+      await this.transport.send(chatId, { kind: 'card', card: taskCard(input) })
       return { delivered: true }
     } catch {
       try {
-        await this.transport.send(this.config.notifyChatId, { kind: 'text', text: taskText(input) })
+        await this.transport.send(chatId, { kind: 'text', text: taskText(input) })
         return { delivered: true }
       } catch (error) {
         return { delivered: false, error: errorText(error) }
@@ -293,9 +309,15 @@ export class FeishuChannel {
     try {
       await this.options.runChat(runId, inbound.text.slice(0, maxQuestion))
       const result = this.answers.get(runId)
-      const parts = [result?.text.trim() ?? '']
-      if (result?.artifacts.length) parts.push(`生成文件：${result.artifacts.join('、')}（可在桌面端查看）`)
-      await this.replyAnswer(inbound.messageId, parts.filter(Boolean).join('\n\n') || '已完成，但没有生成文字结果。')
+      const text = result?.text.trim() ?? ''
+      const artifacts = result?.artifacts ?? []
+      if (!text && !artifacts.length) {
+        await this.deliverText({ messageId: inbound.messageId }, '已完成，但没有生成文字结果。')
+        return
+      }
+      const parts = splitPictureParts(text)
+      if (artifacts.length) parts.push({ kind: 'markdown', text: `生成文件：${artifacts.join('、')}（可在桌面端查看）` })
+      await this.sendParts({ messageId: inbound.messageId }, parts)
     } catch (error) {
       await this.safeReply(inbound.messageId, `这次没能完成：${errorText(error)}`)
     } finally {
@@ -330,14 +352,61 @@ export class FeishuChannel {
     await transport.reply(messageId, { kind: 'text', text })
   }
 
-  /** Answers go out as Markdown cards so headings and tables survive Feishu. */
-  private async replyAnswer(messageId: string, text: string): Promise<void> {
+  /** Answers are split into prose and `html-preview` diagrams; diagrams become images. */
+  private async sendParts(target: FeishuTarget, parts: PicturePart[]): Promise<void> {
+    for (const part of parts) {
+      if (part.kind === 'markdown') {
+        if (part.text.trim()) await this.sendMarkdown(target, part.text)
+      } else if (part.complete) {
+        await this.sendPicture(target, part.html)
+      } else {
+        await this.deliverText(target, '图解没有生成完整，可以继续追问重新生成。')
+      }
+    }
+  }
+
+  private async sendMarkdown(target: FeishuTarget, text: string): Promise<void> {
     const chunks = chunkText(text, 6000)
-    if (!chunks.length) { await this.safeReply(messageId, '已完成。'); return }
     for (const [index, chunk] of chunks.entries()) {
       const body = chunks.length > 1 ? `（${index + 1}/${chunks.length}）\n\n${chunk}` : chunk
-      try { await this.transport?.reply(messageId, { kind: 'card', card: answerCard(body) }) }
-      catch { await this.safeReply(messageId, body) }
+      await this.deliverCard(target, answerCard(body), body)
+    }
+  }
+
+  private async deliverCard(target: FeishuTarget, card: unknown, fallback: string): Promise<void> {
+    try {
+      if ('messageId' in target) await this.transport?.reply(target.messageId, { kind: 'card', card })
+      else await this.transport?.send(target.chatId, { kind: 'card', card })
+    } catch (error) {
+      this.options.logger?.('飞书卡片发送失败，改发文本', error)
+      await this.deliverText(target, fallback)
+    }
+  }
+
+  private async deliverText(target: FeishuTarget, text: string): Promise<void> {
+    try {
+      if ('messageId' in target) await this.replyText(target.messageId, text)
+      else await this.sendTextToChat(target.chatId, text)
+    } catch (error) {
+      this.options.logger?.('飞书文本发送失败', error)
+    }
+  }
+
+  private async sendPicture(target: FeishuTarget, html: string): Promise<void> {
+    const render = this.options.renderPicture
+    const transport = this.transport
+    if (!render || !transport) {
+      await this.deliverText(target, '图解已生成，可以在桌面端查看。')
+      return
+    }
+    try {
+      const png = await render(html)
+      const imageKey = await transport.uploadImage(png)
+      if ('messageId' in target) await transport.replyImage(target.messageId, imageKey)
+      else await transport.sendImage(target.chatId, imageKey)
+    } catch (error) {
+      this.options.logger?.('飞书图解发送失败', error)
+      await this.deliverText(target, '这张图解没能在飞书里生成，可以在桌面端查看。')
     }
   }
 
@@ -353,7 +422,7 @@ export class FeishuChannel {
     }
   }
 
-  private async sendText(chatId: string, text: string): Promise<void> {
+  private async sendTextToChat(chatId: string, text: string): Promise<void> {
     const transport = this.transport
     if (!transport) return
     await transport.send(chatId, { kind: 'text', text })

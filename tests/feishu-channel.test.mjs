@@ -34,9 +34,11 @@ async function flush() {
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
-  const calls = { replies: [], sends: [], chats: [], starts: 0, closes: 0 }
+  const calls = { replies: [], sends: [], images: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
   let hooks
   let failCard = false
+  let failRender = false
+  let answer = (text) => `收到：${text}`
   const channel = new FeishuChannel({
     store,
     createTransport: (_config, nextHooks) => {
@@ -44,16 +46,26 @@ async function fixture(t) {
       return {
         async start() { calls.starts += 1; hooks.onState('connected') },
         async close() { calls.closes += 1 },
-        async reply(messageId, content) { calls.replies.push({ messageId, content }) },
+        async reply(messageId, content) { calls.replies.push({ messageId, content }); calls.order.push(`reply:${content.kind}`) },
         async send(chatId, content) {
           if (failCard && content.kind === 'card') throw new Error('card rejected')
           calls.sends.push({ chatId, content })
+          calls.order.push(`send:${content.kind}`)
         },
+        async uploadImage(png) { calls.uploads.push(png); calls.order.push('upload'); return `img_${calls.uploads.length}` },
+        async replyImage(messageId, imageKey) { calls.images.push({ messageId, imageKey }); calls.order.push('replyImage') },
+        async sendImage(chatId, imageKey) { calls.images.push({ chatId, imageKey }); calls.order.push('sendImage') },
       }
+    },
+    renderPicture: async (html) => {
+      if (failRender) throw new Error('render failed')
+      calls.renders = (calls.renders ?? 0) + 1
+      calls.renderedHtml = html
+      return Buffer.from('png')
     },
     runChat: async (runId, text) => {
       calls.chats.push({ runId, text })
-      channel.handleWorkerReply({ runId, event: { type: 'assistant_delta', text: `收到：${text}` } })
+      channel.handleWorkerReply({ runId, event: { type: 'assistant_delta', text: answer(text) } })
     },
     cancelRun: async (runId) => { calls.cancelled = runId },
     listTasks: async () => [],
@@ -65,7 +77,13 @@ async function fixture(t) {
     await channel.shutdown()
     await rm(directory, { recursive: true, force: true })
   })
-  return { channel, store, calls, emit: (event) => hooks?.onEvent(event), setFailCard: (value) => { failCard = value } }
+  return {
+    channel, store, calls,
+    emit: (event) => hooks?.onEvent(event),
+    setFailCard: (value) => { failCard = value },
+    setFailRender: (value) => { failRender = value },
+    setAnswer: (value) => { answer = value },
+  }
 }
 
 const texts = (calls) => calls.replies.filter((reply) => reply.content.kind === 'text').map((reply) => reply.content.text)
@@ -175,6 +193,62 @@ test('scheduled task reports go to the last chat and fall back to text', async (
   assert.equal(fallback.delivered, true)
   assert.equal(calls.sends.at(-1).content.kind, 'text')
   assert.match(calls.sends.at(-1).content.text, /今天卖了 10 杯咖啡/)
+})
+
+test('html-preview diagrams are rasterized and sent as images', async (t) => {
+  const { channel, calls, emit, setAnswer } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  setAnswer(() => '先看结论\n\n```html-preview\n<section style="color:#0a0"><b>图解</b></section>\n```\n\n再看后续')
+  emit(message({ text: '画个图', messageId: 'om_pic' }))
+  await flush()
+
+  assert.equal(calls.renders, 1)
+  assert.match(calls.renderedHtml, /图解/)
+  assert.equal(calls.images.length, 1)
+  assert.equal(calls.images[0].messageId, 'om_pic')
+  assert.equal(calls.images[0].imageKey, 'img_1')
+  const cards = calls.replies.filter((reply) => reply.content.kind === 'card').map((reply) => JSON.stringify(reply.content.card))
+  assert.equal(cards.length, 2)
+  assert.match(cards[0], /先看结论/)
+  assert.match(cards[1], /再看后续/)
+  assert.deepEqual(calls.order, ['reply:card', 'upload', 'replyImage', 'reply:card'])
+})
+
+test('a failed diagram render falls back to a note', async (t) => {
+  const { channel, calls, emit, setAnswer, setFailRender } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  setFailRender(true)
+  setAnswer(() => '前文\n```html-preview\n<div>图</div>\n```')
+  emit(message({ text: '画个图', messageId: 'om_fail' }))
+  await flush()
+
+  assert.equal(calls.images.length, 0)
+  assert.match(texts(calls).join('\n'), /图解没能在飞书里生成/)
+})
+
+test('task reports with diagrams send a header, text and image', async (t) => {
+  const { channel, calls, emit } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+  emit(message({ text: '每天提醒我', messageId: 'om_task' }))
+  await flush()
+  calls.sends.length = 0
+  calls.images.length = 0
+
+  const result = await channel.notifyTask({
+    title: '调研原料价格 · 已完成', body: '摘要', taskId: 't1', runId: 'r1', status: 'succeeded',
+    output: '结论\n```html-preview\n<div>价格图</div>\n```',
+  })
+  assert.equal(result.delivered, true)
+  const cards = calls.sends.filter((send) => send.content.kind === 'card')
+  assert.ok(cards.length >= 2)
+  assert.match(JSON.stringify(cards[0].content.card), /调研原料价格/)
+  assert.equal(calls.images.length, 1)
+  assert.equal(calls.images[0].chatId, CHAT)
 })
 
 test('notifications are skipped when the channel is off', async (t) => {

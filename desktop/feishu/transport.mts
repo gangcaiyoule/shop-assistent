@@ -10,6 +10,9 @@ export type FeishuTransport = {
   close(): Promise<void>
   reply(messageId: string, content: FeishuOutbound): Promise<void>
   send(chatId: string, content: FeishuOutbound): Promise<void>
+  uploadImage(png: Buffer): Promise<string>
+  replyImage(messageId: string, imageKey: string): Promise<void>
+  sendImage(chatId: string, imageKey: string): Promise<void>
 }
 
 export type FeishuTransportConfig = { appId: string; appSecret: string }
@@ -19,8 +22,14 @@ type MessageApi = {
   create(input: { params: { receive_id_type: string }; data: { receive_id: string; msg_type: string; content: string } }): Promise<unknown>
 }
 
+type ImageApi = { create(input: { data: { image_type: string; image: Buffer } }): Promise<{ image_key?: string } | null> }
+
 type SdkClient = {
-  im?: { message?: MessageApi; v1?: { message?: MessageApi } }
+  im?: {
+    message?: MessageApi
+    v1?: { message?: MessageApi }
+    image?: ImageApi
+  }
 }
 
 type SdkSocket = {
@@ -45,6 +54,7 @@ type SdkModule = {
 export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuTransportHooks): FeishuTransport {
   let socket: SdkSocket | undefined
   let messages: MessageApi | undefined
+  let images: ImageApi | undefined
   let closed = false
 
   return {
@@ -52,6 +62,7 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       const sdk = await import('@larksuiteoapi/node-sdk') as unknown as SdkModule
       const client = new sdk.Client(config) as SdkClient
       messages = client.im?.message ?? client.im?.v1?.message
+      images = client.im?.image
       if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
       socket = new sdk.WSClient({
         ...config,
@@ -84,6 +95,24 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
     async send(chatId, content) {
       if (!messages) throw new Error('飞书连接尚未建立。')
       await messages.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, ...outbound(content) } })
+    },
+
+    async uploadImage(png) {
+      if (!images) throw new Error('飞书 SDK 未提供图片上传接口。')
+      const result = await images.create({ data: { image_type: 'message', image: png } })
+      const key = result?.image_key
+      if (!key) throw new Error('飞书没有返回图片 key。')
+      return key
+    },
+
+    async replyImage(messageId, imageKey) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      await messages.reply({ path: { message_id: messageId }, data: { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
+    },
+
+    async sendImage(chatId, imageKey) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      await messages.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
     },
   }
 }

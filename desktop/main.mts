@@ -20,6 +20,7 @@ import { openResearchBrowser } from './research-browser.mjs'
 import { gudongCommandSchema } from './gudong-contract.js'
 import { FeishuChannel } from './feishu/channel.mjs'
 import { FeishuConfigStore } from './feishu/config.mjs'
+import { disposePictureRenderer, renderPicturePng } from './feishu/picture-render.mjs'
 import { createSdkTransport } from './feishu/transport.mjs'
 import type { FeishuStatus } from './feishu/contract.js'
 import type { TaskDefinition, TaskNotification, TaskRun } from './task-contract.js'
@@ -338,6 +339,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!activeRun) throw new Error('这个任务现在没有执行中的记录。')
         await callWorker({ id: randomUUID(), action: 'task', command: { method: 'cancel', runId: activeRun.id } })
       },
+      renderPicture: renderPicturePng,
       onStatus: publishFeishuStatus,
       logger: (message, error) => console.error(`[飞书] ${message}`, error instanceof Error ? error.message : error ?? ''),
     })
@@ -480,6 +482,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
     void feishu?.shutdown()
+    disposePictureRenderer()
     if (!worker || quitting) return
     event.preventDefault()
     quitting = true
