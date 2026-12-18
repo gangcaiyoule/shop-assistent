@@ -33,6 +33,17 @@ const maxQuestion = 1000
 
 type FeishuTarget = { messageId: string } | { chatId: string }
 
+/** A stalled render or upload must never swallow the rest of the answer. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (error) => { clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
 const stateNames: Record<FeishuConnectionState, string> = {
   disabled: '已停用', unconfigured: '未配置', connecting: '正在连接', connected: '已连接', reconnecting: '正在重连', failed: '连接失败',
 }
@@ -400,8 +411,8 @@ export class FeishuChannel {
       return
     }
     try {
-      const png = await render(html)
-      const imageKey = await transport.uploadImage(png)
+      const png = await withTimeout(render(html), 12_000, '图解渲染超时。')
+      const imageKey = await withTimeout(transport.uploadImage(png), 12_000, '图片上传超时。')
       if ('messageId' in target) await transport.replyImage(target.messageId, imageKey)
       else await transport.sendImage(target.chatId, imageKey)
     } catch (error) {

@@ -1,18 +1,16 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type NativeImage } from 'electron'
 
 const CSS_WIDTH = 900
 const SCALE = 2
+const DEVICE_WIDTH = CSS_WIDTH * SCALE
 const MAX_CSS_HEIGHT = 2200
-const VIEWPORT_HEIGHT = 400
-
-let renderer: BrowserWindow | undefined
-let attached = false
 
 /**
  * Feishu cannot render HTML, so diagrams are rasterized here. The page runs sandboxed
  * with a CSP that blocks scripts and network access; only inline styles are allowed.
- * `capturePage()` depends on the OS compositor and fails for hidden windows, so the
- * screenshot goes through the DevTools protocol, which renders without a visible surface.
+ *
+ * Rendering uses an offscreen window: `capturePage()` and CDP screenshots both stall
+ * when the app is minimized or fully occluded, while offscreen frames keep arriving.
  */
 function documentFor(html: string): string {
   const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
@@ -23,14 +21,17 @@ function documentFor(html: string): string {
     + `</head><body>${html}</body></html>`
 }
 
-function createRenderer(): BrowserWindow {
+export async function renderPicturePng(html: string): Promise<Buffer> {
+  if (!html.trim()) throw new Error('图解内容为空。')
+  if (html.length > 120_000) throw new Error('图解内容过大，无法发送。')
   const window = new BrowserWindow({
     show: false,
-    width: CSS_WIDTH,
-    height: VIEWPORT_HEIGHT,
+    width: DEVICE_WIDTH,
+    height: 800,
     backgroundColor: '#ffffff',
     skipTaskbar: true,
     webPreferences: {
+      offscreen: true,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -38,46 +39,28 @@ function createRenderer(): BrowserWindow {
       spellcheck: false,
     },
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
-  return window
-}
-
-export async function renderPicturePng(html: string): Promise<Buffer> {
-  if (!html.trim()) throw new Error('图解内容为空。')
-  if (html.length > 120_000) throw new Error('图解内容过大，无法发送。')
-  if (!renderer || renderer.isDestroyed()) {
-    renderer = createRenderer()
-    attached = false
+  try {
+    let latest: NativeImage | undefined
+    window.webContents.on('paint', (_event, _dirty, image) => { latest = image })
+    window.webContents.setFrameRate(30)
+    window.webContents.setZoomFactor(SCALE)
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event) => event.preventDefault())
+    await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(documentFor(html)))
+    const measured = Number(await window.webContents.executeJavaScript('Math.ceil(document.body.getBoundingClientRect().height)'))
+    const height = Math.min(MAX_CSS_HEIGHT, Math.max(120, Number.isFinite(measured) ? measured : 320))
+    window.setContentSize(DEVICE_WIDTH, height * SCALE)
+    // The first offscreen frame often predates the resize; wait for one at the final size.
+    const deadline = Date.now() + 5_000
+    while (Date.now() < deadline) {
+      const size = latest?.getSize()
+      if (size && size.width >= DEVICE_WIDTH && size.height >= height * SCALE) break
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+    if (!latest) throw new Error('图解渲染没有产生画面。')
+    // The offscreen surface is a couple of pixels wider/taller than the content box.
+    return latest.crop({ x: 0, y: 0, width: DEVICE_WIDTH, height: height * SCALE }).toPNG()
+  } finally {
+    window.destroy()
   }
-  await renderer.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(documentFor(html)))
-  const measured = Number(await renderer.webContents.executeJavaScript('Math.ceil(document.body.getBoundingClientRect().height)'))
-  const height = Math.min(MAX_CSS_HEIGHT, Math.max(120, Number.isFinite(measured) ? measured : 320))
-  renderer.setContentSize(CSS_WIDTH, height)
-  // Let the resize settle so the captured viewport matches the requested clip.
-  await new Promise((resolve) => setTimeout(resolve, 200))
-  if (!attached) {
-    renderer.webContents.debugger.attach('1.3')
-    await renderer.webContents.debugger.sendCommand('Page.enable')
-    attached = true
-  }
-  // Chromium multiplies the clip scale by the display scale factor, so normalize it
-  // to keep the delivered image at a predictable 2x resolution.
-  const deviceScale = Number(await renderer.webContents.executeJavaScript('window.devicePixelRatio')) || 1
-  const shot = await renderer.webContents.debugger.sendCommand('Page.captureScreenshot', {
-    format: 'png',
-    fromSurface: true,
-    clip: { x: 0, y: 0, width: CSS_WIDTH, height, scale: SCALE / deviceScale },
-  }) as { data?: string }
-  if (!shot?.data) throw new Error('图解渲染结果为空。')
-  return Buffer.from(shot.data, 'base64')
-}
-
-export function disposePictureRenderer(): void {
-  if (renderer && !renderer.isDestroyed()) {
-    try { if (attached) renderer.webContents.debugger.detach() } catch { /* Already detached. */ }
-    renderer.destroy()
-  }
-  renderer = undefined
-  attached = false
 }
