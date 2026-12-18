@@ -18,9 +18,13 @@ export type ToolCall = {
   result?: unknown
   ok?: boolean
   elapsedSeconds?: number
+  researchTaskId?: string
+  agentRole?: string
 }
 
 export type SteeringMessage = { id: string; text: string; status: 'queued' | 'received' | 'failed'; error?: string; references?: ContextReference[] }
+
+export type ResearchTaskProgress = { taskId: string; role: string; source: string; objective?: string; status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled' | 'timeout'; startedAt?: string; finishedAt?: string }
 export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
 export type Turn = {
@@ -38,6 +42,7 @@ export type Turn = {
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
   channelRecoveries?: ChannelRecovery[]
+  researchTasks?: ResearchTaskProgress[]
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
@@ -45,6 +50,7 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
+  | ({ type: 'research_task_start' | 'research_task_result'; taskId: string; role: string; source: string; status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled' | 'timeout'; objective?: string; startedAt?: string; finishedAt?: string })
   | { type: 'conversation_started'; conversation: ConversationSummary }
   | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions; text?: string }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
@@ -159,6 +165,16 @@ export function applyEvent(turn: Turn, event: ChatEvent) {
     if (call && call.result === undefined) call.elapsedSeconds = event.elapsedSeconds
     return
   }
+  if (event.type === 'research_task_start' || event.type === 'research_task_result') {
+    const tasks = turn.researchTasks ??= []
+    const index = tasks.findIndex((task) => task.taskId === event.taskId)
+    const next = { taskId: event.taskId, role: event.role, source: event.source, objective: event.objective,
+      status: event.status, startedAt: event.startedAt ?? (index >= 0 ? tasks[index].startedAt : undefined), finishedAt: event.finishedAt }
+    if (index < 0) tasks.push(next)
+    else tasks[index] = { ...tasks[index], ...next }
+    return
+  }
+  if (event.type !== 'tool_start' && event.type !== 'tool_result') return
   const { type: _type, ...call } = event
   const index = turn.tools.findIndex((item) => item.call_id === call.call_id)
   if (index === -1) {

@@ -1,6 +1,6 @@
 import type { ContextReference } from './context-contract.js'
 import type { ChartPayload } from './data-contract.js'
-import type { AssistantPart, ToolCall } from './protocol.js'
+import type { AssistantPart, ResearchTaskProgress, ToolCall } from './protocol.js'
 import type { OutputArtifact } from './artifact-contract.js'
 
 export type TaskSchedule =
@@ -32,6 +32,15 @@ export type TaskDefinition = TaskInput & {
   lastStatus?: TaskRunStatus
 }
 
+export type TaskChildRun = ResearchTaskProgress & {
+  parentRunId: string
+  kind: 'research_worker' | 'agent_worker' | 'synthesis_worker'
+  objective: string
+  output?: string
+  error?: string
+  returnedCount?: number
+  warnings?: string[]
+}
 export type TaskRun = {
   id: string
   taskId: string
@@ -52,6 +61,7 @@ export type TaskRun = {
   error?: string
   notificationSent?: boolean
   notificationError?: string
+  children?: TaskChildRun[]
 }
 
 export type TaskExecutionResult = {
@@ -60,6 +70,7 @@ export type TaskExecutionResult = {
   tools?: ToolCall[]
   charts?: ChartPayload[]
   artifacts?: OutputArtifact[]
+  children?: TaskChildRun[]
   error?: string
 }
 

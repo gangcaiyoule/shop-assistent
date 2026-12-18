@@ -163,6 +163,34 @@ test('separate tasks execute sequentially and retained history remains bounded',
   assert.equal((await service.runs()).length, 2)
 })
 
+test('configured concurrent runs execute in parallel', async (t) => {
+  let inFlight = 0, highWater = 0, calls = 0, resolveBothStarted
+  const bothStarted = new Promise((resolve) => { resolveBothStarted = resolve })
+  let release
+  const finish = new Promise((resolve) => { release = resolve })
+  const { service } = await setup(t, {
+    maxConcurrentRuns: 2,
+    execute: async () => {
+      calls += 1
+      inFlight += 1
+      highWater = Math.max(highWater, inFlight)
+      if (calls === 2) resolveBothStarted()
+      await finish
+      inFlight -= 1
+      return { output: 'done' }
+    },
+  })
+  const first = await service.save(input({ title: '并行任务一' }))
+  const second = await service.save(input({ title: '并行任务二' }))
+  await service.start()
+  await service.runNow(first.id)
+  await service.runNow(second.id)
+  await bothStarted
+  assert.equal(highWater, 2)
+  release()
+  await service.whenIdle()
+  assert.equal((await service.runs()).filter((run) => run.status === 'succeeded').length, 2)
+})
 test('restart marks saved queued/running records interrupted; history and schedules survive', async (t) => {
   const { service, profile } = await setup(t, { canRun: () => false })
   const task = await service.save(input())

@@ -41,8 +41,8 @@ function FitPanel() {
   useEffect(() => {
     const size = `${width}:${height}`
     if (!initialized || !width || !height || previous.current === size) return
+    previous.current = size
     const frame = requestAnimationFrame(() => {
-      previous.current = size
       void fitView({ padding: 0.18, maxZoom: 1 })
     })
     return () => cancelAnimationFrame(frame)
@@ -89,7 +89,7 @@ export default function WorkflowCanvas({ calls, pending, question, onOpenResearc
           const selection = changes.find(change => change.type === 'select' && change.selected)
           if (selection?.type === 'select') setSelectedId(selection.id)
         }} nodeTypes={nodeTypes}
-          onNodeClick={(_, node) => setSelectedId(node.id)} nodesConnectable={false} fitView fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
+          onNodeClick={(_, node) => setSelectedId(node.id)} nodesConnectable={false}
           minZoom={0.15} maxZoom={1.6} proOptions={{ hideAttribution: true }}
           ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': '放大流程图', 'controls.zoomOut.ariaLabel': '缩小流程图', 'controls.fitView.ariaLabel': '适应画布' }}>
           <Background variant={BackgroundVariant.Dots} gap={18} size={1} />

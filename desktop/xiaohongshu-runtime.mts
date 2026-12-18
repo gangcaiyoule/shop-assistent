@@ -53,9 +53,13 @@ async function freePort() {
 }
 
 /** One owned local process per app profile. No credentials or browser cookies enter the renderer. */
-export function createXhsRuntime(profile: string, options: { fetch?: typeof fetch; endpoint?: string; token?: string; startupTimeout?: number; loginTimeout?: number } = {}) {
+export function xhsStorageDirectory(profile: string) {
+  return join(profile, 'research', 'xiaohongshu-mcp')
+}
+
+export function createXhsRuntime(profile: string, options: { fetch?: typeof fetch; endpoint?: string; token?: string; startupTimeout?: number; loginTimeout?: number; storageDirectory?: string; seedStorageDirectory?: string } = {}) {
   const request = options.fetch ?? fetch
-  const directory = join(profile, 'research', 'xiaohongshu-mcp')
+  const directory = options.storageDirectory ?? xhsStorageDirectory(profile)
   let child: ChildProcess | undefined
   let endpoint: string | undefined = options.endpoint
   const token = options.token ?? randomBytes(32).toString('hex')
@@ -78,8 +82,18 @@ export function createXhsRuntime(profile: string, options: { fetch?: typeof fetc
   let connectionPhase: 'idle' | 'starting' | 'downloading_browser' | 'starting_browser' | 'fetching_qrcode' | 'waiting_scan' | 'failed' | 'cancelled' = 'idle'
   function phase(next: typeof connectionPhase, message: string) { connectionPhase = next; lastMessage = message }
 
+  async function seedStorage() {
+    const seed = options.seedStorageDirectory
+    if (!seed || seed === directory) return
+    try { await access(configPath); return } catch { /* Create an isolated copy on first use. */ }
+    await mkdir(directory, { recursive: true })
+    for (const name of ['connection.json', 'cookies.json']) {
+      try { await copyFile(join(seed, name), join(directory, name)) } catch { /* The source may not have created this file yet. */ }
+    }
+  }
   async function load() {
     if (loaded) return
+    await seedStorage().catch(() => undefined)
     try {
       const saved = JSON.parse(await readFile(configPath, 'utf8'))
       enabled = saved.enabled === true
