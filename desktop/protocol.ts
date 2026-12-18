@@ -5,7 +5,8 @@ import type {
 import type { ChatSnapshot, ConversationSummary } from './chat-contract.js'
 import type { ChatSendOptions, ContextReference } from './context-contract.js'
 import type { AttachmentCommand, AttachmentOutput, AttachmentRecord, DesktopAttachments } from './attachment-contract.js'
-import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent } from './task-contract.js'
+import type { DesktopTasks, TaskCommand, TaskCommandResult, TaskEvent, TaskNotification } from './task-contract.js'
+import type { DesktopFeishu } from './feishu/contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
 import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
@@ -74,7 +75,7 @@ export type DesktopFrame = {
   onState(listener: (state: FrameState) => void): () => void
 }
 
-export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch; xianyuStore?: DesktopXianyuStore }
+export type DesktopAPI = DesktopChat & { frame?: DesktopFrame; data: DesktopData; attachments?: DesktopAttachments; tasks?: DesktopTasks; artifacts?: DesktopArtifacts; research?: DesktopResearch; xianyuStore?: DesktopXianyuStore; feishu?: DesktopFeishu }
 
 export type DataCommand =
   | { method: 'saveSheet'; input: SaveSheetInput }
@@ -110,7 +111,7 @@ export type Request = { id: string } & (
 export type Reply = { id: string; value?: WorkerValue; error?: string }
   | { runId: string; event: ChatEvent }
   | { taskEvent: TaskEvent }
-  | { notificationId: string; notification: { title: string; body: string; taskId: string; runId: string } }
+  | { notificationId: string; notification: TaskNotification }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'conversation_started' || event.type === 'message_accepted') return

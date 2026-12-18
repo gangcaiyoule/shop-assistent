@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Grid2X2, HardDrive, MessageCircle, PanelRightClose, PanelRightOpen, SquarePen, Store, X } from '@/components/icons'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Grid2X2, MessageCircle, PanelRightClose, PanelRightOpen, SlidersHorizontal, SquarePen, Store, X } from '@/components/icons'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import type { OutputArtifact } from '../../../desktop/artifact-contract'
@@ -28,6 +28,8 @@ import { dividerTargetSize, usePanelWidth } from './use-panel-width'
 import { useConversations } from './use-conversations'
 import { ConversationNavigation } from './conversation-navigation'
 import { TasksWorkspace } from './tasks/tasks-workspace'
+import { SettingsWorkspace } from './settings/settings-workspace'
+import { useFeishu } from './settings/use-feishu'
 import { XianyuWorkspace } from './xianyu/xianyu-workspace'
 import { ChannelDock, ChannelTrace } from './channel-login-card'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
@@ -42,7 +44,7 @@ const pages = [
   { id: 'xianyu', label: '闲鱼托管', Icon: Store },
 ] as const
 const starterQuestions = ['这周哪些商品卖少了', '小红书渠道为什么掉了', '整理本周经营周报']
-type Page = typeof pages[number]['id']
+type Page = typeof pages[number]['id'] | 'settings'
 const navigationPanelId = 'desktop-navigation'
 const assistantPanelId = 'desktop-assistant-panel'
 type ChartEntry = { chart: ChartPayload; question?: string; workspaceId?: string; artifacts?: OutputArtifact[] }
@@ -91,8 +93,9 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     attachments.markSentAndClear(submitted.attachmentIds)
     setReferenceError(null)
   } })
+  const feishu = useFeishu(api.feishu)
   const assistantOverlay = windowWidth <= (navigationHidden ? 900 : 1100)
-  const dockVisible = assistantOpen && page !== 'chat'
+  const dockVisible = assistantOpen && page !== 'chat' && page !== 'settings'
   useEffect(() => { try { localStorage.setItem('shop.layout.assistantOpen', String(assistantOpen)) } catch { /* Keep the session preference. */ } }, [assistantOpen])
 
   useEffect(() => {
@@ -270,10 +273,11 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); void newConversation() }
+      if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); changePage('settings') }
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [chat.reset, chat.sending, chat.restoring, sheetDirty])
+  }, [chat.reset, chat.sending, chat.restoring, sheetDirty, page])
 
   const actionError = chat.actionError ?? (page === 'charts' ? artifactLibraryError : null)
   const notice = actionError || chat.workspace?.available === false ? <Alert variant="destructive">
@@ -445,7 +449,15 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </SidebarGroup>}
           </SidebarContent>
           <SidebarFooter className="p-0">
-            <p className="desktop-sidebar-note"><HardDrive size={15} aria-hidden="true" />文件存于本机</p>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton type="button" data-page="settings" isActive={page === 'settings'} className="desktop-settings-entry"
+                  aria-current={page === 'settings' ? 'page' : undefined} onClick={() => changePage('settings')}>
+                  <SlidersHorizontal aria-hidden="true" /><span>设置</span>
+                  {feishu.status?.state === 'connected' && <span className="desktop-settings-status" role="img" aria-label="飞书已连接" title="飞书已连接" />}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
           </SidebarFooter>
         </Sidebar>
       </SidebarProvider>
@@ -488,6 +500,11 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       {api.tasks && <div className="desktop-module" hidden={page !== 'tasks'}><TasksWorkspace api={api.tasks}
         workspaces={chat.snapshot?.workspaces ?? []} defaultWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId ?? 'default'}
         headerActions={assistantToggle} onAskAssistant={(message, workspaceId) => void askTask(message, workspaceId)} artifactApi={api.artifacts} onOpenChart={openTaskChart} /></div>}
+      <div className="desktop-module" hidden={page !== 'settings'}><SettingsWorkspace
+        status={feishu.status} busy={feishu.busy} error={feishu.error}
+        workspaces={chat.snapshot?.workspaces ?? []}
+        currentWorkspaceId={chat.workspace?.id ?? chat.snapshot?.draftWorkspaceId}
+        onSave={feishu.save} onApprove={feishu.approve} onDismiss={feishu.dismiss} /></div>
       </ResizablePanel>
       {dockVisible && !assistantOverlay && <>
         <ResizableHandle className="desktop-resize-handle" elementRef={assistant.handleRef} aria-label="调整助手栏宽度" disableDoubleClick />

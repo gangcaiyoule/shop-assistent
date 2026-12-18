@@ -65,6 +65,18 @@ export type TaskExecutionResult = {
 
 export type TaskEvent = { type: 'changed' } | { type: 'run'; run: TaskRun }
 
+/** Sent to the main process when a scheduled run finishes and needs to reach the user. */
+export type TaskNotification = {
+  title: string
+  body: string
+  taskId: string
+  runId: string
+  status: TaskRunStatus
+  output?: string
+  error?: string
+  artifacts?: { id: string; name: string; kind: string }[]
+}
+
 export type DesktopTasks = {
   list(): Promise<TaskDefinition[]>
   save(input: TaskInput & { id?: string }): Promise<TaskDefinition>

@@ -1,0 +1,94 @@
+export type FeishuOutbound = { kind: 'text'; text: string } | { kind: 'card'; card: unknown }
+
+export type FeishuTransportHooks = {
+  onEvent(event: unknown): void
+  onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
+}
+
+export type FeishuTransport = {
+  start(): Promise<void>
+  close(): Promise<void>
+  reply(messageId: string, content: FeishuOutbound): Promise<void>
+  send(chatId: string, content: FeishuOutbound): Promise<void>
+}
+
+export type FeishuTransportConfig = { appId: string; appSecret: string }
+
+type MessageApi = {
+  reply(input: { path: { message_id: string }; data: { msg_type: string; content: string } }): Promise<unknown>
+  create(input: { params: { receive_id_type: string }; data: { receive_id: string; msg_type: string; content: string } }): Promise<unknown>
+}
+
+type SdkClient = {
+  im?: { message?: MessageApi; v1?: { message?: MessageApi } }
+}
+
+type SdkSocket = {
+  start(input: { eventDispatcher: unknown }): Promise<void>
+  close(): void
+}
+
+/** The SDK ships CommonJS bundles; loading it lazily keeps app start-up unaffected. */
+type SdkModule = {
+  Client: new (config: FeishuTransportConfig) => unknown
+  WSClient: new (config: FeishuTransportConfig & {
+    loggerLevel?: number
+    onReady?: () => void
+    onError?: (error: unknown) => void
+    onReconnecting?: () => void
+    onReconnected?: () => void
+  }) => SdkSocket
+  EventDispatcher: new (config: Record<string, never>) => { register(handles: Record<string, (data: unknown) => unknown>): unknown }
+  LoggerLevel?: { warn?: number }
+}
+
+export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuTransportHooks): FeishuTransport {
+  let socket: SdkSocket | undefined
+  let messages: MessageApi | undefined
+  let closed = false
+
+  return {
+    async start() {
+      const sdk = await import('@larksuiteoapi/node-sdk') as unknown as SdkModule
+      const client = new sdk.Client(config) as SdkClient
+      messages = client.im?.message ?? client.im?.v1?.message
+      if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
+      socket = new sdk.WSClient({
+        ...config,
+        loggerLevel: sdk.LoggerLevel?.warn,
+        onReady: () => { if (!closed) hooks.onState('connected') },
+        onReconnecting: () => { if (!closed) hooks.onState('reconnecting') },
+        onReconnected: () => { if (!closed) hooks.onState('connected') },
+        onError: (error) => {
+          if (!closed) hooks.onState('failed', error instanceof Error ? error.message : '飞书长连接已断开。')
+        },
+      })
+      const dispatcher = new sdk.EventDispatcher({}).register({
+        'im.message.receive_v1': (data) => { if (!closed) hooks.onEvent(data) },
+      })
+      await socket.start({ eventDispatcher: dispatcher })
+      if (closed) socket.close()
+    },
+
+    async close() {
+      closed = true
+      try { socket?.close() } catch { /* The socket may already be gone. */ }
+      socket = undefined
+    },
+
+    async reply(messageId, content) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      await messages.reply({ path: { message_id: messageId }, data: outbound(content) })
+    },
+
+    async send(chatId, content) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      await messages.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, ...outbound(content) } })
+    },
+  }
+}
+
+function outbound(content: FeishuOutbound): { msg_type: string; content: string } {
+  if (content.kind === 'text') return { msg_type: 'text', content: JSON.stringify({ text: content.text }) }
+  return { msg_type: 'interactive', content: JSON.stringify(content.card) }
+}

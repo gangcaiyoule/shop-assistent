@@ -1,0 +1,361 @@
+import { randomUUID } from 'node:crypto'
+import type { TaskDefinition, TaskNotification } from '../task-contract.js'
+import type { FeishuConnectionState, FeishuPendingRequest, FeishuSaveInput, FeishuStatus } from './contract.js'
+import { FeishuConfigStore, appIdPattern, defaultFeishuConfig, openIdPattern, type StoredFeishuConfig } from './config.mjs'
+import { parseInbound, type FeishuInbound } from './inbound.mjs'
+import { helpText, parseCommand, resolveTask, taskListText } from './commands.mjs'
+import { chunkText, errorText, taskCard, taskText } from './format.mjs'
+import type { FeishuTransport } from './transport.mjs'
+
+export type FeishuNotifyResult = { delivered: boolean; skipped?: boolean; error?: string }
+
+export type FeishuChannelOptions = {
+  store: FeishuConfigStore
+  createTransport: (config: { appId: string; appSecret: string }, hooks: {
+    onEvent(event: unknown): void
+    onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
+  }) => FeishuTransport
+  /** Runs the Feishu question through the same chat pipeline as the desktop composer. */
+  runChat: (runId: string, text: string) => Promise<void>
+  cancelRun?: (runId: string) => Promise<void>
+  listTasks: () => Promise<TaskDefinition[]>
+  runTaskNow: (taskId: string) => Promise<unknown>
+  cancelTask: (taskId: string) => Promise<void>
+  onStatus?: (status: FeishuStatus) => void
+  now?: () => Date
+  logger?: (message: string, error?: unknown) => void
+}
+
+const maxQuestion = 1000
+
+const stateNames: Record<FeishuConnectionState, string> = {
+  disabled: '已停用', unconfigured: '未配置', connecting: '正在连接', connected: '已连接', reconnecting: '正在重连', failed: '连接失败',
+}
+
+export class FeishuChannel {
+  private config: StoredFeishuConfig = defaultFeishuConfig()
+  private state: FeishuConnectionState = 'unconfigured'
+  private lastError?: string
+  private transport?: FeishuTransport
+  private disposed = false
+  private readonly pending = new Map<string, FeishuPendingRequest>()
+  private readonly seen = new Set<string>()
+  private readonly seenOrder: string[] = []
+  private readonly answers = new Map<string, { text: string; artifacts: string[] }>()
+  private readonly running = new Map<string, { runId: string; chatId: string }>()
+  /** One agent run at a time: every Feishu chat shares the desktop's current conversation. */
+  private queue: Promise<void> = Promise.resolve()
+
+  constructor(private readonly options: FeishuChannelOptions) {}
+
+  async initialize(): Promise<void> {
+    this.config = await this.options.store.read()
+    if (!this.config.enabled) {
+      this.setState(this.config.appId ? 'disabled' : 'unconfigured')
+      return
+    }
+    if (!this.config.appId || !this.secret()) {
+      this.setState('unconfigured', '飞书配置不完整，请重新填写 App ID 和 App Secret。')
+      return
+    }
+    await this.connect()
+  }
+
+  status(): FeishuStatus {
+    return {
+      state: this.state,
+      enabled: this.config.enabled,
+      appId: this.config.appId,
+      secretSet: Boolean(this.secret()),
+      workspaceId: this.config.workspaceId,
+      allowedOpenIds: [...this.config.allowedOpenIds],
+      pending: [...this.pending.values()],
+      lastError: this.lastError,
+    }
+  }
+
+  async save(input: FeishuSaveInput): Promise<FeishuStatus> {
+    const appId = input.appId.trim()
+    if (appId && !appIdPattern.test(appId)) throw new Error('App ID 格式应为 cli_ 加 16 位十六进制字符。')
+    const secretInput = (input.secret ?? '').trim()
+    if (secretInput && (secretInput.length > 256 || /[\r\n\u0000]/.test(secretInput))) throw new Error('App Secret 格式不正确。')
+    const allowed = (input.allowedOpenIds ?? this.config.allowedOpenIds).map((value) => value.trim()).filter(Boolean)
+    for (const openId of allowed) if (!openIdPattern.test(openId)) throw new Error(`open_id 格式不正确：${openId}`)
+    if (input.enabled && (!appId || !(secretInput || this.secret()))) throw new Error('启用飞书接入前，请先填写 App ID 和 App Secret。')
+    const next: StoredFeishuConfig = {
+      ...this.config,
+      enabled: input.enabled,
+      appId,
+      workspaceId: input.workspaceId?.trim() || undefined,
+      allowedOpenIds: allowed,
+      updatedAt: new Date().toISOString(),
+    }
+    if (secretInput) Object.assign(next, this.options.store.encode(secretInput))
+    await this.options.store.write(next)
+    this.config = next
+    await this.disconnect()
+    if (next.enabled) await this.connect()
+    else this.setState(appId ? 'disabled' : 'unconfigured')
+    return this.status()
+  }
+
+  async approve(openId: string): Promise<FeishuStatus> {
+    const value = openId.trim()
+    if (!openIdPattern.test(value)) throw new Error('open_id 格式不正确。')
+    if (!this.config.allowedOpenIds.includes(value)) this.config.allowedOpenIds = [...this.config.allowedOpenIds, value]
+    this.config.updatedAt = new Date().toISOString()
+    await this.options.store.write(this.config)
+    const request = this.pending.get(value)
+    this.pending.delete(value)
+    this.publish()
+    if (request) void this.sendText(request.chatId, '授权成功，现在可以直接发消息给我了。').catch((error) => this.options.logger?.('飞书授权回复失败', error))
+    return this.status()
+  }
+
+  async dismiss(openId: string): Promise<FeishuStatus> {
+    const value = openId.trim()
+    if (!this.pending.delete(value)) throw new Error('这个请求已经处理过了。')
+    this.publish()
+    return this.status()
+  }
+
+  /** Called from the main process for every message frame; must return well inside 3 seconds. */
+  handleEvent(event: unknown): void {
+    if (!this.transport || this.disposed) return
+    const inbound = parseInbound(event, this.options.now)
+    if (!inbound) return
+    if (!this.remember(inbound.messageId)) return
+    void this.dispatch(inbound).catch((error) => this.options.logger?.('飞书消息处理失败', error))
+  }
+
+  handleWorkerReply(reply: unknown): void {
+    const value = reply as { runId?: unknown; event?: unknown }
+    if (typeof value?.runId !== 'string' || typeof value.event !== 'object' || value.event === null) return
+    const entry = this.answers.get(value.runId)
+    if (!entry) return
+    const event = value.event as { type?: string; text?: unknown; artifact?: { name?: unknown } }
+    if (event.type === 'assistant_delta' && typeof event.text === 'string') entry.text += event.text
+    else if (event.type === 'artifact_ready' && typeof event.artifact?.name === 'string' && !entry.artifacts.includes(event.artifact.name)) {
+      entry.artifacts.push(event.artifact.name)
+    }
+  }
+
+  async notifyTask(input: TaskNotification): Promise<FeishuNotifyResult> {
+    if (!this.config.enabled || !this.transport) return { delivered: false, skipped: true }
+    if (!this.config.notifyChatId) return { delivered: false, skipped: true, error: '还没有可以通知的飞书会话，先在飞书里发一条消息。' }
+    try {
+      await this.transport.send(this.config.notifyChatId, { kind: 'card', card: taskCard(input) })
+      return { delivered: true }
+    } catch {
+      try {
+        await this.transport.send(this.config.notifyChatId, { kind: 'text', text: taskText(input) })
+        return { delivered: true }
+      } catch (error) {
+        return { delivered: false, error: errorText(error) }
+      }
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    await this.disconnect()
+    this.state = 'disabled'
+    this.publish()
+  }
+
+  private secret(): string {
+    return this.options.store.secret(this.config)
+  }
+
+  private async connect(): Promise<void> {
+    if (this.disposed) return
+    const secret = this.secret()
+    if (!this.config.appId || !secret) {
+      this.setState('unconfigured', '缺少 App ID 或 App Secret。')
+      return
+    }
+    this.setState('connecting')
+    const timer = setTimeout(() => {
+      if (this.state !== 'connecting') return
+      void this.disconnect()
+      this.setState('failed', '连接飞书超时，请检查网络或应用配置。')
+    }, 15_000)
+    try {
+      this.transport = this.options.createTransport({ appId: this.config.appId, appSecret: secret }, {
+        onEvent: (event) => this.handleEvent(event),
+        onState: (state, error) => {
+          if (state === 'connected') this.setState('connected')
+          else if (state === 'reconnecting') this.setState('reconnecting')
+          else this.setState('failed', error || '飞书长连接已断开。')
+        },
+      })
+      await this.transport.start()
+    } catch (error) {
+      this.transport = undefined
+      this.setState('failed', errorText(error))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async disconnect(): Promise<void> {
+    const transport = this.transport
+    this.transport = undefined
+    if (!transport) return
+    try { await transport.close() } catch { /* A closed socket is already disconnected. */ }
+  }
+
+  private setState(state: FeishuConnectionState, error?: string): void {
+    this.state = state
+    this.lastError = error
+    this.publish()
+  }
+
+  private publish(): void {
+    this.options.onStatus?.(this.status())
+  }
+
+  private async dispatch(inbound: FeishuInbound): Promise<void> {
+    if (!this.transport) return
+    if (!this.config.allowedOpenIds.includes(inbound.openId)) {
+      await this.requestPairing(inbound)
+      return
+    }
+    if (this.config.notifyChatId !== inbound.chatId) {
+      this.config.notifyChatId = inbound.chatId
+      await this.options.store.write(this.config).catch((error) => this.options.logger?.('保存飞书通知会话失败', error))
+    }
+    const text = inbound.text.slice(0, maxQuestion)
+    try {
+      const command = parseCommand(text)
+      if (command.kind === 'help') { await this.replyLong(inbound.messageId, helpText()); return }
+      if (command.kind === 'status') { await this.replyLong(inbound.messageId, this.statusText()); return }
+      if (command.kind === 'tasks') {
+        const tasks = await this.options.listTasks()
+        await this.replyLong(inbound.messageId, taskListText(tasks, this.options.now?.() ?? new Date()))
+        return
+      }
+      if (command.kind === 'run') { await this.runTask(inbound, command.ref); return }
+      if (command.kind === 'stop') { await this.stopTask(inbound, command.ref); return }
+      this.enqueue({ ...inbound, text })
+    } catch (error) {
+      await this.safeReply(inbound.messageId, `操作没完成：${errorText(error)}`)
+    }
+  }
+
+  private statusText(): string {
+    const lines = [`飞书：${stateNames[this.state]}`]
+    if (this.config.appId) lines.push(`App ID：${this.config.appId}`)
+    lines.push(`授权用户：${this.config.allowedOpenIds.length} 人`)
+    lines.push(this.config.workspaceId ? '工作区：已指定默认工作区' : '工作区：跟随桌面端当前对话')
+    if (this.lastError) lines.push(`最近错误：${this.lastError}`)
+    return lines.join('\n')
+  }
+
+  private async runTask(inbound: FeishuInbound, ref: string): Promise<void> {
+    const tasks = await this.options.listTasks()
+    const resolved = resolveTask(tasks, ref)
+    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。'); return }
+    await this.options.runTaskNow(resolved.task.id)
+    await this.replyText(inbound.messageId, `已开始执行「${resolved.task.title}」，完成后把结果发你。`)
+  }
+
+  private async stopTask(inbound: FeishuInbound, ref: string): Promise<void> {
+    if (!ref) {
+      const active = [...this.running.values()].find((run) => run.chatId === inbound.chatId)
+      if (active && this.options.cancelRun) {
+        await this.options.cancelRun(active.runId)
+        await this.replyText(inbound.messageId, '已请求停止这次回答。')
+        return
+      }
+      await this.replyText(inbound.messageId, '现在没有正在执行的任务。要停止定时任务，请发「停止 <任务编号>」。')
+      return
+    }
+    const tasks = await this.options.listTasks()
+    const resolved = resolveTask(tasks, ref)
+    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。'); return }
+    await this.options.cancelTask(resolved.task.id)
+    await this.replyText(inbound.messageId, `已请求停止「${resolved.task.title}」正在执行的记录。`)
+  }
+
+  private enqueue(inbound: FeishuInbound): void {
+    const next = this.queue.then(() => this.answer(inbound))
+    this.queue = next.catch((error) => this.options.logger?.('飞书对话失败', error))
+  }
+
+  private async answer(inbound: FeishuInbound): Promise<void> {
+    if (!this.transport || this.disposed) return
+    const runId = randomUUID()
+    this.answers.set(runId, { text: '', artifacts: [] })
+    this.running.set(runId, { runId, chatId: inbound.chatId })
+    const progress = setTimeout(() => { void this.safeReply(inbound.messageId, '正在分析，结果出来后我发给你。') }, 20_000)
+    try {
+      await this.options.runChat(runId, inbound.text.slice(0, maxQuestion))
+      const result = this.answers.get(runId)
+      const parts = [result?.text.trim() ?? '']
+      if (result?.artifacts.length) parts.push(`生成文件：${result.artifacts.join('、')}（可在桌面端查看）`)
+      await this.replyLong(inbound.messageId, parts.filter(Boolean).join('\n\n') || '已完成，但没有生成文字结果。')
+    } catch (error) {
+      await this.safeReply(inbound.messageId, `这次没能完成：${errorText(error)}`)
+    } finally {
+      clearTimeout(progress)
+      this.answers.delete(runId)
+      this.running.delete(runId)
+    }
+  }
+
+  private async requestPairing(inbound: FeishuInbound): Promise<void> {
+    if (!this.pending.has(inbound.openId)) {
+      if (this.pending.size >= 20) {
+        const oldest = this.pending.keys().next().value
+        if (oldest) this.pending.delete(oldest)
+      }
+      this.pending.set(inbound.openId, {
+        openId: inbound.openId, chatId: inbound.chatId, chatType: inbound.chatType,
+        preview: inbound.text.slice(0, 60), at: (this.options.now?.() ?? new Date()).toISOString(),
+      })
+      this.publish()
+    }
+    await this.safeReply(inbound.messageId, [
+      '这个机器人还没有授权给你。',
+      `请让管理员在店知「设置 → 飞书接入」里允许这个 open_id：`,
+      inbound.openId,
+    ].join('\n'))
+  }
+
+  private async replyText(messageId: string, text: string): Promise<void> {
+    const transport = this.transport
+    if (!transport) return
+    await transport.reply(messageId, { kind: 'text', text })
+  }
+
+  private async safeReply(messageId: string, text: string): Promise<void> {
+    try { await this.replyText(messageId, text) } catch (error) { this.options.logger?.('飞书回复失败', error) }
+  }
+
+  private async replyLong(messageId: string, text: string): Promise<void> {
+    const chunks = chunkText(text)
+    if (!chunks.length) { await this.safeReply(messageId, '已完成。'); return }
+    for (const [index, chunk] of chunks.entries()) {
+      await this.safeReply(messageId, chunks.length > 1 ? `（${index + 1}/${chunks.length}）\n${chunk}` : chunk)
+    }
+  }
+
+  private async sendText(chatId: string, text: string): Promise<void> {
+    const transport = this.transport
+    if (!transport) return
+    await transport.send(chatId, { kind: 'text', text })
+  }
+
+  private remember(messageId: string): boolean {
+    if (this.seen.has(messageId)) return false
+    this.seen.add(messageId)
+    this.seenOrder.push(messageId)
+    if (this.seenOrder.length > 800) {
+      const oldest = this.seenOrder.shift()
+      if (oldest) this.seen.delete(oldest)
+    }
+    return true
+  }
+}

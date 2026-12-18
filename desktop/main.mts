@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { channelResponseSchema } from './channel-recovery.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -18,11 +18,17 @@ import { connectedResearchSources, researchCommandSchema } from './research-cont
 import { isPlaywrightSource, sourceLabels } from './research-sources.js'
 import { openResearchBrowser } from './research-browser.mjs'
 import { gudongCommandSchema } from './gudong-contract.js'
+import { FeishuChannel } from './feishu/channel.mjs'
+import { FeishuConfigStore } from './feishu/config.mjs'
+import { createSdkTransport } from './feishu/transport.mjs'
+import type { FeishuStatus } from './feishu/contract.js'
+import type { TaskDefinition, TaskNotification, TaskRun } from './task-contract.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const page = resolve(root, 'frontend/dist/index.html')
 let window: BrowserWindow | undefined
 let worker: ReturnType<typeof utilityProcess.fork> | undefined
+let feishu: FeishuChannel | undefined
 let quitting = false
 let workerEnvironment: NodeJS.ProcessEnv | undefined
 const pending = new Map<string, { resolve: (value: WorkerValue) => void; reject: (error: Error) => void }>()
@@ -54,12 +60,13 @@ function startWorker() {
     env: workerEnvironment,
   })
   runner.on('message', (reply: Reply) => {
+    feishu?.handleWorkerReply(reply)
     if ('taskEvent' in reply) {
       if (window && !window.isDestroyed()) window.webContents.send('task:event', reply.taskEvent)
       return
     }
     if ('notification' in reply) {
-      showTaskNotification(runner, reply)
+      void deliverNotification(runner, reply)
       return
     }
     if ('event' in reply) {
@@ -97,29 +104,46 @@ async function resolveWorkerEnvironment() {
   return { ...process.env }
 }
 
-function showTaskNotification(runner: ReturnType<typeof utilityProcess.fork>, reply: Extract<Reply, { notificationId: string }>) {
-  let settled = false
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  const finish = (error?: string) => {
-    if (settled) return
-    settled = true
-    clearTimeout(timeout)
-    if (worker === runner) runner.postMessage({ action: 'notificationResult', id: reply.notificationId, error })
-  }
-  try {
+function showDesktopNotification(notification: TaskNotification): Promise<{ delivered: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const finish = (error?: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      resolve(error ? { delivered: false, error } : { delivered: true })
+    }
     if (!Notification.isSupported()) { finish('当前系统不支持桌面通知，请在定时任务中查看执行结果。'); return }
-    const notification = new Notification({ title: reply.notification.title, body: reply.notification.body })
-    notification.once('show', () => finish())
-    notification.once('failed', (_event, error) => finish(error || '系统未能显示桌面通知。'))
-    notification.on('click', () => {
-      if (!window || window.isDestroyed()) createWindow()
-      if (window?.isMinimized()) window.restore()
-      window?.show()
-      window?.focus()
-    })
-    timeout = setTimeout(() => finish('系统未确认通知显示，请在定时任务中查看执行结果。'), 8_000)
-    notification.show()
-  } catch (error) { finish(error instanceof Error ? error.message : '桌面通知发送失败。') }
+    try {
+      const item = new Notification({ title: notification.title, body: notification.body })
+      item.once('show', () => finish())
+      item.once('failed', (_event, error) => finish(error || '系统未能显示桌面通知。'))
+      item.on('click', () => {
+        if (!window || window.isDestroyed()) createWindow()
+        if (window?.isMinimized()) window.restore()
+        window?.show()
+        window?.focus()
+      })
+      timeout = setTimeout(() => finish('系统未确认通知显示，请在定时任务中查看执行结果。'), 8_000)
+      item.show()
+    } catch (error) { finish(error instanceof Error ? error.message : '桌面通知发送失败。') }
+  })
+}
+
+/** A run counts as notified when either channel delivered it. */
+async function deliverNotification(runner: ReturnType<typeof utilityProcess.fork>, reply: Extract<Reply, { notificationId: string }>) {
+  const remoteAttempt = feishu
+    ? feishu.notifyTask(reply.notification).catch((error): { delivered: boolean; error?: string } =>
+      ({ delivered: false, error: error instanceof Error ? error.message : '飞书通知发送失败。' }))
+    : Promise.resolve<{ delivered: boolean; error?: string }>({ delivered: false })
+  const [desktop, remote] = await Promise.all([showDesktopNotification(reply.notification), remoteAttempt])
+  const error = desktop.delivered || remote.delivered ? undefined : (remote.error ?? desktop.error ?? '通知未送达。')
+  if (worker === runner) runner.postMessage({ action: 'notificationResult', id: reply.notificationId, error })
+}
+
+function publishFeishuStatus(status: FeishuStatus) {
+  if (window && !window.isDestroyed()) window.webContents.send('feishu:state', status)
 }
 
 function callWorker(request: Request) {
@@ -286,6 +310,68 @@ if (!app.requestSingleInstanceLock()) {
     workerEnvironment = await resolveWorkerEnvironment()
     Menu.setApplicationMenu(null)
     app.setAppUserModelId('com.shop-assistent.desktop')
+    const feishuStore = new FeishuConfigStore(resolve(profile, 'feishu-channel.json'), {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (value) => safeStorage.encryptString(value).toString('base64'),
+      decrypt: (value) => safeStorage.decryptString(Buffer.from(value, 'base64')),
+    })
+    feishu = new FeishuChannel({
+      store: feishuStore,
+      createTransport: createSdkTransport,
+      runChat: async (runId, text) => {
+        const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
+        if (!snapshot.current) {
+          const preferred = feishu?.status().workspaceId
+          if (preferred && preferred !== snapshot.draftWorkspaceId
+            && snapshot.workspaces.some((workspace) => workspace.id === preferred && workspace.available)) {
+            await callWorker({ id: randomUUID(), action: 'selectWorkspace', workspaceId: preferred })
+          }
+        }
+        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, options: { webEnabled: true } })
+      },
+      cancelRun: (runId) => callWorker({ id: randomUUID(), action: 'cancel', runId }).then(() => undefined),
+      listTasks: async () => await callWorker({ id: randomUUID(), action: 'task', command: { method: 'list' } }) as TaskDefinition[],
+      runTaskNow: (taskId) => callWorker({ id: randomUUID(), action: 'task', command: { method: 'runNow', id: taskId } }),
+      cancelTask: async (taskId) => {
+        const runs = await callWorker({ id: randomUUID(), action: 'task', command: { method: 'runs', taskId } }) as TaskRun[]
+        const activeRun = runs.find((run) => run.status === 'running' || run.status === 'queued')
+        if (!activeRun) throw new Error('这个任务现在没有执行中的记录。')
+        await callWorker({ id: randomUUID(), action: 'task', command: { method: 'cancel', runId: activeRun.id } })
+      },
+      onStatus: publishFeishuStatus,
+      logger: (message, error) => console.error(`[飞书] ${message}`, error instanceof Error ? error.message : error ?? ''),
+    })
+    const feishuRequest = z.discriminatedUnion('method', [
+      z.object({ method: z.literal('status') }),
+      z.object({ method: z.literal('save'), input: z.object({
+        enabled: z.boolean(),
+        appId: z.string().max(64),
+        secret: z.string().max(256).optional(),
+        workspaceId: z.string().max(128).optional(),
+        allowedOpenIds: z.array(z.string().max(128)).max(64).optional(),
+      }) }),
+      z.object({ method: z.literal('approve'), openId: z.string().max(128) }),
+      z.object({ method: z.literal('dismiss'), openId: z.string().max(128) }),
+    ])
+    ipcMain.handle('feishu:request', async (event, input: unknown) => {
+      senderWindow(event)
+      const command = feishuRequest.parse(input)
+      if (!feishu) throw new Error('飞书服务未启动。')
+      if (command.method === 'status') return feishu.status()
+      if (command.method === 'save') {
+        const workspaceId = command.input.workspaceId?.trim()
+        if (workspaceId) {
+          const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
+          if (!snapshot.workspaces.some((space) => space.id === workspaceId)) throw new Error('找不到这个工作文件夹。')
+        }
+        return feishu.save({ ...command.input, workspaceId })
+      }
+      if (command.method === 'approve') return feishu.approve(command.openId)
+      return feishu.dismiss(command.openId)
+    })
+    void feishu.initialize().catch((error) => {
+      console.error('飞书接入启动失败：', error instanceof Error ? error.message : error)
+    })
     ipcMain.handle('data:request', handleDataRequest)
     ipcMain.handle('attachment:request', handleAttachmentRequest)
     ipcMain.handle('artifact:request', handleArtifactRequest)
@@ -393,6 +479,7 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
+    void feishu?.shutdown()
     if (!worker || quitting) return
     event.preventDefault()
     quitting = true
