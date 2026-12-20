@@ -36,16 +36,25 @@ test('ignores malformed and unsupported messages', () => {
   assert.equal(parseInbound(event({ message: { content: JSON.stringify({ text: '   ' }) } }), at), undefined)
 })
 
-test('strips group @mentions using the mention keys', () => {
+test('strips @ placeholders from the text and preserves the mentioned open IDs', () => {
   const value = event({
     message: {
       chat_type: 'group',
       content: JSON.stringify({ text: '@_user_1 本周销量怎么样' }),
-      mentions: [{ key: '@_user_1', name: '店知' }],
+      mentions: [{ key: '@_user_1', name: '店知', id: { open_id: 'ou_bot' } }],
     },
   })
   assert.equal(parseInbound(value, at)?.text, '本周销量怎么样')
-  assert.equal(parseInbound(value, at)?.mentioned, true)
+  assert.deepEqual(parseInbound(value, at)?.mentionedOpenIds, ['ou_bot'])
+})
+
+test('preserves the presence of mentions when Feishu provides no open ID', () => {
+  const value = event({ message: {
+    chat_type: 'group',
+    content: JSON.stringify({ text: '@_all 本周销量怎么样' }),
+    mentions: [{ key: '@_all', name: '所有人' }],
+  } })
+  assert.deepEqual(parseInbound(value, at)?.mentionedOpenIds, [])
 })
 
 test('flattens rich-text posts', () => {

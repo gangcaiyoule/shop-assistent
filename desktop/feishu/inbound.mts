@@ -9,7 +9,8 @@ export type FeishuInbound = {
   threadId?: string
   rootMessageId?: string
   parentMessageId?: string
-  mentioned?: boolean
+  /** Present for messages with mentions, even when no target has an open ID. */
+  mentionedOpenIds?: string[]
   at: string
 }
 
@@ -48,7 +49,12 @@ export function parseInbound(event: unknown, now: () => Date = () => new Date())
   if (threadId || rootMessageId || parentMessageId) inbound.threadId = threadId || rootMessageId || parentMessageId
   if (rootMessageId) inbound.rootMessageId = rootMessageId
   if (parentMessageId) inbound.parentMessageId = parentMessageId
-  if (Array.isArray(message?.mentions) && message.mentions.length > 0) inbound.mentioned = true
+  if (Array.isArray(message?.mentions) && message.mentions.length > 0) {
+    inbound.mentionedOpenIds = message.mentions.flatMap((mention) => {
+      const openId = asString(asObject(asObject(mention)?.id)?.open_id)
+      return openId ? [openId] : []
+    })
+  }
   return inbound
 }
 

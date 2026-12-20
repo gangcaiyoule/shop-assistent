@@ -11,6 +11,7 @@ const APP_ID = 'cli_0123456789abcdef'
 const OWNER = 'ou_owner0000000001'
 const STRANGER = 'ou_stranger000001'
 const CHAT = 'oc_chat0000000000001'
+const BOT = 'ou_lantern000000001'
 
 const cipher = {
   available: () => true,
@@ -32,7 +33,7 @@ async function flush() {
   }
 }
 
-async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text })) {
+async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text }), botOpenId = BOT) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
   const calls = { replies: [], sends: [], images: [], reactions: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
@@ -45,6 +46,7 @@ async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_f
     createTransport: (_config, nextHooks) => {
       hooks = nextHooks
       return {
+        botOpenId,
         async start() { calls.starts += 1; hooks.onState('connected') },
         async close() { calls.closes += 1 },
         async reply(messageId, content, replyInThread) { calls.replies.push({ messageId, content, replyInThread }); calls.order.push(`reply:${content.kind}`) },
@@ -151,7 +153,7 @@ test('group replies open and stay inside a Feishu topic', async (t) => {
   await channel.initialize()
   await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
 
-  emit({ message: { message_id: 'om_group', chat_id: CHAT, chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: '@_user_1 帮我看一下本周销量' }), mentions: [{ key: '@_user_1' }] }, sender: { sender_type: 'user', sender_id: { open_id: OWNER } } })
+  emit({ message: { message_id: 'om_group', chat_id: CHAT, chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: '@_user_1 帮我看一下本周销量' }), mentions: [{ key: '@_user_1', id: { open_id: BOT } }] }, sender: { sender_type: 'user', sender_id: { open_id: OWNER } } })
   await flush()
 
   const reply = calls.replies.find((entry) => entry.messageId === 'om_group')
@@ -161,6 +163,43 @@ test('group replies open and stay inside a Feishu topic', async (t) => {
     { messageId: 'om_group', emojiType: 'DONE' },
   ])
   assert.equal(calls.replies.some((entry) => entry.content.kind === 'text' && /正在分析|我来整理/.test(entry.content.text)), false)
+})
+
+test('a group mention of someone else is ignored, even for a command', async (t) => {
+  const { channel, calls, emit } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  const onlyManager = message({ chatType: 'group', messageId: 'om_manager', text: '@_user_1 今天你就早点下班吧' })
+  onlyManager.message.mentions = [{ key: '@_user_1', id: { open_id: STRANGER } }]
+  const managerCommand = message({ chatType: 'group', messageId: 'om_manager_command', text: '@_user_1 帮助' })
+  managerCommand.message.mentions = onlyManager.message.mentions
+  emit(onlyManager)
+  emit(managerCommand)
+  await flush()
+  assert.deepEqual(calls.order, [])
+  assert.deepEqual(calls.chats, [])
+
+  const both = message({ chatType: 'group', messageId: 'om_both', text: '@_user_1 @_user_2 帮我看销量' })
+  both.message.mentions = [...onlyManager.message.mentions, { key: '@_user_2', id: { open_id: BOT } }]
+  emit(both)
+  await flush()
+  assert.equal(calls.chats.length, 1)
+  assert.equal(calls.chats[0].text, '帮我看销量')
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'reaction:DONE'])
+})
+
+test('group mentions are ignored when the bot identity lookup failed', async (t) => {
+  const { channel, calls, emit } = await fixture(t, undefined, null)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  const mentioned = message({ chatType: 'group', messageId: 'om_unknown_bot', text: '@_user_1 帮我看销量' })
+  mentioned.message.mentions = [{ key: '@_user_1', id: { open_id: BOT } }]
+  emit(mentioned)
+  await flush()
+  assert.deepEqual(calls.order, [])
+  assert.deepEqual(calls.chats, [])
 })
 
 test('only the completed SDK message is sent after the chat succeeds', async (t) => {

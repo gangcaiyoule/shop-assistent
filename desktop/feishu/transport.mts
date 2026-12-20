@@ -2,12 +2,14 @@ export type FeishuOutbound = { kind: 'text'; text: string } | { kind: 'card'; ca
 
 export type FeishuTransportHooks = {
   onEvent(event: unknown): void
+  onBotIdentityError?(error: unknown): void
   onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
 }
 
 export type FeishuMessageQuery = { chatId: string; threadId?: string; limit?: number }
 
 export type FeishuTransport = {
+  readonly botOpenId?: string
   start(): Promise<void>
   close(): Promise<void>
   reply(messageId: string, content: FeishuOutbound, replyInThread?: boolean): Promise<void>
@@ -32,6 +34,7 @@ type ImageApi = { create(input: { data: { image_type: string; image: Buffer } })
 type ReactionApi = { create(input: { path: { message_id: string }; data: { reaction_type: { emoji_type: string } } }): Promise<unknown> }
 
 type SdkClient = {
+  request<T>(input: { method: 'GET'; url: string; timeout: number }): Promise<T>
   im?: {
     message?: MessageApi
     v1?: { message?: MessageApi; messageReaction?: ReactionApi }
@@ -64,8 +67,24 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
   let images: ImageApi | undefined
   let reactions: ReactionApi | undefined
   let closed = false
+  let botOpenId: string | undefined
+
+  async function loadBotIdentity(client: SdkClient) {
+    try {
+      const result = await client.request<{ code: number; msg?: string; bot?: { open_id?: string } }>({
+        method: 'GET', url: '/open-apis/bot/v3/info', timeout: 5000,
+      })
+      if (result.code !== 0 || !result.bot?.open_id) {
+        throw new Error(`飞书机器人信息不可用（${result.code}）：${result.msg || '缺少 open_id'}`)
+      }
+      if (!closed) botOpenId = result.bot.open_id
+    } catch (error) {
+      if (!closed) hooks.onBotIdentityError?.(error)
+    }
+  }
 
   return {
+    get botOpenId() { return botOpenId },
     async start() {
       const sdk = await import('@larksuiteoapi/node-sdk') as unknown as SdkModule
       const client = new sdk.Client(config) as SdkClient
@@ -73,12 +92,18 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       images = client.im?.image
       reactions = client.im?.v1?.messageReaction
       if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
+      await loadBotIdentity(client)
+      if (closed) return
       socket = new sdk.WSClient({
         ...config,
         loggerLevel: sdk.LoggerLevel?.warn,
         onReady: () => { if (!closed) hooks.onState('connected') },
         onReconnecting: () => { if (!closed) hooks.onState('reconnecting') },
-        onReconnected: () => { if (!closed) hooks.onState('connected') },
+        onReconnected: () => {
+          if (closed) return
+          hooks.onState('connected')
+          if (!botOpenId) void loadBotIdentity(client)
+        },
         onError: (error) => {
           if (!closed) hooks.onState('failed', error instanceof Error ? error.message : '飞书长连接已断开。')
         },

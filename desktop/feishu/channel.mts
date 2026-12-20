@@ -6,7 +6,7 @@ import { parseInbound, type FeishuInbound } from './inbound.mjs'
 import { helpText, parseCommand, resolveTask, taskListText } from './commands.mjs'
 import { answerCard, chunkText, errorText, taskCard, taskHeaderCard, taskText } from './format.mjs'
 import { splitPictureParts, type PicturePart } from '../picture-parts.js'
-import type { FeishuTransport } from './transport.mjs'
+import type { FeishuTransport, FeishuTransportHooks } from './transport.mjs'
 import { FeishuThreadStore } from './thread-store.mjs'
 import type { FeishuEvaluationInput, FeishuTaskDecision } from './evaluator.mjs'
 import { FeishuTicketStore } from './ticket-store.mjs'
@@ -18,10 +18,7 @@ export type FeishuChannelOptions = {
   threadStore?: FeishuThreadStore
   ticketStore?: FeishuTicketStore
   evaluateTask?: (input: FeishuEvaluationInput) => Promise<FeishuTaskDecision>
-  createTransport: (config: { appId: string; appSecret: string }, hooks: {
-    onEvent(event: unknown): void
-    onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
-  }) => FeishuTransport
+  createTransport: (config: { appId: string; appSecret: string }, hooks: FeishuTransportHooks) => FeishuTransport
   /** Runs the Feishu question through the same chat pipeline as the desktop composer. */
   runChat: (runId: string, text: string, conversationId?: string, feishuContext?: string) => Promise<void>
   cancelRun?: (runId: string) => Promise<void>
@@ -150,6 +147,10 @@ export class FeishuChannel {
     if (!this.transport || this.disposed) return
     const inbound = parseInbound(event, this.options.now)
     if (!inbound) return
+    if (inbound.chatType === 'group' && inbound.mentionedOpenIds) {
+      const botOpenId = this.transport.botOpenId
+      if (!botOpenId || !inbound.mentionedOpenIds.includes(botOpenId)) return
+    }
     if (!this.remember(inbound.messageId)) return
     this.rememberContext(inbound)
     void this.dispatch(inbound).catch((error) => this.options.logger?.('飞书消息处理失败', error))
@@ -222,6 +223,7 @@ export class FeishuChannel {
     try {
       this.transport = this.options.createTransport({ appId: this.config.appId, appSecret: secret }, {
         onEvent: (event) => this.handleEvent(event),
+        onBotIdentityError: (error) => this.options.logger?.('获取飞书机器人身份失败', error),
         onState: (state, error) => {
           if (state === 'connected') this.setState('connected')
           else if (state === 'reconnecting') this.setState('reconnecting')
@@ -277,7 +279,7 @@ export class FeishuChannel {
       }
       if (command.kind === 'run') { await this.runTask(inbound, command.ref); return }
       if (command.kind === 'stop') { await this.stopTask(inbound, command.ref); return }
-      if (inbound.chatType === 'group' && (inbound.mentioned || await this.hasThreadSession(inbound))) {
+      if (inbound.chatType === 'group' && (inbound.mentionedOpenIds || await this.hasThreadSession(inbound))) {
         this.enqueue({ ...inbound, text })
         return
       }
