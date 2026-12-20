@@ -35,11 +35,20 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
   const seen = new Set<string>()
   let streamedText = ''
   let messageId: string | undefined
+  let currentMessageId: string | undefined
+  let currentText = ''
   let hasText = false
   let separateText = false
 
+  function startMessage(id: string) {
+    if (id === currentMessageId) return
+    currentMessageId = id
+    currentText = ''
+  }
+
   function text(delta: string) {
     if (!delta) return
+    currentText += delta
     emit({ type: 'assistant_delta', text: (separateText && hasText ? '\n\n' : '') + delta })
     hasText = true
     separateText = false
@@ -51,17 +60,19 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
       const part = event.event
       if (part.type === 'message_start') {
         messageId = part.message.id
+        startMessage(messageId)
         streamedText = ''
         separateText = true
       } else if (part.type === 'content_block_delta' && part.delta.type === 'text_delta') {
         streamedText += part.delta.text
         text(part.delta.text)
       } else if (part.type === 'message_delta' && part.delta.stop_reason === 'end_turn') {
-        emit({ type: 'assistant_final' })
+        emit({ type: 'assistant_final', text: currentText })
       }
     } else if (event.type === 'assistant') {
       if (seen.has(event.uuid)) return
       seen.add(event.uuid)
+      startMessage(event.message.id)
       for (const block of event.message.content) {
         if (block.type === 'text') {
           // The CLI can emit one completed block at a time, sharing message.id.
@@ -77,7 +88,7 @@ export function createSdkEventHandler(emit: (event: ChatEvent) => void) {
           emit({ type: 'tool_start', ...call })
         }
       }
-      if (event.message.stop_reason === 'end_turn') emit({ type: 'assistant_final' })
+      if (event.message.stop_reason === 'end_turn') emit({ type: 'assistant_final', text: currentText })
     } else if (event.type === 'user' && Array.isArray(event.message.content)) {
       const results = event.message.content.filter((block) => block.type === 'tool_result')
       for (const block of results) {

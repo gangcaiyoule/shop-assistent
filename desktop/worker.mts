@@ -38,7 +38,7 @@ const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
 const research = createResearchService(profile, { xianyuBrowser })
 const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
-const active = new Map<string, { id: string; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
+const active = new Map<string, { id: string; revision: number; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
 // Serialize changes to the selected conversation only through request acceptance,
 // never through the long-running agent execution.
 let selectionQueue: Promise<unknown> = Promise.resolve()
@@ -47,11 +47,22 @@ function selectOperation<T>(operation: () => Promise<T>): Promise<T> {
   selectionQueue = result.catch(() => undefined)
   return result
 }
+function conversationSummary(conversation: Conversation) {
+  const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+  return summary
+}
+
 async function snapshot() {
   const next = await conversations.snapshot()
-  const running = [...active.values()].find(run => run.conversation?.id === next.current?.id)
-  if (running?.conversation) next.current = structuredClone(running.conversation)
-  return next
+  const activeRuns = []
+  for (const run of active.values()) {
+    const conversation = run.conversation
+    const turn = conversation?.turns.at(-1)
+    if (!conversation || turn?.runId !== run.id) continue
+    if (conversation.id === next.current?.id) next.current = conversation
+    activeRuns.push({ runId: run.id, revision: run.revision, conversation: conversationSummary(conversation), turn })
+  }
+  return structuredClone({ ...next, activeRuns })
 }
 let backgroundRuns = 0
 let dataWrites = 0
@@ -231,6 +242,10 @@ async function recoverCurrentArtifacts() {
   catch (error) { console.warn('历史生成文件暂未恢复，保留原有对话继续读取。', error instanceof Error ? error.message : String(error)) }
 }
 
+function feishuWorkspaceId(request: Extract<Request, { action: 'send' }>, snapshot: Awaited<ReturnType<typeof conversations.snapshot>>) {
+  return snapshot.draftWorkspaceId
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
   if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
@@ -241,25 +256,37 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   const done = new Promise<void>((resolve) => { finish = resolve })
   let emitSteering: ((event: Parameters<typeof applyEvent>[1]) => void) | undefined
   const steering = new SteeringInput(message => emitSteering?.({ type: 'steering', message }))
-  const run = { id: request.runId, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined,
+  const run = { id: request.runId, revision: 0, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined,
     emit: undefined as ((event: Parameters<typeof applyEvent>[1]) => void) | undefined }
   active.set(request.runId, run)
+  const publish = (event: Parameters<typeof applyEvent>[1]) => {
+    reply({ runId: run.id, revision: ++run.revision, event })
+  }
   try {
     const prepared = await selectOperation(async () => {
       const selected = await conversations.snapshot()
-      if ([...active.values()].some(item => item !== run && item.conversation?.id === selected.current?.id && selected.current)) throw new Error('当前对话正在回复。')
+      let target = request.conversationId ? await conversations.get(request.conversationId).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      }) : selected.current ? { conversation: selected.current, workspace: selected.workspaces.find((item) => item.id === selected.current!.workspaceId)! } : undefined
+      if ([...active.values()].some(item => item !== run && item.conversation?.id === target?.conversation.id && target)) throw new Error('当前对话正在回复。')
       const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
       const context = dataContextSchema.optional().parse(request.context)
       const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
       const records = resolved.map((attachment) => attachment.record)
       // Validate all submitted inputs before creating a current conversation or locking its workspace.
-      const draft = (await conversations.snapshot()).current ?? { turns: [] }
+      const draft = target?.conversation ?? { turns: [] }
+      const importedSummaries = await workbooks.listWorkbooks()
       const pendingResources = conversationResources(draft, rawOptions, context, records)
+      // Imported workbooks are shared workspace resources. Every conversation can discover them,
+      // while the Agent still chooses which sheets and ranges to query.
+      pendingResources.workbookIds = [...new Set([...importedSummaries.map((summary) => summary.fileId), ...pendingResources.workbookIds])]
       const available = await attachments.available(pendingResources.attachmentIds)
       const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
       const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
       const options: ChatSendOptions = { ...rawOptions, references }
       const resources = conversationResources(draft, options, context, records)
+      resources.workbookIds = [...new Set([...importedSummaries.map((summary) => summary.fileId), ...resources.workbookIds])]
       const summaries = await availableStore.listWorkbooks()
       for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
       const previous = draft.turns.slice(-12)
@@ -275,16 +302,17 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
       const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
       controller.signal.throwIfAborted()
-      const { conversation, workspace } = await conversations.begin(request.message)
+      const { conversation, workspace } = target ?? (request.conversationId
+        ? await conversations.beginIndependent(request.message, feishuWorkspaceId(request, selected), request.conversationId)
+        : await conversations.begin(request.message))
       conversation.resources = resources
       conversation.sessionPolicy = policy
       conversation.sessionId = undefined
       conversation.turns = [...conversation.turns.slice(-49), turn]
       await conversations.save(conversation)
-      const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
-      reply({ runId: request.runId, event: { type: 'conversation_started', conversation: summary } })
       run.conversation = conversation
-      reply({ runId: request.runId, event: { type: 'message_accepted', attachments: records, options, text: request.message } })
+      publish({ type: 'conversation_started', conversation: conversationSummary(conversation), turn })
+      publish({ type: 'message_accepted', attachments: records, options, text: request.message })
       return { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options }
     })
     const { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options } = prepared
@@ -292,11 +320,11 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     try {
       await mkdir(runConfigDir, { recursive: true })
       const emit = (event: Parameters<typeof applyEvent>[1]) => {
-        applyEvent(turn, event); reply({ runId: request.runId, event })
+        applyEvent(turn, event); publish(event)
         // A failed steering delivery means the card reply never reached the model; let it be answered again.
         if (event.type === 'steering' && event.message.status === 'failed') {
           const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((card) => card.responseId === event.message.id)
-          if (card) { card.submitted = false; reply({ runId: request.runId, event: { type: 'channel_recovery', card: structuredClone(card) } }) }
+          if (card) { card.submitted = false; publish({ type: 'channel_recovery', card: structuredClone(card) }) }
         }
       }
       emitSteering = emit
@@ -308,7 +336,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       conversation.sessionId = await runAgent({
         sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message, steering,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
-        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
+        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry, feishuContext: request.feishuContext,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
         emit,
       })
@@ -317,11 +345,20 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       turn.error = controller.signal.aborted ? String(controller.signal.reason?.message ?? '已停止回复。') : error instanceof Error ? error.message : 'Agent 执行失败。'
       completeInterruptedTools(turn)
     }
-    await conversations.save(conversation)
+    try { await conversations.save(conversation) } catch (error) {
+      turn.finished = false
+      turn.error = error instanceof Error ? error.message : '无法保存对话结果。'
+      throw error
+    }
     if (turn.error) throw new Error(turn.error)
   } finally {
     steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
     active.delete(request.runId)
+    const conversation = run.conversation
+    const turn = conversation?.turns.at(-1)
+    if (conversation && turn?.runId === run.id) {
+      publish({ type: 'conversation_finished', conversation: conversationSummary(conversation), turn })
+    }
     finish()
   }
 }

@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FeishuConfigStore } from '../desktop-dist/feishu/config.mjs'
 import { FeishuChannel } from '../desktop-dist/feishu/channel.mjs'
+import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
 
 const APP_ID = 'cli_0123456789abcdef'
 const OWNER = 'ou_owner0000000001'
 const STRANGER = 'ou_stranger000001'
 const CHAT = 'oc_chat0000000000001'
+const BOT = 'ou_lantern000000001'
 
 const cipher = {
   available: () => true,
@@ -31,10 +33,10 @@ async function flush() {
   }
 }
 
-async function fixture(t) {
+async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text }), botOpenId = BOT) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
-  const calls = { replies: [], sends: [], images: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
+  const calls = { replies: [], sends: [], images: [], reactions: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
   let hooks
   let failCard = false
   let failRender = false
@@ -44,9 +46,11 @@ async function fixture(t) {
     createTransport: (_config, nextHooks) => {
       hooks = nextHooks
       return {
+        botOpenId,
         async start() { calls.starts += 1; hooks.onState('connected') },
         async close() { calls.closes += 1 },
-        async reply(messageId, content) { calls.replies.push({ messageId, content }); calls.order.push(`reply:${content.kind}`) },
+        async reply(messageId, content, replyInThread) { calls.replies.push({ messageId, content, replyInThread }); calls.order.push(`reply:${content.kind}`) },
+        async listMessages() { return [] },
         async send(chatId, content) {
           if (failCard && content.kind === 'card') throw new Error('card rejected')
           calls.sends.push({ chatId, content })
@@ -54,6 +58,7 @@ async function fixture(t) {
         },
         async uploadImage(png) { calls.uploads.push(png); calls.order.push('upload'); return `img_${calls.uploads.length}` },
         async replyImage(messageId, imageKey) { calls.images.push({ messageId, imageKey }); calls.order.push('replyImage') },
+        async addReaction(messageId, emojiType) { calls.reactions.push({ messageId, emojiType }); calls.order.push(`reaction:${emojiType}`) },
         async sendImage(chatId, imageKey) { calls.images.push({ chatId, imageKey }); calls.order.push('sendImage') },
       }
     },
@@ -65,7 +70,7 @@ async function fixture(t) {
     },
     runChat: async (runId, text) => {
       calls.chats.push({ runId, text })
-      channel.handleWorkerReply({ runId, event: { type: 'assistant_delta', text: answer(text) } })
+      await emitAnswer((event) => channel.handleWorkerReply({ runId, event }), answer(text))
     },
     cancelRun: async (runId) => { calls.cancelled = runId },
     listTasks: async () => [],
@@ -143,6 +148,96 @@ test('authorized messages run through the shared chat pipeline once', async (t) 
   assert.equal(calls.chats.length, 1)
 })
 
+test('group replies open and stay inside a Feishu topic', async (t) => {
+  const { channel, calls, emit } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  emit({ message: { message_id: 'om_group', chat_id: CHAT, chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: '@_user_1 帮我看一下本周销量' }), mentions: [{ key: '@_user_1', id: { open_id: BOT } }] }, sender: { sender_type: 'user', sender_id: { open_id: OWNER } } })
+  await flush()
+
+  const reply = calls.replies.find((entry) => entry.messageId === 'om_group')
+  assert.equal(reply.replyInThread, true)
+  assert.deepEqual(calls.reactions.map(({ messageId, emojiType }) => ({ messageId, emojiType })), [
+    { messageId: 'om_group', emojiType: 'Get' },
+    { messageId: 'om_group', emojiType: 'DONE' },
+  ])
+  assert.equal(calls.replies.some((entry) => entry.content.kind === 'text' && /正在分析|我来整理/.test(entry.content.text)), false)
+})
+
+test('a group mention of someone else is ignored, even for a command', async (t) => {
+  const { channel, calls, emit } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  const onlyManager = message({ chatType: 'group', messageId: 'om_manager', text: '@_user_1 今天你就早点下班吧' })
+  onlyManager.message.mentions = [{ key: '@_user_1', id: { open_id: STRANGER } }]
+  const managerCommand = message({ chatType: 'group', messageId: 'om_manager_command', text: '@_user_1 帮助' })
+  managerCommand.message.mentions = onlyManager.message.mentions
+  emit(onlyManager)
+  emit(managerCommand)
+  await flush()
+  assert.deepEqual(calls.order, [])
+  assert.deepEqual(calls.chats, [])
+
+  const both = message({ chatType: 'group', messageId: 'om_both', text: '@_user_1 @_user_2 帮我看销量' })
+  both.message.mentions = [...onlyManager.message.mentions, { key: '@_user_2', id: { open_id: BOT } }]
+  emit(both)
+  await flush()
+  assert.equal(calls.chats.length, 1)
+  assert.equal(calls.chats[0].text, '帮我看销量')
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'reaction:DONE'])
+})
+
+test('group mentions are ignored when the bot identity lookup failed', async (t) => {
+  const { channel, calls, emit } = await fixture(t, undefined, null)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  const mentioned = message({ chatType: 'group', messageId: 'om_unknown_bot', text: '@_user_1 帮我看销量' })
+  mentioned.message.mentions = [{ key: '@_user_1', id: { open_id: BOT } }]
+  emit(mentioned)
+  await flush()
+  assert.deepEqual(calls.order, [])
+  assert.deepEqual(calls.chats, [])
+})
+
+test('only the completed SDK message is sent after the chat succeeds', async (t) => {
+  let finishChat
+  const chatDone = new Promise((resolve) => { finishChat = resolve })
+  const { channel, calls, emit } = await fixture(t, async (emitEvent) => {
+    const receive = createSdkEventHandler(emitEvent)
+    const stream = (event) => receive({ type: 'stream_event', event })
+    const complete = (id, uuid, content, stop_reason) => receive({
+      type: 'assistant', uuid, message: { id, content, stop_reason },
+    })
+    complete('before', 'before', [
+      { type: 'text', text: '我先核对销售数据。' },
+      { type: 'tool_use', id: 'lookup', name: 'Read', input: {} },
+    ], 'tool_use')
+    receive({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'lookup', content: '工具原始结果' }] } })
+    complete('progress', 'progress', [{ type: 'text', text: '我再看一下渠道。' }], 'tool_use')
+    stream({ type: 'message_start', message: { id: 'answer' } })
+    stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '结论：小幅下降。' } })
+    complete('answer', 'answer-1', [{ type: 'text', text: '结论：小幅下降。' }])
+    stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '\n\n营业额下降 2.5%。' } })
+    complete('answer', 'answer-2', [{ type: 'text', text: '\n\n营业额下降 2.5%。' }], 'end_turn')
+    stream({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })
+    await chatDone
+  })
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  emit(message({ messageId: 'om_final' }))
+  await flush()
+  assert.deepEqual(calls.order, ['reaction:Get'])
+  finishChat()
+  await flush()
+
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'reaction:DONE'])
+  assert.equal(calls.replies[0].content.card.body.elements[0].content, '结论：小幅下降。\n\n营业额下降 2.5%。')
+})
+
 test('bot messages are ignored to avoid reply loops', async (t) => {
   const { channel, calls, emit } = await fixture(t)
   await channel.initialize()
@@ -213,7 +308,7 @@ test('html-preview diagrams are rasterized and sent as images', async (t) => {
   assert.equal(cards.length, 2)
   assert.match(cards[0], /先看结论/)
   assert.match(cards[1], /再看后续/)
-  assert.deepEqual(calls.order, ['reply:card', 'upload', 'replyImage', 'reply:card'])
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'upload', 'replyImage', 'reply:card', 'reaction:DONE'])
 })
 
 test('a failed diagram render falls back to a note', async (t) => {

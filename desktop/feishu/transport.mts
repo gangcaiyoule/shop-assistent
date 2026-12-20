@@ -2,32 +2,42 @@ export type FeishuOutbound = { kind: 'text'; text: string } | { kind: 'card'; ca
 
 export type FeishuTransportHooks = {
   onEvent(event: unknown): void
+  onBotIdentityError?(error: unknown): void
   onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
 }
 
+export type FeishuMessageQuery = { chatId: string; threadId?: string; limit?: number }
+
 export type FeishuTransport = {
+  readonly botOpenId?: string
   start(): Promise<void>
   close(): Promise<void>
-  reply(messageId: string, content: FeishuOutbound): Promise<void>
+  reply(messageId: string, content: FeishuOutbound, replyInThread?: boolean): Promise<void>
+  listMessages?(query: FeishuMessageQuery): Promise<unknown[]>
   send(chatId: string, content: FeishuOutbound): Promise<void>
   uploadImage(png: Buffer): Promise<string>
-  replyImage(messageId: string, imageKey: string): Promise<void>
+  replyImage(messageId: string, imageKey: string, replyInThread?: boolean): Promise<void>
+  addReaction(messageId: string, emojiType: string): Promise<void>
   sendImage(chatId: string, imageKey: string): Promise<void>
 }
 
 export type FeishuTransportConfig = { appId: string; appSecret: string }
 
 type MessageApi = {
-  reply(input: { path: { message_id: string }; data: { msg_type: string; content: string } }): Promise<unknown>
+  reaction?: ReactionApi
+  reply(input: { path: { message_id: string }; data: { msg_type: string; content: string; reply_in_thread?: boolean } }): Promise<unknown>
+  list(input: { params: { container_id_type: string; container_id: string; page_size?: number; sort_type?: string; with_sender_name?: boolean } }): Promise<{ data?: { items?: unknown[] } } | null>
   create(input: { params: { receive_id_type: string }; data: { receive_id: string; msg_type: string; content: string } }): Promise<unknown>
 }
 
 type ImageApi = { create(input: { data: { image_type: string; image: Buffer } }): Promise<{ image_key?: string } | null> }
+type ReactionApi = { create(input: { path: { message_id: string }; data: { reaction_type: { emoji_type: string } } }): Promise<unknown> }
 
 type SdkClient = {
+  request<T>(input: { method: 'GET'; url: string; timeout: number }): Promise<T>
   im?: {
     message?: MessageApi
-    v1?: { message?: MessageApi }
+    v1?: { message?: MessageApi; messageReaction?: ReactionApi }
     image?: ImageApi
   }
 }
@@ -55,21 +65,45 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
   let socket: SdkSocket | undefined
   let messages: MessageApi | undefined
   let images: ImageApi | undefined
+  let reactions: ReactionApi | undefined
   let closed = false
+  let botOpenId: string | undefined
+
+  async function loadBotIdentity(client: SdkClient) {
+    try {
+      const result = await client.request<{ code: number; msg?: string; bot?: { open_id?: string } }>({
+        method: 'GET', url: '/open-apis/bot/v3/info', timeout: 5000,
+      })
+      if (result.code !== 0 || !result.bot?.open_id) {
+        throw new Error(`飞书机器人信息不可用（${result.code}）：${result.msg || '缺少 open_id'}`)
+      }
+      if (!closed) botOpenId = result.bot.open_id
+    } catch (error) {
+      if (!closed) hooks.onBotIdentityError?.(error)
+    }
+  }
 
   return {
+    get botOpenId() { return botOpenId },
     async start() {
       const sdk = await import('@larksuiteoapi/node-sdk') as unknown as SdkModule
       const client = new sdk.Client(config) as SdkClient
       messages = client.im?.message ?? client.im?.v1?.message
       images = client.im?.image
+      reactions = client.im?.v1?.messageReaction
       if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
+      await loadBotIdentity(client)
+      if (closed) return
       socket = new sdk.WSClient({
         ...config,
         loggerLevel: sdk.LoggerLevel?.warn,
         onReady: () => { if (!closed) hooks.onState('connected') },
         onReconnecting: () => { if (!closed) hooks.onState('reconnecting') },
-        onReconnected: () => { if (!closed) hooks.onState('connected') },
+        onReconnected: () => {
+          if (closed) return
+          hooks.onState('connected')
+          if (!botOpenId) void loadBotIdentity(client)
+        },
         onError: (error) => {
           if (!closed) hooks.onState('failed', error instanceof Error ? error.message : '飞书长连接已断开。')
         },
@@ -87,9 +121,21 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       socket = undefined
     },
 
-    async reply(messageId, content) {
+    async reply(messageId, content, replyInThread = false) {
       if (!messages) throw new Error('飞书连接尚未建立。')
-      await messages.reply({ path: { message_id: messageId }, data: outbound(content) })
+      await messages.reply({ path: { message_id: messageId }, data: { ...outbound(content), ...(replyInThread ? { reply_in_thread: true } : {}) } })
+    },
+
+    async listMessages(query) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      const result = await messages.list({ params: {
+        container_id_type: query.threadId ? 'thread' : 'chat',
+        container_id: query.threadId ?? query.chatId,
+        page_size: Math.min(50, Math.max(1, query.limit ?? 20)),
+        sort_type: 'ByCreateTimeAsc',
+        with_sender_name: true,
+      } })
+      return result?.data?.items ?? []
     },
 
     async send(chatId, content) {
@@ -105,14 +151,19 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       return key
     },
 
-    async replyImage(messageId, imageKey) {
+    async replyImage(messageId, imageKey, replyInThread = false) {
       if (!messages) throw new Error('飞书连接尚未建立。')
-      await messages.reply({ path: { message_id: messageId }, data: { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
+      await messages.reply({ path: { message_id: messageId }, data: { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }), ...(replyInThread ? { reply_in_thread: true } : {}) } })
     },
 
     async sendImage(chatId, imageKey) {
       if (!messages) throw new Error('飞书连接尚未建立。')
       await messages.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
+    },
+
+    async addReaction(messageId, emojiType) {
+      if (!reactions) throw new Error('飞书 SDK 未提供表情回复接口。')
+      await reactions.create({ path: { message_id: messageId }, data: { reaction_type: { emoji_type: emojiType } } })
     },
   }
 }

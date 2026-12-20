@@ -6,11 +6,23 @@ export type FeishuInbound = {
   chatType: string
   openId: string
   text: string
+  threadId?: string
+  rootMessageId?: string
+  parentMessageId?: string
+  /** Present for messages with mentions, even when no target has an open ID. */
+  mentionedOpenIds?: string[]
   at: string
 }
 
 const asObject = (value: unknown): Json | undefined => (typeof value === 'object' && value !== null ? value as Json : undefined)
 const asString = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+const firstString = (value: Json | undefined, keys: string[]): string | undefined => {
+  for (const key of keys) {
+    const result = asString(value?.[key])
+    if (result) return result
+  }
+  return undefined
+}
 
 /** Normalizes `im.message.receive_v1`; anything unexpected becomes `undefined` instead of throwing. */
 export function parseInbound(event: unknown, now: () => Date = () => new Date()): FeishuInbound | undefined {
@@ -25,13 +37,25 @@ export function parseInbound(event: unknown, now: () => Date = () => new Date())
   // Bots and apps must never reach the agent, otherwise replies feed back into themselves.
   const senderType = asString(sender?.sender_type)
   if (senderType && senderType !== 'user') return undefined
+  const threadId = firstString(message, ['thread_id', 'threadId'])
+  const rootMessageId = firstString(message, ['root_id', 'root_message_id', 'rootMessageId'])
+  const parentMessageId = firstString(message, ['parent_id', 'parent_message_id', 'parentMessageId'])
   const type = asString(message?.message_type)
   const text = type === 'text' || type === 'post' ? extractText(type, asString(message?.content), message?.mentions) : ''
   if (!text) return undefined
-  return {
-    messageId, chatId, chatType: asString(message?.chat_type) ?? 'p2p', openId, text,
-    at: now().toISOString(),
+  const inbound: FeishuInbound = {
+    messageId, chatId, chatType: asString(message?.chat_type) ?? 'p2p', openId, text, at: now().toISOString(),
   }
+  if (threadId || rootMessageId || parentMessageId) inbound.threadId = threadId || rootMessageId || parentMessageId
+  if (rootMessageId) inbound.rootMessageId = rootMessageId
+  if (parentMessageId) inbound.parentMessageId = parentMessageId
+  if (Array.isArray(message?.mentions) && message.mentions.length > 0) {
+    inbound.mentionedOpenIds = message.mentions.flatMap((mention) => {
+      const openId = asString(asObject(asObject(mention)?.id)?.open_id)
+      return openId ? [openId] : []
+    })
+  }
+  return inbound
 }
 
 function extractText(type: string, raw: string | undefined, mentions: unknown): string {

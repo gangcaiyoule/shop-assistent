@@ -52,7 +52,7 @@ function attachmentWorkbookStore(summary: WorkbookSummary, reader: WorkbookReade
   }
 }
 
-/** Only the caller's authorized imported workbooks and current conversation attachments are visible. */
+/** Exposes the imported workbooks selected by the caller together with current conversation attachments. */
 export function combineWorkbookStores(imported: WorkbookStore | undefined, workbookIds: string[], attachments: AttachmentWorkbook[]): WorkbookStore {
   const allowed = new Set(workbookIds)
   const attached = new Map(attachments.map((entry) => [entry.summary.fileId, entry]))

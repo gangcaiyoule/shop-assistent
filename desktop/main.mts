@@ -22,6 +22,9 @@ import { FeishuChannel } from './feishu/channel.mjs'
 import { FeishuConfigStore } from './feishu/config.mjs'
 import { renderPicturePng } from './feishu/picture-render.mjs'
 import { createSdkTransport } from './feishu/transport.mjs'
+import { FeishuThreadStore } from './feishu/thread-store.mjs'
+import { FeishuTicketStore } from './feishu/ticket-store.mjs'
+import { createPromptEvaluator } from './feishu/evaluator.mjs'
 import type { FeishuStatus } from './feishu/contract.js'
 import type { TaskDefinition, TaskNotification, TaskRun } from './task-contract.js'
 
@@ -71,7 +74,7 @@ function startWorker() {
       return
     }
     if ('event' in reply) {
-      if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event)
+      if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event, reply.revision)
       return
     }
     const request = pending.get(reply.id)
@@ -318,8 +321,11 @@ if (!app.requestSingleInstanceLock()) {
     })
     feishu = new FeishuChannel({
       store: feishuStore,
+      threadStore: new FeishuThreadStore(resolve(profile, 'feishu-threads.json')),
+      ticketStore: new FeishuTicketStore(resolve(profile, 'feishu-tickets.json')),
+      evaluateTask: createPromptEvaluator({ workspace: resolve(profile, 'workspace'), configDir: resolve(profile, 'evaluator-agent-profile'), env: workerEnvironment ?? process.env, logger: (message, error) => console.error(`[飞书] ${message}`, error) }),
       createTransport: createSdkTransport,
-      runChat: async (runId, text) => {
+      runChat: async (runId, text, conversationId, feishuContext) => {
         const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
         if (!snapshot.current) {
           const preferred = feishu?.status().workspaceId
@@ -328,7 +334,7 @@ if (!app.requestSingleInstanceLock()) {
             await callWorker({ id: randomUUID(), action: 'selectWorkspace', workspaceId: preferred })
           }
         }
-        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, options: { webEnabled: true } })
+        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, feishuContext, options: { webEnabled: true } })
       },
       cancelRun: (runId) => callWorker({ id: randomUUID(), action: 'cancel', runId }).then(() => undefined),
       listTasks: async () => await callWorker({ id: randomUUID(), action: 'task', command: { method: 'list' } }) as TaskDefinition[],

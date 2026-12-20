@@ -36,15 +36,25 @@ test('ignores malformed and unsupported messages', () => {
   assert.equal(parseInbound(event({ message: { content: JSON.stringify({ text: '   ' }) } }), at), undefined)
 })
 
-test('strips group @mentions using the mention keys', () => {
+test('strips @ placeholders from the text and preserves the mentioned open IDs', () => {
   const value = event({
     message: {
       chat_type: 'group',
       content: JSON.stringify({ text: '@_user_1 本周销量怎么样' }),
-      mentions: [{ key: '@_user_1', name: '店知' }],
+      mentions: [{ key: '@_user_1', name: '店知', id: { open_id: 'ou_bot' } }],
     },
   })
   assert.equal(parseInbound(value, at)?.text, '本周销量怎么样')
+  assert.deepEqual(parseInbound(value, at)?.mentionedOpenIds, ['ou_bot'])
+})
+
+test('preserves the presence of mentions when Feishu provides no open ID', () => {
+  const value = event({ message: {
+    chat_type: 'group',
+    content: JSON.stringify({ text: '@_all 本周销量怎么样' }),
+    mentions: [{ key: '@_all', name: '所有人' }],
+  } })
+  assert.deepEqual(parseInbound(value, at)?.mentionedOpenIds, [])
 })
 
 test('flattens rich-text posts', () => {
@@ -58,4 +68,15 @@ test('flattens rich-text posts', () => {
     },
   })
   assert.equal(parseInbound(value, at)?.text, '经营日报\n今天卖了 10 杯')
+})
+
+
+test('preserves Feishu thread relationships for topic routing', () => {
+  const value = event({
+    message: { thread_id: 'omt_thread', root_id: 'om_root', parent_id: 'om_parent' },
+  })
+  assert.deepEqual(parseInbound(value, at), {
+    messageId: 'om_missing', chatId: 'oc_chat', chatType: 'p2p', openId: 'ou_user', text: '你好',
+    threadId: 'omt_thread', rootMessageId: 'om_root', parentMessageId: 'om_parent', at: '2026-12-18T03:00:00.000Z',
+  })
 })

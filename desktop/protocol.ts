@@ -47,12 +47,13 @@ export type Turn = {
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
-  | { type: 'assistant_final' }
+  | { type: 'assistant_final'; text: string }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }
   | ({ type: 'research_task_start' | 'research_task_result'; taskId: string; role: string; source: string; status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled' | 'timeout'; objective?: string; startedAt?: string; finishedAt?: string })
-  | { type: 'conversation_started'; conversation: ConversationSummary }
+  | { type: 'conversation_started'; conversation: ConversationSummary; turn?: Turn }
+  | { type: 'conversation_finished'; conversation: ConversationSummary; turn: Turn }
   | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions; text?: string }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
   | { type: 'steering'; message: SteeringMessage }
@@ -68,7 +69,7 @@ export type DesktopChat = {
   cancel(runId: string): Promise<void>
   steer(runId: string, messageId: string, message: string, references?: ContextReference[]): Promise<void>
   respondChannel(input: ChannelResponse): Promise<void>
-  onEvent(listener: (runId: string, event: ChatEvent) => void): () => void
+  onEvent(listener: (runId: string, event: ChatEvent, revision?: number) => void): () => void
 }
 
 export type FrameState = { maximized: boolean }
@@ -101,7 +102,7 @@ export type Request = { id: string } & (
   | { action: 'addWorkspace'; path: string }
   | { action: 'selectWorkspace'; workspaceId: string }
   | { action: 'openConversation'; conversationId: string }
-  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
+  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions; conversationId?: string; feishuContext?: string }
   | { action: 'cancel'; runId: string }
   | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
   | { action: 'channelResponse'; input: ChannelResponse }
@@ -115,7 +116,7 @@ export type Request = { id: string } & (
 )
 
 export type Reply = { id: string; value?: WorkerValue; error?: string }
-  | { runId: string; event: ChatEvent }
+  | { runId: string; event: ChatEvent; revision?: number }
   | { taskEvent: TaskEvent }
   | { notificationId: string; notification: TaskNotification }
 

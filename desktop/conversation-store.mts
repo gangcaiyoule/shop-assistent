@@ -184,6 +184,47 @@ export class ConversationStore {
     return this.snapshot()
   }
 
+  async get(id: string): Promise<{ conversation: Conversation; workspace: Workspace }> {
+    return this.transaction(async (index) => {
+      const conversation = await this.read(id)
+      const workspace = index.workspaces.find((item) => item.id === conversation.workspaceId)
+      if (!workspace) throw new Error('找不到这段对话的工作文件夹。')
+      await requireWorkspace(workspace.path)
+      return { conversation, workspace: { ...workspace, available: true } }
+    })
+  }
+
+  async beginIndependent(message: string, workspaceId = 'default', conversationId: string = randomUUID()): Promise<{ conversation: Conversation; workspace: Workspace }> {
+    return this.transaction(async (index) => {
+      const existingIndex = index.conversations.find((item) => item.id === conversationId)
+      if (existingIndex) {
+        try {
+          const conversation = await this.read(conversationId)
+          const workspace = index.workspaces.find((item) => item.id === conversation.workspaceId)
+          if (!workspace) throw new Error('找不到这段对话的工作文件夹。')
+          await requireWorkspace(workspace.path)
+          return { conversation, workspace: { ...workspace, available: true } }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          index.conversations = index.conversations.filter((item) => item.id !== conversationId)
+          if (index.currentId === conversationId) index.currentId = undefined
+        }
+      }
+      const workspace = index.workspaces.find((item) => item.id === workspaceId)
+      if (!workspace) throw new Error('找不到任务绑定的工作文件夹。')
+      await requireWorkspace(workspace.path)
+      const now = new Date().toISOString()
+      const conversation: Conversation = {
+        id: conversationId, workspaceId: workspace.id, title: Array.from(message.replace(/\s+/g, ' ')).slice(0, 32).join(''),
+        createdAt: now, updatedAt: now, turnCount: 0, turns: [],
+      }
+      await writeJSON(this.path(conversation.id), conversation)
+      index.conversations.push(this.summary(conversation))
+      await writeJSON(this.indexFile, index)
+      return { conversation, workspace: { ...workspace, available: true } }
+    })
+  }
+
   async begin(message: string): Promise<{ conversation: Conversation; workspace: Workspace }> {
     return this.transaction(async (index) => {
       const existing = index.currentId ? await this.read(index.currentId) : undefined

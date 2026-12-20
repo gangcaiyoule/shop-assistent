@@ -19,12 +19,14 @@ try {
   const worker = (await readFile(join(root, 'desktop-dist/worker.mjs'), 'utf8')).replace(/import \{ runAgent \} from ['"]\.\/agent.mjs['"];?/, `
 async function runAgent({emit, controller, message}) {
   emit({type:'assistant_delta', text: message + ':start;'});
+  if (message.startsWith('Feishu ')) emit({type:'tool_start', call_id:message, tool:'Read', input:{}});
   const {existsSync} = await import('node:fs');
   await new Promise((resolve, reject) => {
     const timer = setInterval(() => { if(existsSync(${JSON.stringify(temporary)} + '/' + message + '.done')) { clearInterval(timer); resolve() } }, 25);
     const abort = () => { clearInterval(timer); reject(controller.signal.reason) };
     if(controller.signal.aborted) abort(); else controller.signal.addEventListener('abort', abort, {once:true});
   });
+  if (message.startsWith('Feishu ')) emit({type:'tool_result', call_id:message, tool:'Read', ok:true, result:'read'});
   emit({type:'assistant_delta', text: message + ':done;'});
   return 'test-session';
 }`)
@@ -57,10 +59,11 @@ createRoot(document.getElementById('root')).render(<Harness />)
     history:()=>ipcRenderer.invoke('call',{action:'history'}), reset:()=>ipcRenderer.invoke('call',{action:'reset'}),
     openConversation:conversationId=>ipcRenderer.invoke('call',{action:'openConversation',conversationId}),
     send:(runId,message,context,options)=>ipcRenderer.invoke('call',{action:'send',runId,message,context,options}),
+    sendExternal:(runId,message,conversationId)=>ipcRenderer.invoke('call',{action:'send',runId,message,conversationId}),
     steer:(runId,messageId,message)=>ipcRenderer.invoke('call',{action:'steer',runId,messageId,message}),
     cancel:runId=>ipcRenderer.invoke('call',{action:'cancel',runId}),
     selectWorkspace:workspaceId=>ipcRenderer.invoke('call',{action:'selectWorkspace',workspaceId}),
-    onEvent:listener=>{const f=(_event,id,event)=>listener(id,event);ipcRenderer.on('event',f);return ()=>ipcRenderer.removeListener('event',f)}
+    onEvent:listener=>{const f=(_event,id,event,revision)=>listener(id,event,revision);ipcRenderer.on('event',f);return ()=>ipcRenderer.removeListener('event',f)}
   });`)
   await writeFile(entry, `const {app,BrowserWindow,utilityProcess,ipcMain}=require('electron');
 app.whenReady().then(()=>{
@@ -68,7 +71,7 @@ app.whenReady().then(()=>{
  const pending=new Map(); let seq=0;
  const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{preload:${JSON.stringify(preload)},backgroundThrottling:false}});
  worker.on('message',reply=>{
-  if(reply.event) win.webContents.send('event',reply.runId,reply.event);
+  if(reply.event) win.webContents.send('event',reply.runId,reply.event,reply.revision);
   else {const p=pending.get(reply.id); if(p){pending.delete(reply.id);reply.error?p.reject(new Error(reply.error)):p.resolve(reply.value)}}
  });
  ipcMain.handle('call',(_event,request)=>new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});worker.postMessage({...request,id})}));
@@ -131,7 +134,41 @@ app.whenReady().then(()=>{
   await page.waitForFunction(()=>window.chat && !window.chat.restoring)
   assert.equal(await page.evaluate(()=>window.chat.snapshot.current.id),a)
   assert.ok((await page.locator('#messages').innerText()).includes('A:done;'))
+  // An external send reaches the same worker without calling the renderer hook's send().
+  await page.evaluate(async (conversationId) => {
+    window.chat.setDraft('unsent paper draft')
+    window.external = window.testChat.sendExternal(crypto.randomUUID(), 'Feishu visible', conversationId)
+  }, a)
+  await page.waitForFunction(() => window.chat.sending && window.chat.messages.some(message =>
+    message.pending && message.text === 'Feishu visible:start;' && message.tools?.[0]?.call_id === 'Feishu visible'))
+  assert.equal(await page.evaluate(() => window.chat.draft), 'unsent paper draft')
+  await writeFile(join(temporary, 'Feishu visible.done'), 'done')
+  await page.waitForFunction(() => !window.chat.sending && window.chat.messages.some(message =>
+    message.text === 'Feishu visible:start;Feishu visible:done;' && message.tools?.[0]?.ok))
+  assert.equal(await page.evaluate(() => window.chat.snapshot.current.id), a)
+
+  const external = randomUUID()
+  await page.evaluate((conversationId) => {
+    window.external = window.testChat.sendExternal(crypto.randomUUID(), 'Feishu background', conversationId)
+  }, external)
+  await page.waitForFunction(id => window.chat.runningConversationIds.includes(id), external)
+  assert.equal(await page.evaluate(() => window.chat.snapshot.current.id), a)
+  await page.reload()
+  await page.waitForFunction(id => window.chat?.runningConversationIds.includes(id) && !window.chat.restoring, external)
+  assert.equal(await page.evaluate(() => window.chat.snapshot.current.id), a)
+  await page.locator('button[title="Feishu background"]').click()
+  await page.waitForFunction(id => window.chat.snapshot.current?.id === id && window.chat.sending &&
+    window.chat.messages.some(message => message.pending && message.text === 'Feishu background:start;' && message.tools?.length === 1), external)
+  await page.locator('button[title="A"]').click()
+  await page.waitForFunction(id => window.chat.snapshot.current?.id === id && !window.chat.restoring, a)
+  await writeFile(join(temporary, 'Feishu background.done'), 'done')
+  await page.waitForFunction(id => !window.chat.runningConversationIds.includes(id), external)
+  assert.equal(await page.evaluate(() => window.chat.snapshot.current.id), a)
+  await page.locator('button[title="Feishu background"]').click()
+  await page.waitForFunction(() => !window.chat.sending && window.chat.messages.some(message =>
+    message.text === 'Feishu background:start;Feishu background:done;' && message.tools?.[0]?.ok))
   assert.deepEqual(errors,[])
+  console.log('PASS: external runs stream in the visible conversation, recover after reload, and finish in the background without changing selection.')
   console.log('PASS: real worker + IPC + React: background A, new B, concurrent execution, switch back with live text, duplicate-send rejection, cancel only B, A completion preserves draft and saves to A.')
 } finally {
   await app?.close(); await server?.close()
