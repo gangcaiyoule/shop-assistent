@@ -287,12 +287,11 @@ export class FeishuChannel {
           : { action: 'ignore', reason: '未配置任务评估器' } as const
         if (decision.action === 'ignore') return
         if (decision.action === 'ask') { await this.replyText(inbound.messageId, decision.question, inbound.chatType === 'group'); return }
-        const ticket = await this.ensureTicket(inbound, decision)
-        if (ticket?.created) await this.replyText(inbound.messageId, '我来整理这份数据，结果会继续发在这个话题里。', inbound.chatType === 'group')
+        await this.ensureTicket(inbound, decision)
       }
       this.enqueue({ ...inbound, text })
     } catch (error) {
-      await this.safeReply(inbound.messageId, `操作没完成：${errorText(error)}`)
+      await this.safeReply(inbound.messageId, `操作没完成：${errorText(error)}`, inbound.chatType === 'group')
     }
   }
 
@@ -398,8 +397,8 @@ export class FeishuChannel {
     await this.updateTicket(inbound, 'running')
     this.answers.set(runId, { text: '', artifacts: [] })
     this.running.set(runId, { runId, chatId: inbound.chatId })
-    const progress = setTimeout(() => { void this.safeReply(inbound.messageId, '正在分析，结果出来后我发给你。', inbound.chatType === 'group') }, 20_000)
     try {
+      await this.addReaction(inbound.messageId, 'GET')
       const feishuContext = await this.contextFor(inbound)
       await this.options.runChat(runId, inbound.text.slice(0, maxQuestion), conversationId, feishuContext)
       const result = this.answers.get(runId)
@@ -407,18 +406,19 @@ export class FeishuChannel {
       const artifacts = result?.artifacts ?? []
       if (!text && !artifacts.length) {
         await this.deliverText(targetFor(inbound), '已完成，但没有生成文字结果。')
+        await this.addReaction(inbound.messageId, 'DONE')
         return
       }
       const parts = splitPictureParts(text)
       if (artifacts.length) parts.push({ kind: 'markdown', text: `生成文件：${artifacts.join('、')}（可在桌面端查看）` })
       await this.sendParts(targetFor(inbound), parts)
+      await this.addReaction(inbound.messageId, 'DONE')
       await this.updateTicket(inbound, 'succeeded')
     } catch (error) {
       const message = errorText(error)
       await this.updateTicket(inbound, 'failed', message)
       await this.safeReply(inbound.messageId, `这次没能完成：${message}`, inbound.chatType === 'group')
     } finally {
-      clearTimeout(progress)
       this.answers.delete(runId)
       this.running.delete(runId)
     }
@@ -441,6 +441,11 @@ export class FeishuChannel {
       `请让管理员在店知「设置 → 飞书接入」里允许这个 open_id：`,
       inbound.openId,
     ].join('\n'))
+  }
+
+  private async addReaction(messageId: string, emojiType: string): Promise<void> {
+    try { await this.transport?.addReaction(messageId, emojiType) }
+    catch (error) { this.options.logger?.(`飞书 ${emojiType} 表情添加失败`, error) }
   }
 
   private async replyText(messageId: string, text: string, replyInThread = false): Promise<void> {

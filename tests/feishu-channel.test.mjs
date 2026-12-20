@@ -34,7 +34,7 @@ async function flush() {
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
-  const calls = { replies: [], sends: [], images: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
+  const calls = { replies: [], sends: [], images: [], reactions: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
   let hooks
   let failCard = false
   let failRender = false
@@ -55,6 +55,7 @@ async function fixture(t) {
         },
         async uploadImage(png) { calls.uploads.push(png); calls.order.push('upload'); return `img_${calls.uploads.length}` },
         async replyImage(messageId, imageKey) { calls.images.push({ messageId, imageKey }); calls.order.push('replyImage') },
+        async addReaction(messageId, emojiType) { calls.reactions.push({ messageId, emojiType }); calls.order.push(`reaction:${emojiType}`) },
         async sendImage(chatId, imageKey) { calls.images.push({ chatId, imageKey }); calls.order.push('sendImage') },
       }
     },
@@ -154,6 +155,11 @@ test('group replies open and stay inside a Feishu topic', async (t) => {
 
   const reply = calls.replies.find((entry) => entry.messageId === 'om_group')
   assert.equal(reply.replyInThread, true)
+  assert.deepEqual(calls.reactions.map(({ messageId, emojiType }) => ({ messageId, emojiType })), [
+    { messageId: 'om_group', emojiType: 'GET' },
+    { messageId: 'om_group', emojiType: 'DONE' },
+  ])
+  assert.equal(calls.replies.some((entry) => entry.content.kind === 'text' && /正在分析|我来整理/.test(entry.content.text)), false)
 })
 
 test('bot messages are ignored to avoid reply loops', async (t) => {
@@ -226,7 +232,7 @@ test('html-preview diagrams are rasterized and sent as images', async (t) => {
   assert.equal(cards.length, 2)
   assert.match(cards[0], /先看结论/)
   assert.match(cards[1], /再看后续/)
-  assert.deepEqual(calls.order, ['reply:card', 'upload', 'replyImage', 'reply:card'])
+  assert.deepEqual(calls.order, ['reaction:GET', 'reply:card', 'upload', 'replyImage', 'reply:card', 'reaction:DONE'])
 })
 
 test('a failed diagram render falls back to a note', async (t) => {

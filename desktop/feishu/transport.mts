@@ -15,18 +15,21 @@ export type FeishuTransport = {
   send(chatId: string, content: FeishuOutbound): Promise<void>
   uploadImage(png: Buffer): Promise<string>
   replyImage(messageId: string, imageKey: string, replyInThread?: boolean): Promise<void>
+  addReaction(messageId: string, emojiType: string): Promise<void>
   sendImage(chatId: string, imageKey: string): Promise<void>
 }
 
 export type FeishuTransportConfig = { appId: string; appSecret: string }
 
 type MessageApi = {
+  reaction?: ReactionApi
   reply(input: { path: { message_id: string }; data: { msg_type: string; content: string; reply_in_thread?: boolean } }): Promise<unknown>
   list(input: { params: { container_id_type: string; container_id: string; page_size?: number; sort_type?: string; with_sender_name?: boolean } }): Promise<{ data?: { items?: unknown[] } } | null>
   create(input: { params: { receive_id_type: string }; data: { receive_id: string; msg_type: string; content: string } }): Promise<unknown>
 }
 
 type ImageApi = { create(input: { data: { image_type: string; image: Buffer } }): Promise<{ image_key?: string } | null> }
+type ReactionApi = { create(input: { path: { message_id: string }; data: { reaction_type: { emoji_type: string } } }): Promise<unknown> }
 
 type SdkClient = {
   im?: {
@@ -59,6 +62,7 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
   let socket: SdkSocket | undefined
   let messages: MessageApi | undefined
   let images: ImageApi | undefined
+  let reactions: ReactionApi | undefined
   let closed = false
 
   return {
@@ -67,6 +71,7 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       const client = new sdk.Client(config) as SdkClient
       messages = client.im?.message ?? client.im?.v1?.message
       images = client.im?.image
+      reactions = client.im?.v1?.message?.reaction
       if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
       socket = new sdk.WSClient({
         ...config,
@@ -129,6 +134,11 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
     async sendImage(chatId, imageKey) {
       if (!messages) throw new Error('飞书连接尚未建立。')
       await messages.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
+    },
+
+    async addReaction(messageId, emojiType) {
+      if (!reactions) throw new Error('飞书 SDK 未提供表情回复接口。')
+      await reactions.create({ path: { message_id: messageId }, data: { reaction_type: { emoji_type: emojiType } } })
     },
   }
 }

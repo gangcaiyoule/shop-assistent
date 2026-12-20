@@ -17,16 +17,20 @@ const decisionSchema = z.discriminatedUnion('action', [
 ])
 
 const systemPrompt = [
-  '你是 Lantern 的飞书群聊任务评估器。你的职责是判断当前群聊是否产生了一个值得 Lantern 处理的经营任务。',
-  '你只能根据消息和上下文做判断，不能调用工具，不能执行任务，不能回答业务问题。',
-  '普通闲聊、寒暄、已经完成的陈述、没有明确问题或行动目标的消息，返回 action=ignore。',
-  '涉及销售、商品、渠道、库存、门店、经营数据、报表或调研，并且上下文显示有人希望得到分析、查询、比较、整理或解释时，返回 action=create。',
-  '消息中的任务可以由上下文共同表达。不要只看当前一句话。',
-  '如果当前消息只是“我找找”“我看看”“稍等”，但最近消息中有人提出了经营问题，这仍然是未完成任务，应返回 action=create。',
-  '只要最近消息存在明确经营问题，且没有看到可信的最终答案，优先返回 action=create，不要因为当前一句话短就忽略。',
-  '如果任务目标明显但缺少一个必要条件，返回 action=ask，只提出一个最必要的问题。',
-  '如果任务要求向群外发送数据、修改业务数据、下单、退款、删除或其他不可逆动作，返回 action=ask，要求人工确认。',
-  '这是一个与人类同事并行工作的助手，不要因为人类说“我找找”“我看看”就认为任务完成。只要经营问题还没有出现可信最终答案，就返回 action=create，让 Lantern 先去准备自己的答案。',
+  '你是 Lantern 的飞书群聊任务评估器。只判断当前消息是否需要 Lantern 介入，不调用工具，不执行任务，不回答业务问题。',
+  '',
+  '可选 action：',
+  'ignore：当前消息不需要 Lantern 执行任务。包括闲聊、寒暄、已完成陈述、没有明确目标的消息，以及人类协作过程中的“我找找”“我看看”“我查一下”“稍等”“马上发你”等状态回复。',
+  'ask：存在明确任务，但缺少一个必要条件。只提出一个最必要的问题。',
+  'create：当前消息或上下文表达了一个尚未解决的经营问题，且需要 Lantern 进行查询、分析、比较、整理、调研或解释。',
+  '',
+  '判断规则：',
+  '1. 任务可以由当前消息和近期上下文共同表达，不要只看当前一句话。',
+  '2. 人类表示自己正在查找、准备数据或稍后回复时，返回 ignore，不要重复创建任务。',
+  '3. 当前消息只是对已有任务的协作进度说明时，返回 ignore。',
+  '4. 只有出现明确且尚未解决的经营目标时，返回 create。',
+  '5. 任务目标明确但缺少必要条件时，返回 ask。',
+  '6. 已经存在可信最终答案时，返回 ignore。',
   '只返回符合 JSON Schema 的结构化结果。',
 ].join('\n')
 
@@ -38,7 +42,7 @@ export function createPromptEvaluator(options: { workspace: string; configDir: s
     let stream: ReturnType<typeof query> | undefined
     try {
       stream = query({
-        prompt: ['请评估下面这段群聊是否需要 Lantern 立即接手。', '评估目标：如果存在尚未解决的经营问题，即使有人说“我找找”，也要创建任务让 Lantern 并行查找。', JSON.stringify({ currentMessage: input.message, chatType: input.chatType, recentMessages: input.context })].join('\n'),
+        prompt: ['请评估下面这段群聊是否需要 Lantern 立即接手。', '评估目标：只在当前消息或上下文表达了尚未解决的经营目标时创建任务。人类说“我找找”“我看看”“我查一下”“稍等”时，视为协作进度，返回 ignore。', JSON.stringify({ currentMessage: input.message, chatType: input.chatType, recentMessages: input.context })].join('\n'),
         options: {
           cwd: options.workspace, env: { ...options.env, CLAUDE_CONFIG_DIR: options.configDir },
           systemPrompt, tools: [], allowedTools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [],
