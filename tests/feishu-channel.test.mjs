@@ -156,7 +156,7 @@ test('group replies open and stay inside a Feishu topic', async (t) => {
   const reply = calls.replies.find((entry) => entry.messageId === 'om_group')
   assert.equal(reply.replyInThread, true)
   assert.deepEqual(calls.reactions.map(({ messageId, emojiType }) => ({ messageId, emojiType })), [
-    { messageId: 'om_group', emojiType: 'GET' },
+    { messageId: 'om_group', emojiType: 'Get' },
     { messageId: 'om_group', emojiType: 'DONE' },
   ])
   assert.equal(calls.replies.some((entry) => entry.content.kind === 'text' && /正在分析|我来整理/.test(entry.content.text)), false)
@@ -232,7 +232,7 @@ test('html-preview diagrams are rasterized and sent as images', async (t) => {
   assert.equal(cards.length, 2)
   assert.match(cards[0], /先看结论/)
   assert.match(cards[1], /再看后续/)
-  assert.deepEqual(calls.order, ['reaction:GET', 'reply:card', 'upload', 'replyImage', 'reply:card', 'reaction:DONE'])
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'upload', 'replyImage', 'reply:card', 'reaction:DONE'])
 })
 
 test('a failed diagram render falls back to a note', async (t) => {

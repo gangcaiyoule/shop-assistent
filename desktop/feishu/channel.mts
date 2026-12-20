@@ -398,7 +398,7 @@ export class FeishuChannel {
     this.answers.set(runId, { text: '', artifacts: [] })
     this.running.set(runId, { runId, chatId: inbound.chatId })
     try {
-      await this.addReaction(inbound.messageId, 'GET')
+      await this.addReaction(inbound.messageId, 'Get')
       const feishuContext = await this.contextFor(inbound)
       await this.options.runChat(runId, inbound.text.slice(0, maxQuestion), conversationId, feishuContext)
       const result = this.answers.get(runId)

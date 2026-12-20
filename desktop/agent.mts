@@ -168,7 +168,11 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     `当前会话工作簿与引用（资料）：${workbook.promptContext}`,
     `可供脚本直接读取的 inputPaths：${JSON.stringify(inputPaths)}。没有副本路径的工作簿可用业务工具查询。`,
     `当前会话附件（资料）：${JSON.stringify(attachmentSources(available))}`,
-    ...(feishuContext ? ['当前请求来自飞书。最终回复由 Lantern 自动投递到原始消息的话题中，不要调用发送消息工具。若当前问题依赖群聊背景、含有指代词或上下文不足，先调用 feishu_get_current_context。'] : []),
+    ...(feishuContext ? [
+      '当前请求来自飞书。最终回复由 Lantern 自动投递到原始消息的话题中，不要调用发送消息工具。',
+      '飞书回合必须静默执行。不要输出工具计划、进度说明、阶段汇报、思考过程或等待提示。不要使用“我先查看”“正在分析”“我来整理”“接下来我会”等过程性开场。工具调用直接执行，所有中间结果只用于内部判断，最终只输出完成后的答案、数据和必要说明。',
+      '若任务需要读取群聊背景或当前话题上下文，先调用 feishu_get_current_context，再直接完成任务。',
+    ] : []),
     `用户的当前问题：${message}`,
   ].join('\n')
   const prompt = sessionId || previous.length === 0 ? current : [

@@ -34,7 +34,7 @@ type ReactionApi = { create(input: { path: { message_id: string }; data: { react
 type SdkClient = {
   im?: {
     message?: MessageApi
-    v1?: { message?: MessageApi }
+    v1?: { message?: MessageApi; messageReaction?: ReactionApi }
     image?: ImageApi
   }
 }
@@ -71,7 +71,7 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       const client = new sdk.Client(config) as SdkClient
       messages = client.im?.message ?? client.im?.v1?.message
       images = client.im?.image
-      reactions = client.im?.v1?.message?.reaction
+      reactions = client.im?.v1?.messageReaction
       if (!messages) throw new Error('飞书 SDK 未提供消息接口，请升级依赖。')
       socket = new sdk.WSClient({
         ...config,
