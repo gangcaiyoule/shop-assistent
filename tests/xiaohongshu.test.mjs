@@ -59,6 +59,16 @@ test('detail and loaded comments resolve the private signed reference only insid
   await assert.rejects(service.command({ method: 'openReference', refId: ref }), { code: 'NOT_FOUND' })
 })
 
+test('XHS channel validation fills note kind and explains invalid kinds', async t => {
+  const { service } = await fixture(t, async (name, args) => name === 'search_feeds' ? xhsFeeds() : { feed_id: 'note-1', data: { note: { title: '标题', desc: '正文', user: { nickname: '作者' } } } })
+  const ref = (await service.execute(search, signal())).sourceResults[0].items[0].refId
+  const normalized = await service.execute({ action: 'read', sources: ['xiaohongshu'], target: ref }, signal())
+  assert.equal(normalized.status, 'success')
+  const invalid = await service.execute({ action: 'read', sources: ['xiaohongshu'], kind: 'product', target: ref }, signal())
+  assert.equal(invalid.sourceResults[0].error.code, 'UNSUPPORTED')
+  assert.match(invalid.sourceResults[0].error.userAction, /kind 设置为 note/)
+})
+
 test('malformed detail or search data is an error rather than an empty successful result', async t => {
   const { service } = await fixture(t, async () => ({ unexpected: [] }))
   assert.equal((await service.execute(search, signal())).sourceResults[0].error.code, 'UPSTREAM_BROKEN')
@@ -257,3 +267,4 @@ test('cancel connection interrupts a hung QR request and unblocks service manage
   assert.equal((await runtime.status()).connectionPhase, 'cancelled')
   await service.command({ method: 'disconnect', source: 'xiaohongshu' })
 })
+

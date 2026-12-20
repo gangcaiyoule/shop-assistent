@@ -194,6 +194,26 @@ test('an HTTP 429 review response starts the same persisted JD cooldown as a fre
   assert.ok(saved.channels.jd.retryAfter)
 })
 
+test('execution start callback waits until the JD queue grants execution', async (t) => {
+  let evalCount = 0
+  const { service, calls } = await fixture(t, async (args) => {
+    if (args.includes('eval')) {
+      evalCount += 1
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+    return snapshot()
+  })
+  const starts = []
+  const first = service.execute(jdSearch, signal(), true, undefined, undefined, () => starts.push('first'))
+  while (!calls.some((entry) => entry.args.includes('eval'))) await new Promise((resolve) => setTimeout(resolve, 1))
+  const second = service.execute(jdSearch, signal(), true, undefined, undefined, () => starts.push('second'))
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(starts, ['first'])
+  assert.equal(evalCount, 1)
+  await Promise.all([first, second])
+  assert.deepEqual(starts, ['first', 'second'])
+})
+
 test('detail and review requests share a cancellable JD interval, not just search requests', async (t) => {
   const { profile, run, calls } = await fixture(t, snapshot({ comments: [{ text: '已加载的评价', truncated: false }] }))
   const service = createResearchService(profile, { run, searchInterval: 200 })

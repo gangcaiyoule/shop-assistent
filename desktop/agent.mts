@@ -69,6 +69,7 @@ type Options = {
   extraTools?: SdkMcpToolDefinition<any>[]
   research?: ResearchService
   dataRegistry?: DataResultRegistry
+  researchExecutionStarted?: () => void
   feishuContext?: string
 }
 
@@ -84,7 +85,7 @@ export async function* agentUserMessage(text: string, attachments: ResolvedAttac
   ] } }
 }
 
-export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, steering, researchOnly = false, feishuContext }: Options) {
+export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, researchExecutionStarted, steering, researchOnly = false, feishuContext }: Options) {
   if (!process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
     throw new Error('尚未配置模型凭据。请按项目 README 配置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。')
   }
@@ -117,7 +118,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
   }
   const suningDecider = createSuningDecider({ workspace, configDir, env })
   const xianyuDecider = createXianyuDecider({ workspace, configDir, env })
-  const childAgent: ResearchChildAgentRunner | undefined = research && !researchOnly ? async ({ task, signal: childSignal, emit: childEmit }) => {
+  const childAgent: ResearchChildAgentRunner | undefined = research && !researchOnly ? async ({ task, signal: childSignal, emit: childEmit, onExecutionStart }) => {
     const childController = new AbortController()
     const abortChild = () => childController.abort(childSignal.reason ?? new Error('研究子任务已停止。'))
     if (childSignal.aborted) abortChild()
@@ -138,6 +139,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
           '完成后用简短文字概括已取得的资料和证据缺口。',
         ].join('\n'),
         previous: [], workspace, configDir: childConfigDir, controller: childController,
+        researchExecutionStarted: onExecutionStart,
         emit: (event) => {
           if (event.type === 'tool_result' && event.tool === 'research' && event.result && typeof event.result === 'object') {
             const value = event.result as Partial<ResearchResult>
@@ -159,7 +161,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     }
   } : undefined
   const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...(feishuContext ? [createFeishuContextTool(feishuContext)] : []), ...extraTools,
-    ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, suningDecider, xianyuDecider),
+    ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, suningDecider, xianyuDecider, researchExecutionStarted),
       ...(!researchOnly ? [createResearchOrchestratorTool(research, controller.signal, emit, webEnabled, suningDecider, xianyuDecider, childAgent)] : [])] : [])]
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
   const xhs = !researchOnly && webEnabled && research ? await research.xhs.agentConfig() : undefined

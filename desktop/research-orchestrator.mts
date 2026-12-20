@@ -11,6 +11,7 @@ export type ResearchChildAgentRunner = (input: {
   task: ResearchTask
   signal: AbortSignal
   emit: (event: ChatEvent) => void
+  onExecutionStart: () => void
 }) => Promise<ResearchResult>
 
 const WORKER_TIMEOUT_MS = 90_000
@@ -42,7 +43,11 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
   const abort = () => controller.abort(parentSignal.reason ?? new Error('调研已停止。'))
   if (parentSignal.aborted) abort()
   else parentSignal.addEventListener('abort', abort, { once: true })
-  const timeout = setTimeout(() => controller.abort(new Error('调研子任务超时。')), WORKER_TIMEOUT_MS)
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const startExecutionTimeout = () => {
+    if (timeout !== undefined) return
+    timeout = setTimeout(() => controller.abort(new Error('调研子任务超时。')), WORKER_TIMEOUT_MS)
+  }
   emit({ type: 'research_task_start', taskId: task.id, role: task.role, source: task.source, objective: task.objective, status: 'running', startedAt: new Date(startedAt).toISOString() })
   emit({ type: 'tool_start', tool: 'research', call_id, input: task.input, researchTaskId: task.id, agentRole: task.role })
   try {
@@ -55,8 +60,8 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
           } else if (event.type === 'channel_recovery' || event.type === 'research_task_start' || event.type === 'research_task_result') {
             emit(event)
           }
-        } })
-      : service.execute(task.input, controller.signal, webEnabled, decide, xianyuDecide))
+        }, onExecutionStart: startExecutionTimeout })
+      : service.execute(task.input, controller.signal, webEnabled, decide, xianyuDecide, startExecutionTimeout))
     const finishedAt = Date.now()
     const output = taskResult(task, result, startedAt, finishedAt)
     emit({ type: 'research_task_result', taskId: task.id, role: task.role, source: task.source, objective: task.objective, status: output.status, startedAt: output.startedAt, finishedAt: output.finishedAt })
@@ -75,7 +80,7 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
     emit({ type: 'tool_result', tool: 'research', call_id, input: task.input, result: { status: output.status, error: output.error }, ok: false, researchTaskId: task.id, agentRole: task.role })
     return output
   } finally {
-    clearTimeout(timeout)
+    if (timeout !== undefined) clearTimeout(timeout)
     parentSignal.removeEventListener('abort', abort)
   }
 }
@@ -103,8 +108,9 @@ export function createResearchOrchestratorTool(service: ResearchService, signal:
         cancelled: results.filter((result) => result.status === 'cancelled').length,
         conflicts: [], startedAt: new Date(startedAt).toISOString(), finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt,
       }
-      emit({ type: 'tool_result', tool: 'research_orchestrator', call_id, input: raw, result: bundle, ok: true })
-      return { content: [{ type: 'text' as const, text: JSON.stringify(bundle) }] }
+      const usable = bundle.completed > 0 || results.some((result) => result.status === 'partial')
+      emit({ type: 'tool_result', tool: 'research_orchestrator', call_id, input: raw, result: bundle, ok: usable })
+      return { content: [{ type: 'text' as const, text: JSON.stringify(bundle) }], ...(!usable ? { isError: true } : {}) }
     } catch (error) {
       const result = { error: { code: signal.aborted ? 'CANCELLED' : 'BAD_INPUT', message: signal.aborted ? '调研已停止。' : error instanceof Error ? error.message : '编排参数无效。' } }
       emit({ type: 'tool_result', tool: 'research_orchestrator', call_id, input: raw, result, ok: false })
