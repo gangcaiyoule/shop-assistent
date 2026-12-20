@@ -74,7 +74,7 @@ function startWorker() {
       return
     }
     if ('event' in reply) {
-      if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event)
+      if (window && !window.isDestroyed()) window.webContents.send('chat:event', reply.runId, reply.event, reply.revision)
       return
     }
     const request = pending.get(reply.id)

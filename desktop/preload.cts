@@ -25,7 +25,7 @@ const api: DesktopAPI = {
   steer: (runId, messageId, message, references) => ipcRenderer.invoke('chat:steer', runId, messageId, message, references),
   respondChannel: (input) => ipcRenderer.invoke('chat:channelResponse', input),
   onEvent(listener) {
-    const receive = (_event: Electron.IpcRendererEvent, runId: string, event: ChatEvent) => listener(runId, event)
+    const receive = (_event: Electron.IpcRendererEvent, runId: string, event: ChatEvent, revision?: number) => listener(runId, event, revision)
     ipcRenderer.on('chat:event', receive)
     return () => ipcRenderer.removeListener('chat:event', receive)
   },

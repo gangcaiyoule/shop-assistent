@@ -21,9 +21,12 @@ export type ConversationSummary = {
 export type ConversationResources = { workbookIds: string[]; attachmentIds: string[]; references: ContextReference[] }
 export type Conversation = ConversationSummary & { sessionId?: string; sessionPolicy?: string; resources?: ConversationResources; turns: Turn[] }
 
+export type ActiveChatRun = { runId: string; revision: number; conversation: ConversationSummary; turn: Turn }
+
 export type ChatSnapshot = {
   workspaces: Workspace[]
   conversations: ConversationSummary[]
   draftWorkspaceId: string
   current?: Conversation
+  activeRuns?: ActiveChatRun[]
 }
