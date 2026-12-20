@@ -8,7 +8,7 @@ import { answerCard, chunkText, errorText, taskCard, taskHeaderCard, taskText } 
 import { splitPictureParts, type PicturePart } from '../picture-parts.js'
 import type { FeishuTransport } from './transport.mjs'
 import { FeishuThreadStore } from './thread-store.mjs'
-import { evaluateFeishuMessage } from './evaluator.mjs'
+import type { FeishuEvaluationInput, FeishuTaskDecision } from './evaluator.mjs'
 import { FeishuTicketStore } from './ticket-store.mjs'
 
 export type FeishuNotifyResult = { delivered: boolean; skipped?: boolean; error?: string }
@@ -17,6 +17,7 @@ export type FeishuChannelOptions = {
   store: FeishuConfigStore
   threadStore?: FeishuThreadStore
   ticketStore?: FeishuTicketStore
+  evaluateTask?: (input: FeishuEvaluationInput) => Promise<FeishuTaskDecision>
   createTransport: (config: { appId: string; appSecret: string }, hooks: {
     onEvent(event: unknown): void
     onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
@@ -65,6 +66,7 @@ export class FeishuChannel {
   private readonly answers = new Map<string, { text: string; artifacts: string[] }>()
   private readonly running = new Map<string, { runId: string; chatId: string }>()
   private readonly queues = new Map<string, Promise<void>>()
+  private readonly recentMessages = new Map<string, string[]>()
 
   constructor(private readonly options: FeishuChannelOptions) {}
 
@@ -145,6 +147,7 @@ export class FeishuChannel {
     const inbound = parseInbound(event, this.options.now)
     if (!inbound) return
     if (!this.remember(inbound.messageId)) return
+    this.rememberContext(inbound)
     void this.dispatch(inbound).catch((error) => this.options.logger?.('飞书消息处理失败', error))
   }
 
@@ -275,10 +278,13 @@ export class FeishuChannel {
         return
       }
       if (inbound.chatType === 'group') {
-        const decision = evaluateFeishuMessage(text, inbound.chatType)
+        const decision = this.options.evaluateTask
+          ? await this.options.evaluateTask({ message: text, chatType: inbound.chatType, context: this.recentMessages.get(inbound.chatId) ?? [] })
+          : { action: 'ignore', reason: '未配置任务评估器' } as const
         if (decision.action === 'ignore') return
         if (decision.action === 'ask') { await this.replyText(inbound.messageId, decision.question); return }
-        await this.ensureTicket(inbound, decision)
+        const ticket = await this.ensureTicket(inbound, decision)
+        if (ticket?.created) await this.replyText(inbound.messageId, '我来整理这份数据，结果会继续发在这个话题里。')
       }
       this.enqueue({ ...inbound, text })
     } catch (error) {
@@ -321,6 +327,12 @@ export class FeishuChannel {
     await this.replyText(inbound.messageId, `已请求停止「${resolved.task.title}」正在执行的记录。`)
   }
 
+  private rememberContext(inbound: FeishuInbound) {
+    const messages = this.recentMessages.get(inbound.chatId) ?? []
+    messages.push(`${inbound.openId}: ${inbound.text}`)
+    this.recentMessages.set(inbound.chatId, messages.slice(-30))
+  }
+
   private async hasThreadSession(inbound: FeishuInbound): Promise<boolean> {
     const store = this.options.threadStore
     if (!store) return false
@@ -329,17 +341,18 @@ export class FeishuChannel {
     return Boolean(await store.get(threadId))
   }
 
-  private async ensureTicket(inbound: FeishuInbound, decision: Extract<ReturnType<typeof evaluateFeishuMessage>, { action: 'create' }>) {
+  private async ensureTicket(inbound: FeishuInbound, decision: Extract<FeishuTaskDecision, { action: 'create' }>) {
     if (!this.options.ticketStore) return
     const threadId = inbound.rootMessageId ?? inbound.threadId ?? inbound.messageId
     const existing = await this.options.ticketStore.findByThread(threadId)
-    if (existing) return existing
+    if (existing) return { ticket: existing, created: false }
     const conversationId = await this.conversationId(inbound)
     if (!conversationId) return
-    return this.options.ticketStore.create({
+    const ticket = await this.options.ticketStore.create({
       threadId, chatId: inbound.chatId, rootMessageId: inbound.rootMessageId ?? inbound.messageId,
       conversationId, goal: decision.goal, category: decision.category, confidence: decision.confidence,
     })
+    return { ticket, created: true }
   }
 
   private enqueue(inbound: FeishuInbound): void {

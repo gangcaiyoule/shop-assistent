@@ -24,6 +24,7 @@ import { renderPicturePng } from './feishu/picture-render.mjs'
 import { createSdkTransport } from './feishu/transport.mjs'
 import { FeishuThreadStore } from './feishu/thread-store.mjs'
 import { FeishuTicketStore } from './feishu/ticket-store.mjs'
+import { createPromptEvaluator } from './feishu/evaluator.mjs'
 import type { FeishuStatus } from './feishu/contract.js'
 import type { TaskDefinition, TaskNotification, TaskRun } from './task-contract.js'
 
@@ -322,6 +323,7 @@ if (!app.requestSingleInstanceLock()) {
       store: feishuStore,
       threadStore: new FeishuThreadStore(resolve(profile, 'feishu-threads.json')),
       ticketStore: new FeishuTicketStore(resolve(profile, 'feishu-tickets.json')),
+      evaluateTask: createPromptEvaluator({ workspace: resolve(profile, 'workspace'), configDir: resolve(profile, 'evaluator-agent-profile'), env: workerEnvironment ?? process.env, logger: (message, error) => console.error(`[飞书] ${message}`, error) }),
       createTransport: createSdkTransport,
       runChat: async (runId, text, conversationId) => {
         const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
