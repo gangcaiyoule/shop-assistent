@@ -231,6 +231,10 @@ async function recoverCurrentArtifacts() {
   catch (error) { console.warn('历史生成文件暂未恢复，保留原有对话继续读取。', error instanceof Error ? error.message : String(error)) }
 }
 
+function feishuWorkspaceId(request: Extract<Request, { action: 'send' }>, snapshot: Awaited<ReturnType<typeof conversations.snapshot>>) {
+  return snapshot.draftWorkspaceId
+}
+
 async function send(request: Extract<Request, { action: 'send' }>) {
   if (shuttingDown) throw new Error('应用正在关闭。')
   if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
@@ -247,13 +251,17 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   try {
     const prepared = await selectOperation(async () => {
       const selected = await conversations.snapshot()
-      if ([...active.values()].some(item => item !== run && item.conversation?.id === selected.current?.id && selected.current)) throw new Error('当前对话正在回复。')
+      let target = request.conversationId ? await conversations.get(request.conversationId).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      }) : selected.current ? { conversation: selected.current, workspace: selected.workspaces.find((item) => item.id === selected.current!.workspaceId)! } : undefined
+      if ([...active.values()].some(item => item !== run && item.conversation?.id === target?.conversation.id && target)) throw new Error('当前对话正在回复。')
       const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
       const context = dataContextSchema.optional().parse(request.context)
       const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
       const records = resolved.map((attachment) => attachment.record)
       // Validate all submitted inputs before creating a current conversation or locking its workspace.
-      const draft = (await conversations.snapshot()).current ?? { turns: [] }
+      const draft = target?.conversation ?? { turns: [] }
       const pendingResources = conversationResources(draft, rawOptions, context, records)
       const available = await attachments.available(pendingResources.attachmentIds)
       const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
@@ -275,7 +283,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
       const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
       controller.signal.throwIfAborted()
-      const { conversation, workspace } = await conversations.begin(request.message)
+      const { conversation, workspace } = target ?? await conversations.beginIndependent(request.message, feishuWorkspaceId(request, selected))
       conversation.resources = resources
       conversation.sessionPolicy = policy
       conversation.sessionId = undefined

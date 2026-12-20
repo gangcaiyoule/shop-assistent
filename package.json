@@ -16,7 +16,7 @@
     "test:research": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/research.test.mjs tests/research-jd.test.mjs tests/research-suning.test.mjs tests/research-xianyu.test.mjs tests/research-bilibili.test.mjs",
     "test:research:browser": "tsc -p desktop/tsconfig.json && node tests/research-jd-browser.mjs && node --test --test-concurrency=1 tests/research-suning-browser.test.mjs tests/research-xianyu-browser.test.mjs",
     "test:conversations": "tsc -p desktop/tsconfig.json && node --test tests/conversation.test.mjs",
-    "test:feishu": "tsc -p desktop/tsconfig.json && node --test tests/feishu-config.test.mjs tests/feishu-inbound.test.mjs tests/feishu-commands.test.mjs tests/feishu-channel.test.mjs",
+    "test:feishu": "tsc -p desktop/tsconfig.json && node --test tests/feishu-config.test.mjs tests/feishu-inbound.test.mjs tests/feishu-commands.test.mjs tests/feishu-evaluator.test.mjs tests/feishu-channel.test.mjs",
     "test:feishu:ui": "npm run desktop:build && node tests/feishu-settings-smoke.mjs",
     "test:shell": "tsc -p desktop/tsconfig.json && node --test tests/shell.test.mjs",
     "test:shell:live": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/shell-live.test.mjs",

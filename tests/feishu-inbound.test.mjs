@@ -45,6 +45,7 @@ test('strips group @mentions using the mention keys', () => {
     },
   })
   assert.equal(parseInbound(value, at)?.text, '本周销量怎么样')
+  assert.equal(parseInbound(value, at)?.mentioned, true)
 })
 
 test('flattens rich-text posts', () => {
@@ -58,4 +59,15 @@ test('flattens rich-text posts', () => {
     },
   })
   assert.equal(parseInbound(value, at)?.text, '经营日报\n今天卖了 10 杯')
+})
+
+
+test('preserves Feishu thread relationships for topic routing', () => {
+  const value = event({
+    message: { thread_id: 'omt_thread', root_id: 'om_root', parent_id: 'om_parent' },
+  })
+  assert.deepEqual(parseInbound(value, at), {
+    messageId: 'om_missing', chatId: 'oc_chat', chatType: 'p2p', openId: 'ou_user', text: '你好',
+    threadId: 'omt_thread', rootMessageId: 'om_root', parentMessageId: 'om_parent', at: '2026-12-18T03:00:00.000Z',
+  })
 })

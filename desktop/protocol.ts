@@ -101,7 +101,7 @@ export type Request = { id: string } & (
   | { action: 'addWorkspace'; path: string }
   | { action: 'selectWorkspace'; workspaceId: string }
   | { action: 'openConversation'; conversationId: string }
-  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions }
+  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions; conversationId?: string }
   | { action: 'cancel'; runId: string }
   | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
   | { action: 'channelResponse'; input: ChannelResponse }

@@ -22,6 +22,8 @@ import { FeishuChannel } from './feishu/channel.mjs'
 import { FeishuConfigStore } from './feishu/config.mjs'
 import { renderPicturePng } from './feishu/picture-render.mjs'
 import { createSdkTransport } from './feishu/transport.mjs'
+import { FeishuThreadStore } from './feishu/thread-store.mjs'
+import { FeishuTicketStore } from './feishu/ticket-store.mjs'
 import type { FeishuStatus } from './feishu/contract.js'
 import type { TaskDefinition, TaskNotification, TaskRun } from './task-contract.js'
 
@@ -318,8 +320,10 @@ if (!app.requestSingleInstanceLock()) {
     })
     feishu = new FeishuChannel({
       store: feishuStore,
+      threadStore: new FeishuThreadStore(resolve(profile, 'feishu-threads.json')),
+      ticketStore: new FeishuTicketStore(resolve(profile, 'feishu-tickets.json')),
       createTransport: createSdkTransport,
-      runChat: async (runId, text) => {
+      runChat: async (runId, text, conversationId) => {
         const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
         if (!snapshot.current) {
           const preferred = feishu?.status().workspaceId
@@ -328,7 +332,7 @@ if (!app.requestSingleInstanceLock()) {
             await callWorker({ id: randomUUID(), action: 'selectWorkspace', workspaceId: preferred })
           }
         }
-        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, options: { webEnabled: true } })
+        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, options: { webEnabled: true } })
       },
       cancelRun: (runId) => callWorker({ id: randomUUID(), action: 'cancel', runId }).then(() => undefined),
       listTasks: async () => await callWorker({ id: randomUUID(), action: 'task', command: { method: 'list' } }) as TaskDefinition[],
