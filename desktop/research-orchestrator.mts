@@ -15,6 +15,7 @@ export type ResearchChildAgentRunner = (input: {
 }) => Promise<ResearchResult>
 
 const WORKER_TIMEOUT_MS = 90_000
+const XHS_WORKER_TIMEOUT_MS = 720_000
 
 function resultError(result: ResearchResult) {
   return result.sourceResults.find((entry) => entry.status === 'failed')?.error?.message
@@ -46,7 +47,8 @@ async function runWorker(task: ResearchTask, service: ResearchService, parentSig
   let timeout: ReturnType<typeof setTimeout> | undefined
   const startExecutionTimeout = () => {
     if (timeout !== undefined) return
-    timeout = setTimeout(() => controller.abort(new Error('调研子任务超时。')), WORKER_TIMEOUT_MS)
+    const timeoutMs = task.source === 'xiaohongshu' ? XHS_WORKER_TIMEOUT_MS : WORKER_TIMEOUT_MS
+    timeout = setTimeout(() => controller.abort(new Error('调研子任务超时。')), timeoutMs)
   }
   emit({ type: 'research_task_start', taskId: task.id, role: task.role, source: task.source, objective: task.objective, status: 'running', startedAt: new Date(startedAt).toISOString() })
   emit({ type: 'tool_start', tool: 'research', call_id, input: task.input, researchTaskId: task.id, agentRole: task.role })
