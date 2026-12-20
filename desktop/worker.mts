@@ -262,12 +262,17 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const records = resolved.map((attachment) => attachment.record)
       // Validate all submitted inputs before creating a current conversation or locking its workspace.
       const draft = target?.conversation ?? { turns: [] }
+      const importedSummaries = await workbooks.listWorkbooks()
       const pendingResources = conversationResources(draft, rawOptions, context, records)
+      // Imported workbooks are shared workspace resources. Every conversation can discover them,
+      // while the Agent still chooses which sheets and ranges to query.
+      pendingResources.workbookIds = [...new Set([...importedSummaries.map((summary) => summary.fileId), ...pendingResources.workbookIds])]
       const available = await attachments.available(pendingResources.attachmentIds)
       const availableStore = createAvailableWorkbookStore(workbooks, available, pendingResources.workbookIds)
       const references = await prepareReferences(availableStore, rawOptions.references ?? [], context)
       const options: ChatSendOptions = { ...rawOptions, references }
       const resources = conversationResources(draft, options, context, records)
+      resources.workbookIds = [...new Set([...importedSummaries.map((summary) => summary.fileId), ...resources.workbookIds])]
       const summaries = await availableStore.listWorkbooks()
       for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
       const previous = draft.turns.slice(-12)
@@ -283,7 +288,9 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
       const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
       controller.signal.throwIfAborted()
-      const { conversation, workspace } = target ?? await conversations.beginIndependent(request.message, feishuWorkspaceId(request, selected))
+      const { conversation, workspace } = target ?? (request.conversationId
+        ? await conversations.beginIndependent(request.message, feishuWorkspaceId(request, selected), request.conversationId)
+        : await conversations.begin(request.message))
       conversation.resources = resources
       conversation.sessionPolicy = policy
       conversation.sessionId = undefined

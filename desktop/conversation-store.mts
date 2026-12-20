@@ -194,7 +194,7 @@ export class ConversationStore {
     })
   }
 
-  async beginIndependent(message: string, workspaceId = 'default', conversationId = randomUUID()): Promise<{ conversation: Conversation; workspace: Workspace }> {
+  async beginIndependent(message: string, workspaceId = 'default', conversationId: string = randomUUID()): Promise<{ conversation: Conversation; workspace: Workspace }> {
     return this.transaction(async (index) => {
       const existingIndex = index.conversations.find((item) => item.id === conversationId)
       if (existingIndex) {
