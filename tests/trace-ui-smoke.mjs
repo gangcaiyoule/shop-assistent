@@ -241,7 +241,7 @@ try {
   await groupToggle('chart-1').getByText('正在整理结果', { exact: true }).waitFor()
   await emit({ type: 'assistant_delta', text: '\n\n图表已生成，统计范围为上传工作簿中的全部记录。' })
   assert.equal(await page.locator('[data-process]').count(), 1, 'progress text must not prematurely collapse the active turn')
-  await emit({ type: 'assistant_final' })
+  await emit({ type: 'assistant_final', text: '图表已生成，统计范围为上传工作簿中的全部记录。' })
   await expanded(processToggle().last(), false)
   await group('read-1').waitFor({ state: 'hidden' })
   assert.ok(await viewport.evaluate((node) => node.scrollTop) <= 5, 'automatic process collapse must preserve a reader at earlier content')

@@ -67,7 +67,7 @@ export class FeishuChannel {
   private readonly pending = new Map<string, FeishuPendingRequest>()
   private readonly seen = new Set<string>()
   private readonly seenOrder: string[] = []
-  private readonly answers = new Map<string, { text: string; artifacts: string[] }>()
+  private readonly answers = new Map<string, { finalText: string; artifacts: string[] }>()
   private readonly running = new Map<string, { runId: string; chatId: string }>()
   private readonly queues = new Map<string, Promise<void>>()
   private readonly recentMessages = new Map<string, string[]>()
@@ -161,7 +161,7 @@ export class FeishuChannel {
     const entry = this.answers.get(value.runId)
     if (!entry) return
     const event = value.event as { type?: string; text?: unknown; artifact?: { name?: unknown } }
-    if (event.type === 'assistant_delta' && typeof event.text === 'string') entry.text += event.text
+    if (event.type === 'assistant_final' && typeof event.text === 'string') entry.finalText = event.text
     else if (event.type === 'artifact_ready' && typeof event.artifact?.name === 'string' && !entry.artifacts.includes(event.artifact.name)) {
       entry.artifacts.push(event.artifact.name)
     }
@@ -395,14 +395,14 @@ export class FeishuChannel {
     const runId = randomUUID()
     const conversationId = await this.conversationId(inbound)
     await this.updateTicket(inbound, 'running')
-    this.answers.set(runId, { text: '', artifacts: [] })
+    this.answers.set(runId, { finalText: '', artifacts: [] })
     this.running.set(runId, { runId, chatId: inbound.chatId })
     try {
       await this.addReaction(inbound.messageId, 'Get')
       const feishuContext = await this.contextFor(inbound)
       await this.options.runChat(runId, inbound.text.slice(0, maxQuestion), conversationId, feishuContext)
       const result = this.answers.get(runId)
-      const text = result?.text.trim() ?? ''
+      const text = result?.finalText.trim() ?? ''
       const artifacts = result?.artifacts ?? []
       if (!text && !artifacts.length) {
         await this.deliverText(targetFor(inbound), '已完成，但没有生成文字结果。')

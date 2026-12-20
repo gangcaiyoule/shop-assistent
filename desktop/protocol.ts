@@ -47,7 +47,7 @@ export type Turn = {
 }
 
 export type ChatEvent = { type: 'assistant_delta'; text: string }
-  | { type: 'assistant_final' }
+  | { type: 'assistant_final'; text: string }
   | ({ type: 'tool_start' | 'tool_result' } & ToolCall)
   | { type: 'chart_ready'; chart: ChartPayload }
   | { type: 'tool_progress'; call_id: string; elapsedSeconds: number }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FeishuConfigStore } from '../desktop-dist/feishu/config.mjs'
 import { FeishuChannel } from '../desktop-dist/feishu/channel.mjs'
+import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
 
 const APP_ID = 'cli_0123456789abcdef'
 const OWNER = 'ou_owner0000000001'
@@ -31,7 +32,7 @@ async function flush() {
   }
 }
 
-async function fixture(t) {
+async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text })) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
   const calls = { replies: [], sends: [], images: [], reactions: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
@@ -67,7 +68,7 @@ async function fixture(t) {
     },
     runChat: async (runId, text) => {
       calls.chats.push({ runId, text })
-      channel.handleWorkerReply({ runId, event: { type: 'assistant_delta', text: answer(text) } })
+      await emitAnswer((event) => channel.handleWorkerReply({ runId, event }), answer(text))
     },
     cancelRun: async (runId) => { calls.cancelled = runId },
     listTasks: async () => [],
@@ -160,6 +161,42 @@ test('group replies open and stay inside a Feishu topic', async (t) => {
     { messageId: 'om_group', emojiType: 'DONE' },
   ])
   assert.equal(calls.replies.some((entry) => entry.content.kind === 'text' && /正在分析|我来整理/.test(entry.content.text)), false)
+})
+
+test('only the completed SDK message is sent after the chat succeeds', async (t) => {
+  let finishChat
+  const chatDone = new Promise((resolve) => { finishChat = resolve })
+  const { channel, calls, emit } = await fixture(t, async (emitEvent) => {
+    const receive = createSdkEventHandler(emitEvent)
+    const stream = (event) => receive({ type: 'stream_event', event })
+    const complete = (id, uuid, content, stop_reason) => receive({
+      type: 'assistant', uuid, message: { id, content, stop_reason },
+    })
+    complete('before', 'before', [
+      { type: 'text', text: '我先核对销售数据。' },
+      { type: 'tool_use', id: 'lookup', name: 'Read', input: {} },
+    ], 'tool_use')
+    receive({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'lookup', content: '工具原始结果' }] } })
+    complete('progress', 'progress', [{ type: 'text', text: '我再看一下渠道。' }], 'tool_use')
+    stream({ type: 'message_start', message: { id: 'answer' } })
+    stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '结论：小幅下降。' } })
+    complete('answer', 'answer-1', [{ type: 'text', text: '结论：小幅下降。' }])
+    stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: '\n\n营业额下降 2.5%。' } })
+    complete('answer', 'answer-2', [{ type: 'text', text: '\n\n营业额下降 2.5%。' }], 'end_turn')
+    stream({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })
+    await chatDone
+  })
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  emit(message({ messageId: 'om_final' }))
+  await flush()
+  assert.deepEqual(calls.order, ['reaction:Get'])
+  finishChat()
+  await flush()
+
+  assert.deepEqual(calls.order, ['reaction:Get', 'reply:card', 'reaction:DONE'])
+  assert.equal(calls.replies[0].content.card.body.elements[0].content, '结论：小幅下降。\n\n营业额下降 2.5%。')
 })
 
 test('bot messages are ignored to avoid reply loops', async (t) => {
