@@ -323,7 +323,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       conversation.sessionId = await runAgent({
         sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message, steering,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
-        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry,
+        webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry, feishuContext: request.feishuContext,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
         emit,
       })

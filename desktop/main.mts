@@ -325,7 +325,7 @@ if (!app.requestSingleInstanceLock()) {
       ticketStore: new FeishuTicketStore(resolve(profile, 'feishu-tickets.json')),
       evaluateTask: createPromptEvaluator({ workspace: resolve(profile, 'workspace'), configDir: resolve(profile, 'evaluator-agent-profile'), env: workerEnvironment ?? process.env, logger: (message, error) => console.error(`[飞书] ${message}`, error) }),
       createTransport: createSdkTransport,
-      runChat: async (runId, text, conversationId) => {
+      runChat: async (runId, text, conversationId, feishuContext) => {
         const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
         if (!snapshot.current) {
           const preferred = feishu?.status().workspaceId
@@ -334,7 +334,7 @@ if (!app.requestSingleInstanceLock()) {
             await callWorker({ id: randomUUID(), action: 'selectWorkspace', workspaceId: preferred })
           }
         }
-        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, options: { webEnabled: true } })
+        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, feishuContext, options: { webEnabled: true } })
       },
       cancelRun: (runId) => callWorker({ id: randomUUID(), action: 'cancel', runId }).then(() => undefined),
       listTasks: async () => await callWorker({ id: randomUUID(), action: 'task', command: { method: 'list' } }) as TaskDefinition[],

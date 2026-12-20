@@ -46,7 +46,8 @@ async function fixture(t) {
       return {
         async start() { calls.starts += 1; hooks.onState('connected') },
         async close() { calls.closes += 1 },
-        async reply(messageId, content) { calls.replies.push({ messageId, content }); calls.order.push(`reply:${content.kind}`) },
+        async reply(messageId, content, replyInThread) { calls.replies.push({ messageId, content, replyInThread }); calls.order.push(`reply:${content.kind}`) },
+        async listMessages() { return [] },
         async send(chatId, content) {
           if (failCard && content.kind === 'card') throw new Error('card rejected')
           calls.sends.push({ chatId, content })
@@ -141,6 +142,18 @@ test('authorized messages run through the shared chat pipeline once', async (t) 
   emit(event)
   await flush()
   assert.equal(calls.chats.length, 1)
+})
+
+test('group replies open and stay inside a Feishu topic', async (t) => {
+  const { channel, calls, emit } = await fixture(t)
+  await channel.initialize()
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+
+  emit({ message: { message_id: 'om_group', chat_id: CHAT, chat_type: 'group', message_type: 'text', content: JSON.stringify({ text: '@_user_1 帮我看一下本周销量' }), mentions: [{ key: '@_user_1' }] }, sender: { sender_type: 'user', sender_id: { open_id: OWNER } } })
+  await flush()
+
+  const reply = calls.replies.find((entry) => entry.messageId === 'om_group')
+  assert.equal(reply.replyInThread, true)
 })
 
 test('bot messages are ignored to avoid reply loops', async (t) => {

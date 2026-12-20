@@ -5,20 +5,24 @@ export type FeishuTransportHooks = {
   onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
 }
 
+export type FeishuMessageQuery = { chatId: string; threadId?: string; limit?: number }
+
 export type FeishuTransport = {
   start(): Promise<void>
   close(): Promise<void>
-  reply(messageId: string, content: FeishuOutbound): Promise<void>
+  reply(messageId: string, content: FeishuOutbound, replyInThread?: boolean): Promise<void>
+  listMessages?(query: FeishuMessageQuery): Promise<unknown[]>
   send(chatId: string, content: FeishuOutbound): Promise<void>
   uploadImage(png: Buffer): Promise<string>
-  replyImage(messageId: string, imageKey: string): Promise<void>
+  replyImage(messageId: string, imageKey: string, replyInThread?: boolean): Promise<void>
   sendImage(chatId: string, imageKey: string): Promise<void>
 }
 
 export type FeishuTransportConfig = { appId: string; appSecret: string }
 
 type MessageApi = {
-  reply(input: { path: { message_id: string }; data: { msg_type: string; content: string } }): Promise<unknown>
+  reply(input: { path: { message_id: string }; data: { msg_type: string; content: string; reply_in_thread?: boolean } }): Promise<unknown>
+  list(input: { params: { container_id_type: string; container_id: string; page_size?: number; sort_type?: string; with_sender_name?: boolean } }): Promise<{ data?: { items?: unknown[] } } | null>
   create(input: { params: { receive_id_type: string }; data: { receive_id: string; msg_type: string; content: string } }): Promise<unknown>
 }
 
@@ -87,9 +91,21 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       socket = undefined
     },
 
-    async reply(messageId, content) {
+    async reply(messageId, content, replyInThread = false) {
       if (!messages) throw new Error('飞书连接尚未建立。')
-      await messages.reply({ path: { message_id: messageId }, data: outbound(content) })
+      await messages.reply({ path: { message_id: messageId }, data: { ...outbound(content), ...(replyInThread ? { reply_in_thread: true } : {}) } })
+    },
+
+    async listMessages(query) {
+      if (!messages) throw new Error('飞书连接尚未建立。')
+      const result = await messages.list({ params: {
+        container_id_type: query.threadId ? 'thread' : 'chat',
+        container_id: query.threadId ?? query.chatId,
+        page_size: Math.min(50, Math.max(1, query.limit ?? 20)),
+        sort_type: 'ByCreateTimeAsc',
+        with_sender_name: true,
+      } })
+      return result?.data?.items ?? []
     },
 
     async send(chatId, content) {
@@ -105,9 +121,9 @@ export function createSdkTransport(config: FeishuTransportConfig, hooks: FeishuT
       return key
     },
 
-    async replyImage(messageId, imageKey) {
+    async replyImage(messageId, imageKey, replyInThread = false) {
       if (!messages) throw new Error('飞书连接尚未建立。')
-      await messages.reply({ path: { message_id: messageId }, data: { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }) } })
+      await messages.reply({ path: { message_id: messageId }, data: { msg_type: 'image', content: JSON.stringify({ image_key: imageKey }), ...(replyInThread ? { reply_in_thread: true } : {}) } })
     },
 
     async sendImage(chatId, imageKey) {

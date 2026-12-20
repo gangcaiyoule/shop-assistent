@@ -23,7 +23,7 @@ export type FeishuChannelOptions = {
     onState(state: 'connected' | 'reconnecting' | 'failed', error?: string): void
   }) => FeishuTransport
   /** Runs the Feishu question through the same chat pipeline as the desktop composer. */
-  runChat: (runId: string, text: string, conversationId?: string) => Promise<void>
+  runChat: (runId: string, text: string, conversationId?: string, feishuContext?: string) => Promise<void>
   cancelRun?: (runId: string) => Promise<void>
   listTasks: () => Promise<TaskDefinition[]>
   runTaskNow: (taskId: string) => Promise<unknown>
@@ -37,7 +37,11 @@ export type FeishuChannelOptions = {
 
 const maxQuestion = 1000
 
-type FeishuTarget = { messageId: string } | { chatId: string }
+type FeishuTarget = { messageId: string; replyInThread?: boolean } | { chatId: string }
+
+function targetFor(inbound: FeishuInbound): FeishuTarget {
+  return { messageId: inbound.messageId, replyInThread: inbound.chatType === 'group' }
+}
 
 /** A stalled render or upload must never swallow the rest of the answer. */
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -264,11 +268,11 @@ export class FeishuChannel {
     const text = inbound.text.slice(0, maxQuestion)
     try {
       const command = parseCommand(text)
-      if (command.kind === 'help') { await this.replyLong(inbound.messageId, helpText()); return }
-      if (command.kind === 'status') { await this.replyLong(inbound.messageId, this.statusText()); return }
+      if (command.kind === 'help') { await this.replyLong(inbound.messageId, helpText(), inbound.chatType === 'group'); return }
+      if (command.kind === 'status') { await this.replyLong(inbound.messageId, this.statusText(), inbound.chatType === 'group'); return }
       if (command.kind === 'tasks') {
         const tasks = await this.options.listTasks()
-        await this.replyLong(inbound.messageId, taskListText(tasks, this.options.now?.() ?? new Date()))
+        await this.replyLong(inbound.messageId, taskListText(tasks, this.options.now?.() ?? new Date()), inbound.chatType === 'group')
         return
       }
       if (command.kind === 'run') { await this.runTask(inbound, command.ref); return }
@@ -282,9 +286,9 @@ export class FeishuChannel {
           ? await this.options.evaluateTask({ message: text, chatType: inbound.chatType, context: this.recentMessages.get(inbound.chatId) ?? [] })
           : { action: 'ignore', reason: '未配置任务评估器' } as const
         if (decision.action === 'ignore') return
-        if (decision.action === 'ask') { await this.replyText(inbound.messageId, decision.question); return }
+        if (decision.action === 'ask') { await this.replyText(inbound.messageId, decision.question, inbound.chatType === 'group'); return }
         const ticket = await this.ensureTicket(inbound, decision)
-        if (ticket?.created) await this.replyText(inbound.messageId, '我来整理这份数据，结果会继续发在这个话题里。')
+        if (ticket?.created) await this.replyText(inbound.messageId, '我来整理这份数据，结果会继续发在这个话题里。', inbound.chatType === 'group')
       }
       this.enqueue({ ...inbound, text })
     } catch (error) {
@@ -304,9 +308,9 @@ export class FeishuChannel {
   private async runTask(inbound: FeishuInbound, ref: string): Promise<void> {
     const tasks = await this.options.listTasks()
     const resolved = resolveTask(tasks, ref)
-    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。'); return }
+    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。', inbound.chatType === 'group'); return }
     await this.options.runTaskNow(resolved.task.id)
-    await this.replyText(inbound.messageId, `已开始执行「${resolved.task.title}」，完成后把结果发你。`)
+    await this.replyText(inbound.messageId, `已开始执行「${resolved.task.title}」，完成后把结果发你。`, inbound.chatType === 'group')
   }
 
   private async stopTask(inbound: FeishuInbound, ref: string): Promise<void> {
@@ -314,17 +318,17 @@ export class FeishuChannel {
       const active = [...this.running.values()].find((run) => run.chatId === inbound.chatId)
       if (active && this.options.cancelRun) {
         await this.options.cancelRun(active.runId)
-        await this.replyText(inbound.messageId, '已请求停止这次回答。')
+        await this.replyText(inbound.messageId, '已请求停止这次回答。', inbound.chatType === 'group')
         return
       }
-      await this.replyText(inbound.messageId, '现在没有正在执行的任务。要停止定时任务，请发「停止 <任务编号>」。')
+      await this.replyText(inbound.messageId, '现在没有正在执行的任务。要停止定时任务，请发「停止 <任务编号>」。', inbound.chatType === 'group')
       return
     }
     const tasks = await this.options.listTasks()
     const resolved = resolveTask(tasks, ref)
-    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。'); return }
+    if (!resolved.task) { await this.replyText(inbound.messageId, resolved.error ?? '没有找到这个任务。', inbound.chatType === 'group'); return }
     await this.options.cancelTask(resolved.task.id)
-    await this.replyText(inbound.messageId, `已请求停止「${resolved.task.title}」正在执行的记录。`)
+    await this.replyText(inbound.messageId, `已请求停止「${resolved.task.title}」正在执行的记录。`, inbound.chatType === 'group')
   }
 
   private rememberContext(inbound: FeishuInbound) {
@@ -394,24 +398,25 @@ export class FeishuChannel {
     await this.updateTicket(inbound, 'running')
     this.answers.set(runId, { text: '', artifacts: [] })
     this.running.set(runId, { runId, chatId: inbound.chatId })
-    const progress = setTimeout(() => { void this.safeReply(inbound.messageId, '正在分析，结果出来后我发给你。') }, 20_000)
+    const progress = setTimeout(() => { void this.safeReply(inbound.messageId, '正在分析，结果出来后我发给你。', inbound.chatType === 'group') }, 20_000)
     try {
-      await this.options.runChat(runId, inbound.text.slice(0, maxQuestion), conversationId)
+      const feishuContext = await this.contextFor(inbound)
+      await this.options.runChat(runId, inbound.text.slice(0, maxQuestion), conversationId, feishuContext)
       const result = this.answers.get(runId)
       const text = result?.text.trim() ?? ''
       const artifacts = result?.artifacts ?? []
       if (!text && !artifacts.length) {
-        await this.deliverText({ messageId: inbound.messageId }, '已完成，但没有生成文字结果。')
+        await this.deliverText(targetFor(inbound), '已完成，但没有生成文字结果。')
         return
       }
       const parts = splitPictureParts(text)
       if (artifacts.length) parts.push({ kind: 'markdown', text: `生成文件：${artifacts.join('、')}（可在桌面端查看）` })
-      await this.sendParts({ messageId: inbound.messageId }, parts)
+      await this.sendParts(targetFor(inbound), parts)
       await this.updateTicket(inbound, 'succeeded')
     } catch (error) {
       const message = errorText(error)
       await this.updateTicket(inbound, 'failed', message)
-      await this.safeReply(inbound.messageId, `这次没能完成：${message}`)
+      await this.safeReply(inbound.messageId, `这次没能完成：${message}`, inbound.chatType === 'group')
     } finally {
       clearTimeout(progress)
       this.answers.delete(runId)
@@ -438,10 +443,10 @@ export class FeishuChannel {
     ].join('\n'))
   }
 
-  private async replyText(messageId: string, text: string): Promise<void> {
+  private async replyText(messageId: string, text: string, replyInThread = false): Promise<void> {
     const transport = this.transport
     if (!transport) return
-    await transport.reply(messageId, { kind: 'text', text })
+    await transport.reply(messageId, { kind: 'text', text }, replyInThread)
   }
 
   /** Answers are split into prose and `html-preview` diagrams; diagrams become images. */
@@ -467,7 +472,7 @@ export class FeishuChannel {
 
   private async deliverCard(target: FeishuTarget, card: unknown, fallback: string): Promise<void> {
     try {
-      if ('messageId' in target) await this.transport?.reply(target.messageId, { kind: 'card', card })
+      if ('messageId' in target) await this.transport?.reply(target.messageId, { kind: 'card', card }, target.replyInThread)
       else await this.transport?.send(target.chatId, { kind: 'card', card })
     } catch (error) {
       this.options.logger?.('飞书卡片发送失败，改发文本', error)
@@ -477,7 +482,7 @@ export class FeishuChannel {
 
   private async deliverText(target: FeishuTarget, text: string): Promise<void> {
     try {
-      if ('messageId' in target) await this.replyText(target.messageId, text)
+      if ('messageId' in target) await this.replyText(target.messageId, text, target.replyInThread)
       else await this.sendTextToChat(target.chatId, text)
     } catch (error) {
       this.options.logger?.('飞书文本发送失败', error)
@@ -494,7 +499,7 @@ export class FeishuChannel {
     try {
       const png = await withTimeout(render(html), 12_000, '图解渲染超时。')
       const imageKey = await withTimeout(transport.uploadImage(png), 12_000, '图片上传超时。')
-      if ('messageId' in target) await transport.replyImage(target.messageId, imageKey)
+      if ('messageId' in target) await transport.replyImage(target.messageId, imageKey, target.replyInThread)
       else await transport.sendImage(target.chatId, imageKey)
     } catch (error) {
       this.options.logger?.('飞书图解发送失败', error)
@@ -502,15 +507,15 @@ export class FeishuChannel {
     }
   }
 
-  private async safeReply(messageId: string, text: string): Promise<void> {
-    try { await this.replyText(messageId, text) } catch (error) { this.options.logger?.('飞书回复失败', error) }
+  private async safeReply(messageId: string, text: string, replyInThread = false): Promise<void> {
+    try { await this.replyText(messageId, text, replyInThread) } catch (error) { this.options.logger?.('飞书回复失败', error) }
   }
 
-  private async replyLong(messageId: string, text: string): Promise<void> {
+  private async replyLong(messageId: string, text: string, replyInThread = false): Promise<void> {
     const chunks = chunkText(text)
-    if (!chunks.length) { await this.safeReply(messageId, '已完成。'); return }
+    if (!chunks.length) { await this.safeReply(messageId, '已完成。', replyInThread); return }
     for (const [index, chunk] of chunks.entries()) {
-      await this.safeReply(messageId, chunks.length > 1 ? `（${index + 1}/${chunks.length}）\n${chunk}` : chunk)
+      await this.safeReply(messageId, chunks.length > 1 ? `（${index + 1}/${chunks.length}）\n${chunk}` : chunk, replyInThread)
     }
   }
 
@@ -518,6 +523,31 @@ export class FeishuChannel {
     const transport = this.transport
     if (!transport) return
     await transport.send(chatId, { kind: 'text', text })
+  }
+
+  private async contextFor(inbound: FeishuInbound): Promise<string | undefined> {
+    if (!this.transport?.listMessages) return undefined
+    try {
+      const items = await this.transport.listMessages({
+        chatId: inbound.chatId,
+        threadId: inbound.threadId,
+        limit: 20,
+      })
+      const lines = items.map((item) => {
+        const value = item as { message_id?: string; msg_type?: string; body?: { content?: string }; sender?: { sender_name?: string; id?: string }; create_time?: string }
+        let body = value.body?.content ?? ''
+        try {
+          const parsed = JSON.parse(body) as { text?: string }
+          if (parsed.text) body = parsed.text
+        } catch { /* Keep non-text bodies readable as raw JSON. */ }
+        const sender = value.sender?.sender_name || value.sender?.id || '未知用户'
+        return `[${sender}] ${body}`
+      }).filter((line) => line.trim() && !line.includes(inbound.messageId))
+      return lines.length ? lines.join('\n') : undefined
+    } catch (error) {
+      this.options.logger?.('飞书上下文读取失败', error)
+      return undefined
+    }
   }
 
   private remember(messageId: string): boolean {
