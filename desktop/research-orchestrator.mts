@@ -15,7 +15,7 @@ export type ResearchChildAgentRunner = (input: {
 }) => Promise<ResearchResult>
 
 const WORKER_TIMEOUT_MS = 90_000
-const XHS_WORKER_TIMEOUT_MS = 720_000
+const XHS_WORKER_TIMEOUT_MS = 360_000
 
 function resultError(result: ResearchResult) {
   return result.sourceResults.find((entry) => entry.status === 'failed')?.error?.message
@@ -120,6 +120,7 @@ export function createResearchOrchestratorTool(service: ResearchService, signal:
     }
   })
 }
+
 
 
 
