@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createResearchOrchestratorTool } from '../desktop-dist/research-orchestrator.mjs'
+import { ResearchJobs } from '../desktop-dist/research-jobs.mjs'
+import { createBackgroundResearchTools, createResearchOrchestratorTool } from '../desktop-dist/research-orchestrator.mjs'
 
 const result = (source, query) => ({
   action: 'search', status: 'success', sourceResults: [{
@@ -69,4 +70,67 @@ test('research orchestrator marks an all-failed bundle as a tool error', async (
   assert.equal(bundle.completed, 0)
   assert.equal(bundle.failed, 2)
   assert.equal(response.isError, true)
+})
+
+
+const plan = (id) => ({ id, role: 'product', objective: id, source: 'jd', input: { action: 'search', sources: ['jd'], kind: 'product', query: id } })
+
+test('background jobs return before channel completion and resume only unfinished work', async () => {
+  const controller = new AbortController()
+  const persisted = []
+  const seen = []
+  const checkpoint = { jobs: [], corrections: ['补查差评'] }
+  const jobs = new ResearchJobs(checkpoint, controller.signal, async () => { persisted.push(structuredClone(checkpoint)) }, () => {})
+  let startedSlow
+  let finishedFast
+  const slow = new Promise(resolve => { startedSlow = resolve })
+  const fast = new Promise(resolve => { finishedFast = resolve })
+  const [start, status] = createBackgroundResearchTools(jobs, {}, event => {
+    if (event.type === 'research_task_result' && event.taskId === 'fast') finishedFast()
+  }, true, false, undefined, undefined, async ({ task, signal }) => {
+    seen.push(task.id)
+    if (task.id === 'slow') {
+      startedSlow()
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    }
+    return result(task.source, task.input.query)
+  })
+  const started = await start.handler({ tasks: [plan('fast'), plan('slow')] })
+  assert.equal(started.isError, undefined)
+  assert.equal(jobs.pending, true)
+  await Promise.all([slow, fast])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(JSON.parse((await status.handler({})).content[0].text).jobs.map(job => job.status), ['succeeded', 'running'])
+  controller.abort(new Error('调研正在暂停。'))
+  await jobs.drain()
+  assert.equal(persisted.at(-1).jobs[0].result.status, 'succeeded')
+  assert.equal(persisted.at(-1).jobs[1].result, undefined)
+
+  let wakes = 0
+  const restored = new ResearchJobs(persisted.at(-1), new AbortController().signal, async () => {}, () => { wakes++ })
+  createBackgroundResearchTools(restored, {}, () => {}, true, true, undefined, undefined, async ({ task }) => {
+    seen.push(task.id)
+    return result(task.source, task.input.query)
+  })
+  await restored.drain()
+  assert.deepEqual(seen, ['fast', 'slow', 'slow'])
+  assert.deepEqual(restored.list().map(job => job.status), ['succeeded', 'succeeded'])
+  assert.equal(wakes, 1)
+})
+
+test('changing scope can stop one job and suppress a late result', async () => {
+  const checkpoint = { jobs: [], corrections: [] }
+  const jobs = new ResearchJobs(checkpoint, new AbortController().signal, async () => {}, () => {})
+  let release
+  const waiting = new Promise(resolve => { release = resolve })
+  const [start, , stop] = createBackgroundResearchTools(jobs, {}, () => {}, true, false, undefined, undefined, async ({ task }) => {
+    await waiting
+    return result(task.source, task.input.query)
+  })
+  assert.equal((await start.handler({ tasks: [plan('old'), plan('keep')] })).isError, undefined)
+  await stop.handler({ ids: ['old'] })
+  release()
+  await jobs.drain()
+  assert.deepEqual(jobs.list().map(job => job.status), ['cancelled', 'succeeded'])
+  assert.equal(checkpoint.jobs[0].result, undefined)
 })

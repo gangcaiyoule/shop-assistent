@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ContextReference } from './context-contract.js'
 import type { SteeringMessage } from './protocol.js'
@@ -7,6 +8,7 @@ export class SteeringInput {
   private queue: SDKUserMessage[] = []
   private wake?: () => void
   private closed = false
+  private notifications = new Set<string>()
   readonly messages = new Map<string, SteeringMessage>()
 
   constructor(private changed: (message: SteeringMessage) => void = () => {}) {}
@@ -30,12 +32,20 @@ export class SteeringInput {
     this.wake?.()
   }
 
+  notify(text: string) {
+    if (this.closed) return
+    const uuid = randomUUID()
+    this.notifications.add(uuid)
+    this.queue.push({ type: 'user', uuid, parent_tool_use_id: null, priority: 'next', message: { role: 'user', content: text } })
+    this.wake?.()
+  }
+
   observe(event: SDKMessage) {
     if ('parent_tool_use_id' in event && event.parent_tool_use_id) return
     const receipt = event as unknown as { user_message_uuid?: string; user_message_uuids?: string[] }
     const ids = [...(receipt.user_message_uuids ?? []), ...(receipt.user_message_uuid ? [receipt.user_message_uuid] : [])]
     // Streamed user echoes confirm delivery to the CLI, not consumption by the model.
-    for (const id of ids) this.received(id)
+    for (const id of ids) { this.notifications.delete(id); this.received(id) }
   }
 
   private received(id: string) {
@@ -45,11 +55,12 @@ export class SteeringInput {
     this.changed({ ...message })
   }
 
-  get pending() { return [...this.messages.values()].some((message) => message.status === 'queued') }
+  get pending() { return this.notifications.size > 0 || [...this.messages.values()].some((message) => message.status === 'queued') }
 
   close(error = '本轮已结束，消息未确认接入，请重新发送。') {
     this.closed = true
     this.queue = []
+    this.notifications.clear()
     for (const message of this.messages.values()) if (message.status === 'queued') {
       message.status = 'failed'
       message.error = error

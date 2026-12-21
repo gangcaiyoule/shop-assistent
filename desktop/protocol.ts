@@ -10,6 +10,7 @@ import type { DesktopFeishu } from './feishu/contract.js'
 import type { ArtifactCommand, ArtifactOutput, DesktopArtifacts, OutputArtifact } from './artifact-contract.js'
 import type { DesktopResearch, ResearchCommand, ResearchStatus } from './research-contract.js'
 import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
+import type { ResearchCheckpoint } from './research-jobs.mjs'
 import type { DesktopXianyuStore, GudongCommand, GudongStatus } from './gudong-contract.js'
 
 export type ToolCall = {
@@ -28,7 +29,15 @@ export type SteeringMessage = { id: string; text: string; status: 'queued' | 're
 export type ResearchTaskProgress = { taskId: string; role: string; source: string; objective?: string; status: 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled' | 'timeout'; startedAt?: string; finishedAt?: string }
 export type AssistantPart = { type: 'text'; text: string; final?: boolean } | { type: 'tool'; call_id: string } | { type: 'steering'; id: string }
 
+export type ChatTaskState = 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed'
+export type ChatTask = { id: string; state: ChatTaskState; canPause?: boolean }
+export type FeishuOrigin = { chatId: string; threadId: string; messageId: string; openId: string; group: boolean }
+export type ChatTaskTarget = ChatTask & { runId: string; conversationId: string; origin?: FeishuOrigin }
+
 export type Turn = {
+  task?: ChatTask
+  feishuOrigin?: FeishuOrigin
+  researchCheckpoint?: ResearchCheckpoint
   runId?: string
   question: string
   answer: string
@@ -57,6 +66,7 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'message_accepted'; attachments: AttachmentRecord[]; options?: ChatSendOptions; text?: string }
   | { type: 'artifact_ready'; artifact: OutputArtifact }
   | { type: 'steering'; message: SteeringMessage }
+  | { type: 'task_state'; task: ChatTask }
   | { type: 'channel_recovery'; card: ChannelRecovery }
 
 export type DesktopChat = {
@@ -67,6 +77,9 @@ export type DesktopChat = {
   openConversation(conversationId: string): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
+  pause?(runId: string): Promise<void>
+  resume?(conversationId: string, taskId: string): Promise<void>
+  cancelPaused?(conversationId: string, taskId: string): Promise<void>
   steer(runId: string, messageId: string, message: string, references?: ContextReference[]): Promise<void>
   respondChannel(input: ChannelResponse): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent, revision?: number) => void): () => void
@@ -95,15 +108,17 @@ export type DataCommand =
   | { method: 'readRange'; input: RangeRef }
 
 export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
-export type WorkerValue = ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus | GudongStatus
+export type WorkerValue = ChatTaskTarget | ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus | GudongStatus
 
 export type Request = { id: string } & (
   { action: 'history' | 'reset' | 'shutdown' }
   | { action: 'addWorkspace'; path: string }
   | { action: 'selectWorkspace'; workspaceId: string }
   | { action: 'openConversation'; conversationId: string }
-  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions; conversationId?: string; feishuContext?: string }
-  | { action: 'cancel'; runId: string }
+  | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions; conversationId?: string; feishuContext?: string; feishuOrigin?: FeishuOrigin; workspaceId?: string; resumeTaskId?: string }
+  | { action: 'cancel' | 'pause'; runId: string }
+  | { action: 'cancelPaused'; conversationId: string; taskId: string }
+  | { action: 'taskTarget'; conversationId: string }
   | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
   | { action: 'channelResponse'; input: ChannelResponse }
   | { action: 'data'; command: DataCommand }
@@ -122,6 +137,7 @@ export type Reply = { id: string; value?: WorkerValue; error?: string }
 
 export function applyEvent(turn: Turn, event: ChatEvent) {
   if (event.type === 'conversation_started' || event.type === 'message_accepted') return
+  if (event.type === 'task_state') { turn.task = event.task; return }
   if (event.type === 'assistant_final') {
     const last = turn.parts?.at(-1)
     if (last?.type === 'text') last.final = true

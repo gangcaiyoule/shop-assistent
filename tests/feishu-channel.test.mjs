@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FeishuConfigStore } from '../desktop-dist/feishu/config.mjs'
+import { FeishuThreadStore } from '../desktop-dist/feishu/thread-store.mjs'
 import { FeishuChannel } from '../desktop-dist/feishu/channel.mjs'
 import { createSdkEventHandler } from '../desktop-dist/sdk-events.mjs'
 
@@ -19,9 +20,9 @@ const cipher = {
   decrypt: (value) => Buffer.from(value.slice(4), 'base64').toString('utf8'),
 }
 
-function message({ openId = OWNER, text = '你好', messageId = 'om_1', chatId = CHAT, chatType = 'p2p', senderType = 'user' } = {}) {
+function message({ openId = OWNER, text = '你好', messageId = 'om_1', chatId = CHAT, chatType = 'p2p', senderType = 'user', rootId } = {}) {
   return {
-    message: { message_id: messageId, chat_id: chatId, chat_type: chatType, message_type: 'text', content: JSON.stringify({ text }) },
+    message: { message_id: messageId, chat_id: chatId, chat_type: chatType, message_type: 'text', ...(rootId ? { root_id: rootId } : {}), content: JSON.stringify({ text }) },
     sender: { sender_type: senderType, sender_id: { open_id: openId } },
   }
 }
@@ -33,7 +34,7 @@ async function flush() {
   }
 }
 
-async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text }), botOpenId = BOT) {
+async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_final', text }), botOpenId = BOT, controls) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-feishu-channel-'))
   const store = new FeishuConfigStore(join(directory, 'feishu-channel.json'), cipher)
   const calls = { replies: [], sends: [], images: [], reactions: [], uploads: [], order: [], chats: [], starts: 0, closes: 0 }
@@ -43,6 +44,7 @@ async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_f
   let answer = (text) => `收到：${text}`
   const channel = new FeishuChannel({
     store,
+    ...(controls ? { threadStore: new FeishuThreadStore(join(directory, 'threads.json')), ...controls } : {}),
     createTransport: (_config, nextHooks) => {
       hooks = nextHooks
       return {
@@ -68,11 +70,11 @@ async function fixture(t, emitAnswer = (emit, text) => emit({ type: 'assistant_f
       calls.renderedHtml = html
       return Buffer.from('png')
     },
-    runChat: async (runId, text) => {
-      calls.chats.push({ runId, text })
-      await emitAnswer((event) => channel.handleWorkerReply({ runId, event }), answer(text))
+    runChat: async (runId, text, conversationId, _context, origin) => {
+      calls.chats.push({ runId, text, conversationId, origin })
+      await emitAnswer((event) => channel.handleWorkerReply({ runId, event }), answer(text), runId)
     },
-    cancelRun: async (runId) => { calls.cancelled = runId },
+    cancelRun: async (runId) => { calls.cancelled = runId; await controls?.cancelRun?.(runId) },
     listTasks: async () => [],
     runTaskNow: async () => ({}),
     cancelTask: async () => {},
@@ -352,4 +354,86 @@ test('notifications are skipped when the channel is off', async (t) => {
   const result = await channel.notifyTask({ title: 'x', body: 'y', taskId: 't', runId: 'r', status: 'succeeded' })
   assert.equal(result.delivered, false)
   assert.equal(result.skipped, true)
+})
+
+
+test('routes two parallel Feishu topics by thread and deduplicates a runtime correction', async (t) => {
+  const finishes = new Map()
+  const guidance = []
+  const { channel, calls, emit } = await fixture(t, (send, text, runId) => new Promise((resolve, reject) => {
+    finishes.set(runId, { send, text, resolve, reject })
+  }), BOT, {
+    steerRun: async (runId, id, text) => { guidance.push({ runId, id, text }) },
+    cancelRun: async runId => { finishes.get(runId).reject(new Error('已停止回复。')) },
+  })
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+  for (const id of ['A', 'B']) {
+    const event = message({ text: `调研 ${id}`, messageId: id, chatType: 'group' })
+    event.message.mentions = [{ id: { open_id: BOT } }]
+    emit(event)
+  }
+  await flush()
+  assert.equal(calls.chats.length, 2)
+  const a = calls.chats.find(chat => chat.origin.threadId === 'A')
+  const b = calls.chats.find(chat => chat.origin.threadId === 'B')
+  const correction = message({ text: '只查大学城，补上差评', messageId: 'guide-A', rootId: 'A', chatType: 'group' })
+  emit(correction)
+  emit(correction)
+  await flush()
+  assert.equal(guidance.length, 1)
+  assert.equal(guidance[0].runId, a.runId)
+  assert.equal(calls.chats.length, 2)
+
+  emit(message({ text: '算了不用了。', messageId: 'stranger', rootId: 'A', openId: STRANGER, chatType: 'group' }))
+  emit(message({ text: '停止', messageId: 'ambiguous', chatType: 'group' }))
+  await flush()
+  assert.equal(calls.cancelled, undefined)
+  assert.match(rendered(calls), /请让任务发起人|多个任务/)
+
+  emit(message({ text: '算了不用了。', messageId: 'stop-A', rootId: 'A', chatType: 'group' }))
+  await flush()
+  assert.equal(calls.cancelled, a.runId)
+  assert.ok(calls.replies.some(reply => reply.messageId === 'A' && reply.content.text === '已停止。'))
+  assert.doesNotMatch(rendered(calls), /当前对话正在回复|这次没能完成/)
+  finishes.get(b.runId).send({ type: 'assistant_final', text: 'B 正常完成' })
+  finishes.get(b.runId).resolve()
+  await flush()
+  assert.match(rendered(calls), /B 正常完成/)
+})
+
+test('recognizes a saved paused topic and dispatches an authorized resume to the same task', async (t) => {
+  const resumes = []
+  let paused
+  const { channel, calls, emit } = await fixture(t, undefined, BOT, {
+    taskTarget: async conversationId => paused?.conversationId === conversationId ? paused : undefined,
+    resumeRun: async (...args) => resumes.push(args),
+  })
+  await channel.save({ enabled: true, appId: APP_ID, secret: 'app-secret', allowedOpenIds: [OWNER] })
+  const root = message({ text: '竞品调研', messageId: 'ROOT', chatType: 'group' })
+  root.message.mentions = [{ id: { open_id: BOT } }]
+  emit(root)
+  await flush()
+  const original = calls.chats[0]
+  paused = { id: 'task-1', state: 'paused', runId: original.runId, conversationId: original.conversationId, origin: original.origin }
+  emit(message({ text: '先暂停一下', messageId: 'pause-again', rootId: 'ROOT', chatType: 'group' }))
+  emit(message({ text: '继续调研', messageId: 'resume', rootId: 'ROOT', chatType: 'group' }))
+  await flush()
+  assert.equal(resumes.length, 1)
+  assert.notEqual(resumes[0][0], original.runId)
+  assert.deepEqual(resumes[0].slice(1, 3), [original.conversationId, 'task-1'])
+  assert.equal(calls.chats.length, 1)
+})
+
+
+test('control receipts survive a new thread-store instance and preserve legacy topic mappings', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'lantern-feishu-receipts-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'topics.json')
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(file, JSON.stringify([{ threadId: 'old-topic', conversationId: 'old-chat', chatId: CHAT }]))
+  const first = new FeishuThreadStore(file)
+  assert.equal(await first.claimControl('stop-message'), true)
+  const restarted = new FeishuThreadStore(file)
+  assert.equal(await restarted.claimControl('stop-message'), false)
+  assert.equal((await restarted.get('old-topic')).conversationId, 'old-chat')
 })

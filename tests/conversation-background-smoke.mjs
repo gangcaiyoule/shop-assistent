@@ -17,7 +17,32 @@ let server, app
 try {
   // Stub only the remote model. Use the real worker, persistence, IPC, hook and navigation.
   const worker = (await readFile(join(root, 'desktop-dist/worker.mjs'), 'utf8')).replace(/import \{ runAgent \} from ['"]\.\/agent.mjs['"];?/, `
-async function runAgent({emit, controller, message}) {
+async function runAgent({emit, controller, message, researchJobs, resumeResearch}) {
+  if (message === 'Feishu checkpoint') {
+    if (resumeResearch) {
+      const execute = async task => {
+        if (task.id !== 'pending') throw new Error('A completed research step ran again');
+        return {status:'succeeded', findings: ['new evidence']};
+      };
+      researchJobs.resume(execute);
+      await researchJobs.drain();
+      emit({type:'assistant_delta', text:researchJobs.list().flatMap(job => job.result.findings).join(' + ')});
+      return 'resumed-session';
+    }
+    await researchJobs.add(['complete','pending'].map(id => ({id, source:'jd', objective:id})), async (task, signal) => {
+      if (task.id === 'complete') return {status:'succeeded', findings:['saved evidence']};
+      await new Promise(resolve => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener('abort', resolve, {once:true});
+      });
+      return {status:'cancelled'};
+    });
+    while (!researchJobs.checkpoint.jobs[0].result) await new Promise(resolve => setTimeout(resolve, 5));
+    emit({type:'assistant_delta', text:'checkpoint ready'});
+    await researchJobs.drain();
+    controller.signal.throwIfAborted();
+    return 'test-session';
+  }
   emit({type:'assistant_delta', text: message + ':start;'});
   if (message.startsWith('Feishu ')) emit({type:'tool_start', call_id:message, tool:'Read', input:{}});
   const {existsSync} = await import('node:fs');
@@ -61,6 +86,9 @@ createRoot(document.getElementById('root')).render(<Harness />)
     send:(runId,message,context,options)=>ipcRenderer.invoke('call',{action:'send',runId,message,context,options}),
     sendExternal:(runId,message,conversationId)=>ipcRenderer.invoke('call',{action:'send',runId,message,conversationId}),
     steer:(runId,messageId,message)=>ipcRenderer.invoke('call',{action:'steer',runId,messageId,message}),
+    pause:runId=>ipcRenderer.invoke('call',{action:'pause',runId}),
+    resume:(conversationId, resumeTaskId)=>ipcRenderer.invoke('call',{action:'send',runId:require('node:crypto').randomUUID(),message:'',conversationId,resumeTaskId}),
+    cancelPaused:(conversationId,taskId)=>ipcRenderer.invoke('call',{action:'cancelPaused',conversationId,taskId}),
     cancel:runId=>ipcRenderer.invoke('call',{action:'cancel',runId}),
     selectWorkspace:workspaceId=>ipcRenderer.invoke('call',{action:'selectWorkspace',workspaceId}),
     onEvent:listener=>{const f=(_event,id,event,revision)=>listener(id,event,revision);ipcRenderer.on('event',f);return ()=>ipcRenderer.removeListener('event',f)}
@@ -69,7 +97,7 @@ createRoot(document.getElementById('root')).render(<Harness />)
 app.whenReady().then(()=>{
  const worker=utilityProcess.fork(${JSON.stringify(workerPath)},[${JSON.stringify(join(temporary,'profile'))}]);
  const pending=new Map(); let seq=0;
- const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{preload:${JSON.stringify(preload)},backgroundThrottling:false}});
+ const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{preload:${JSON.stringify(preload)},backgroundThrottling:false,sandbox:false}});
  worker.on('message',reply=>{
   if(reply.event) win.webContents.send('event',reply.runId,reply.event,reply.revision);
   else {const p=pending.get(reply.id); if(p){pending.delete(reply.id);reply.error?p.reject(new Error(reply.error)):p.resolve(reply.value)}}
@@ -79,8 +107,10 @@ app.whenReady().then(()=>{
  win.loadURL('http://127.0.0.1:${address.port}/${name}.html');
 });`)
   const env={...process.env}; delete env.ELECTRON_RUN_AS_NODE
-  app=await _electron.launch({executablePath:electron,args:[entry,`--user-data-dir=${join(temporary,'electron')}`],env})
-  const page=await app.firstWindow(), errors=[]
+  const launch=()=>_electron.launch({executablePath:electron,args:[entry,`--user-data-dir=${join(temporary,'electron')}`],env})
+  app=await launch()
+  let page=await app.firstWindow()
+  const errors=[]
   page.on('pageerror',error=>{errors.push(error.message);console.error(error.message)})
   await page.waitForFunction(()=>window.chat && !window.chat.restoring)
   await page.evaluate(()=>{window.chat.send('A');})
@@ -167,6 +197,29 @@ app.whenReady().then(()=>{
   await page.locator('button[title="Feishu background"]').click()
   await page.waitForFunction(() => !window.chat.sending && window.chat.messages.some(message =>
     message.text === 'Feishu background:start;Feishu background:done;' && message.tools?.[0]?.ok))
+  const research = randomUUID()
+  await page.evaluate((id) => { window.external = window.testChat.sendExternal(crypto.randomUUID(), 'Feishu checkpoint', id) }, research)
+  await page.locator('button[title="Feishu checkpoint"]').click()
+  await page.waitForFunction(() => window.chat.canPause && window.chat.messages.some(message => message.text === 'checkpoint ready'))
+  const beforePause = await page.evaluate(async () => (await window.testChat.history()).current.turns.at(-1))
+  await page.evaluate(() => window.chat.taskControl('pause'))
+  await page.waitForFunction(() => window.chat.paused)
+  const paused = await page.evaluate(async () => (await window.testChat.history()).current.turns.at(-1))
+  assert.equal(paused.task.id, beforePause.task.id)
+  assert.equal(paused.task.state, 'paused')
+  assert.equal(paused.researchCheckpoint.jobs[0].result.status, 'succeeded')
+  assert.equal(paused.researchCheckpoint.jobs[1].result, undefined)
+  await app.close()
+  app = await launch()
+  page = await app.firstWindow()
+  await page.waitForFunction(() => window.chat?.paused)
+  await page.evaluate(() => window.chat.taskControl('resume'))
+  await page.waitForFunction(() => !window.chat.sending && window.chat.messages.some(message => message.text === 'saved evidence + new evidence'))
+  const resumed = await page.evaluate(async () => (await window.testChat.history()).current.turns.at(-1))
+  assert.equal(resumed.task.id, beforePause.task.id)
+  assert.notEqual(resumed.runId, beforePause.runId)
+  assert.equal(resumed.task.state, 'succeeded')
+  console.log('PASS: desktop pauses an external research task, restarts, and resumes just the unfinished work with a new run ID.')
   assert.deepEqual(errors,[])
   console.log('PASS: external runs stream in the visible conversation, recover after reload, and finish in the background without changing selection.')
   console.log('PASS: real worker + IPC + React: background A, new B, concurrent execution, switch back with live text, duplicate-send rejection, cancel only B, A completion preserves draft and saves to A.')
