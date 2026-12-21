@@ -37,6 +37,28 @@ export function publicNoteUrl(url: string): string {
   const parsed = new URL(url)
   return 'https://www.xiaohongshu.com/explore/' + parsed.pathname.split('/').filter(Boolean).at(-1)
 }
+export function normalizeResearchInput(input: ResearchInput): ResearchInput {
+  const sources = input.sources ?? []
+  if (sources.length === 1 && sources[0] === 'xiaohongshu' && ['search', 'read', 'comments'].includes(input.action) && input.kind === undefined) {
+    return { ...input, kind: 'note' }
+  }
+  return input
+}
+
+function channelInputError(source: ResearchSource, input: ResearchInput): ResearchError | undefined {
+  if (source === 'xianyu' && input.action === 'comments') {
+    return new ResearchError('UNSUPPORTED', '闲鱼当前支持商品搜索和详情，尚不支持评价或留言。', '请改用 search 或 read，闲鱼暂不提供评论读取。')
+  }
+  const expectedKind = source === 'xiaohongshu' ? 'note' : source === 'bilibili' ? 'video' : ['jd', 'suning', 'xianyu'].includes(source) ? 'product' : undefined
+  if (expectedKind && input.kind !== expectedKind) {
+    return new ResearchError('UNSUPPORTED', `${sourceLabels[source]}调研需要 kind=${expectedKind}。`, `请将 kind 设置为 ${expectedKind} 后重试。`)
+  }
+  if (source === 'bilibili' && input.action === 'subtitle' && input.kind !== 'video') {
+    return new ResearchError('BAD_INPUT', 'B站字幕需要 kind=video。', '请将 kind 设置为 video 后重试。')
+  }
+  return undefined
+}
+
 export function safeResearchInput(input: ResearchInput) {
   if (!input.target || !/^[a-z][a-z0-9+.-]*:/i.test(input.target)) return input
   try {
@@ -320,7 +342,7 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (!target.startsWith('https://')) throw new ResearchError('NOT_FOUND', '来源引用已失效，请重新搜索。')
     return source === 'xianyu' ? xianyuProductUrl(target) : source === 'jd' ? jdProductUrl(target) : source === 'suning' ? suningProductUrl(target) : noteUrl(target)
   }
-  async function xiaohongshu(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function xiaohongshu(input: ResearchInput, signal: AbortSignal, onExecutionStart?: () => void): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     const channel = channelStates.xiaohongshu
     const state = await xhs.status()
     if (!state.enabled) throw new ResearchError('NEED_SETUP', '请在小红书连接中启动 MCP 并本人扫码登录。')
@@ -335,12 +357,13 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       const next = nextXhsSearch.get(lease.session.id) ?? 0
       await delay(Math.max(0, next - now()), undefined, { signal })
       nextXhsSearch.set(lease.session.id, now() + (options.searchInterval ?? 10_000))
+      onExecutionStart?.()
       return researchXiaohongshu(input, { runtime: lease.session.runtime, signal, target: resolved.url, ref: (url) => ref('xiaohongshu', url, 'note', lease.session.id) })
     } finally {
       lease.release()
     }
   }
-  async function jd(input: ResearchInput, signal: AbortSignal): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function jd(input: ResearchInput, signal: AbortSignal, onExecutionStart?: () => void): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '京东渠道支持商品搜索、商品详情和商品评价。')
     if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) {
       throw new ResearchError('BAD_INPUT', '京东当前不支持排序、发布日期或回复筛选，请移除这些参数后重试。')
@@ -358,9 +381,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     // actions, not only searches; this is a local policy, not a rate-limit bypass.
     await delay(Math.max(0, nextJdRequest - now()), undefined, { signal })
     nextJdRequest = now() + (options.searchInterval ?? 10_000)
+    onExecutionStart?.()
     return researchJd(input, { run: (args, opts) => run(args, { ...opts, source: 'jd' }), profileId: binding, signal, target, ref: (url) => ref('jd', url, 'product') })
   }
-  async function suning(input: ResearchInput, signal: AbortSignal, decide?: SuningDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function suning(input: ResearchInput, signal: AbortSignal, decide?: SuningDecide, onExecutionStart?: () => void): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product') throw new ResearchError('UNSUPPORTED', '苏宁渠道支持商品搜索、详情和网页评价样本。')
     if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '苏宁当前不支持排序、发布日期或回复筛选。')
     if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
@@ -372,9 +396,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请先在调研渠道打开苏宁，由本人登录后重试。')
     await delay(Math.max(0, nextSuningRequest - now()), undefined, { signal })
     nextSuningRequest = now() + (options.searchInterval ?? 10_000)
+    onExecutionStart?.()
     return researchSuning(input, { browser, signal, target, decide, ref: (url) => ref('suning', url, 'product') })
   }
-  async function xianyu(input: ResearchInput, signal: AbortSignal, decide?: XianyuDecide): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
+  async function xianyu(input: ResearchInput, signal: AbortSignal, decide?: XianyuDecide, onExecutionStart?: () => void): Promise<Omit<ResearchSourceResult, 'source' | 'status' | 'fetchedAt'>> {
     if (input.kind !== 'product' || input.action === 'comments') throw new ResearchError('UNSUPPORTED', '闲鱼当前支持商品搜索和详情，尚不支持评价或留言。')
     if (input.sort !== undefined || input.publishTime !== undefined || input.withReplies !== undefined) throw new ResearchError('BAD_INPUT', '闲鱼当前不支持排序、日期或回复筛选。')
     if (input.action === 'search' && !input.query) throw new ResearchError('BAD_INPUT', '搜索需要关键词。')
@@ -391,9 +416,10 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     if (channel.state === 'needs_login') throw new ResearchError('NEED_LOGIN', '请在调研渠道打开闲鱼，由本人登录后重试。')
     await delay(Math.max(0, nextXianyuRequest - now()), undefined, { signal })
     nextXianyuRequest = now() + (options.searchInterval ?? 10_000)
+    onExecutionStart?.()
     return researchXianyu(input, { browser: xianyuBrowser, signal, target, decide, ref: (url) => ref('xianyu', url, 'product') })
   }
-  async function bilibili(input: ResearchInput, signal: AbortSignal) {
+  async function bilibili(input: ResearchInput, signal: AbortSignal, onExecutionStart?: () => void) {
     if (input.kind !== 'video') throw new ResearchError('UNSUPPORTED', 'B站支持视频搜索、详情、评论和字幕，请使用 kind=video。')
     const target = input.action === 'search' ? undefined : resolveTarget('bilibili', 'video', input.target)
     const channel = channelStates.bilibili
@@ -403,10 +429,11 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
     await requireConnection('bilibili')
     await delay(Math.max(0, nextBilibiliRequest - now()), undefined, { signal })
     nextBilibiliRequest = now() + (options.searchInterval ?? 10_000)
+    onExecutionStart?.()
     return researchBilibili(input, { run, profileId: channel.profileId!, signal, target, ref: (url) => ref('bilibili', url, 'video') })
   }
-  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide): Promise<ResearchResult> {
-    const input = researchInputSchema.parse(value)
+  async function execute(value: ResearchInput, signal: AbortSignal, webEnabled = true, decide?: SuningDecide, xianyuDecide?: XianyuDecide, onExecutionStart?: () => void): Promise<ResearchResult> {
+    const input = normalizeResearchInput(researchInputSchema.parse(value))
     await load()
     if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
     if (input.action === 'sources') return { action: input.action, status: 'success', sourceResults: [], channels: channels() }
@@ -436,15 +463,23 @@ export function createResearchService(profile: string, options: { run?: CliRun; 
       })])
       if (abortWait) signal.removeEventListener('abort', abortWait)
       if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
+      let executionStarted = false
+      const markExecutionStart = () => {
+        if (executionStarted) return
+        executionStarted = true
+        onExecutionStart?.()
+      }
       const sourceResults: ResearchSourceResult[] = []
       for (const source of sources) {
         if (signal.aborted) throw new ResearchError('CANCELLED', '调研已停止。')
         try {
           if (!webEnabled) throw new ResearchError('NETWORK_DISABLED', '本轮联网已关闭，请开启联网后再调研。')
           if (source !== 'xiaohongshu' && source !== 'jd' && source !== 'suning' && source !== 'xianyu' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', sourceLabels[source] + '尚未实现，不影响其他渠道。')
+          const inputError = channelInputError(source, input)
+          if (inputError) throw inputError
           if (input.action === 'subtitle' && source !== 'bilibili') throw new ResearchError('UNSUPPORTED', '字幕动作当前仅支持B站。')
           if (source !== 'bilibili' && (input.page !== undefined || input.language !== undefined || input.parentCommentId !== undefined || input.subtitleOffset !== undefined)) throw new ResearchError('BAD_INPUT', '分P、字幕语言和父评论参数仅用于B站。')
-          const result = await (source === 'bilibili' ? bilibili(input, signal) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide) : source === 'jd' ? jd(input, signal) : source === 'suning' ? suning(input, signal, decide) : xiaohongshu(input, signal))
+          const result = await (source === 'bilibili' ? bilibili(input, signal, markExecutionStart) : source === 'xianyu' ? xianyu(input, signal, xianyuDecide, markExecutionStart) : source === 'jd' ? jd(input, signal, markExecutionStart) : source === 'suning' ? suning(input, signal, decide, markExecutionStart) : xiaohongshu(input, signal, markExecutionStart))
           Object.assign(channelStates[source], { state: 'ready', message: '最近一次' + sourceLabels[source] + '查询成功。', checkedAt: new Date(now()).toISOString(), lastSuccessAt: new Date(now()).toISOString(), retryAfter: undefined })
           await saveBinding().catch(() => undefined)
           sourceResults.push({ source, status: 'success', fetchedAt: new Date(now()).toISOString(), ...result })
