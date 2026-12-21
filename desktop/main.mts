@@ -1,3 +1,4 @@
+import type { ChatTaskTarget } from './protocol.js'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { channelResponseSchema } from './channel-recovery.mjs'
@@ -325,18 +326,17 @@ if (!app.requestSingleInstanceLock()) {
       ticketStore: new FeishuTicketStore(resolve(profile, 'feishu-tickets.json')),
       evaluateTask: createPromptEvaluator({ workspace: resolve(profile, 'workspace'), configDir: resolve(profile, 'evaluator-agent-profile'), env: workerEnvironment ?? process.env, logger: (message, error) => console.error(`[飞书] ${message}`, error) }),
       createTransport: createSdkTransport,
-      runChat: async (runId, text, conversationId, feishuContext) => {
-        const snapshot = await callWorker({ id: randomUUID(), action: 'history' }) as ChatSnapshot
-        if (!snapshot.current) {
-          const preferred = feishu?.status().workspaceId
-          if (preferred && preferred !== snapshot.draftWorkspaceId
-            && snapshot.workspaces.some((workspace) => workspace.id === preferred && workspace.available)) {
-            await callWorker({ id: randomUUID(), action: 'selectWorkspace', workspaceId: preferred })
-          }
-        }
-        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, feishuContext, options: { webEnabled: true } })
+      runChat: async (runId, text, conversationId, feishuContext, feishuOrigin) => {
+        await callWorker({ id: randomUUID(), action: 'send', runId, message: text, conversationId, feishuContext, feishuOrigin,
+          workspaceId: feishu?.status().workspaceId, options: { webEnabled: true } })
       },
+      taskTarget: async (conversationId) => await callWorker({ id: randomUUID(), action: 'taskTarget', conversationId }) as ChatTaskTarget | undefined,
+      steerRun: (runId, messageId, message) => callWorker({ id: randomUUID(), action: 'steer', runId, messageId, message }).then(() => undefined),
       cancelRun: (runId) => callWorker({ id: randomUUID(), action: 'cancel', runId }).then(() => undefined),
+      pauseRun: (runId) => callWorker({ id: randomUUID(), action: 'pause', runId }).then(() => undefined),
+      resumeRun: (runId, conversationId, resumeTaskId, feishuContext) => callWorker({ id: randomUUID(), action: 'send', runId,
+        conversationId, resumeTaskId, feishuContext, message: '' }).then(() => undefined),
+      cancelPaused: (conversationId, taskId) => callWorker({ id: randomUUID(), action: 'cancelPaused', conversationId, taskId }).then(() => undefined),
       listTasks: async () => await callWorker({ id: randomUUID(), action: 'task', command: { method: 'list' } }) as TaskDefinition[],
       runTaskNow: (taskId) => callWorker({ id: randomUUID(), action: 'task', command: { method: 'runNow', id: taskId } }),
       cancelTask: async (taskId) => {
@@ -456,6 +456,19 @@ if (!app.requestSingleInstanceLock()) {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),
         message: z.string().trim().min(1).max(2000).refine((text) => Array.from(text).length <= 1000 && !text.includes('\0')).parse(message), references: chatSendOptionsSchema.parse({ references }).references })
+    })
+    ipcMain.handle('chat:pause', (event, runId: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'pause', runId: z.uuid().parse(runId) })
+    })
+    ipcMain.handle('chat:resume', (event, conversationId: unknown, taskId: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'send', runId: randomUUID(), conversationId: z.uuid().parse(conversationId),
+        resumeTaskId: z.uuid().parse(taskId), message: '' })
+    })
+    ipcMain.handle('chat:cancelPaused', (event, conversationId: unknown, taskId: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'cancelPaused', conversationId: z.uuid().parse(conversationId), taskId: z.uuid().parse(taskId) })
     })
     ipcMain.handle('chat:channelResponse', (event, input: unknown) => {
       senderWindow(event)

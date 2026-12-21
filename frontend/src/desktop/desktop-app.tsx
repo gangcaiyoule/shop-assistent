@@ -306,11 +306,19 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const pendingChannelCards = [...latestChannelCards.values()].filter((card) => !card.submitted)
 
   const chatProps = {
-    composerActions: <ChatComposerControls workspacePicker={workspacePickerProps} attachments={attachments} research={api.research}
-      webEnabled={webEnabled} onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />,
+    composerActions: <><ChatComposerControls workspacePicker={workspacePickerProps} attachments={attachments} research={api.research}
+      webEnabled={webEnabled} onWebChange={setWebEnabled} disabled={chat.restoring} toolsDisabled={composerToolsDisabled} />
+      {chat.canPause && <Button type="button" size="sm" variant="ghost" disabled={chat.taskControlPending} onClick={() => void chat.taskControl('pause')}>暂停调研</Button>}
+      {chat.pausing && <span role="status">正在暂停调研…</span>}
+      {chat.cancelling && <span role="status">正在停止…</span>}
+      {chat.paused && <>
+        <Button type="button" size="sm" variant="secondary" disabled={chat.taskControlPending} onClick={() => void chat.taskControl('resume')}>继续调研</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={chat.taskControlPending} onClick={() => void chat.taskControl('cancelPaused')}>取消调研</Button>
+      </>}
+    </>,
     draft: chat.draft,
     onDraft: chat.setDraft,
-    onCancel: chat.cancel,
+    onCancel: chat.cancelling || chat.pausing ? undefined : chat.cancel,
     onSteer: async (message: string) => {
       if (attachments.items.length) { setReferenceError('中途引导暂不支持附件，请在本轮结束后发送附件。'); return false }
       if (routingTaskChart.current || chat.restoring) return false
@@ -369,7 +377,7 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       {(attachments.items.length > 0 || attachments.error) && <ChatAttachmentTray attachments={attachments} disabled={chat.sending || chat.restoring} />}</>,
     onPaste: (event: React.ClipboardEvent) => { if (!chat.sending && !chat.restoring) attachments.onPaste(event) },
     onDrop: (event: React.DragEvent) => { if (chat.sending || chat.restoring) event.preventDefault(); else attachments.onDrop(event) },
-    sendBlocked: attachments.pending,
+    sendBlocked: attachments.pending || chat.paused || chat.pausing || chat.cancelling,
     canSendEmpty: attachments.readyIds.length > 0 || references.length > 0,
     renderMessageAttachments: (message: typeof chat.messages[number]) => {
       if (message.role !== 'user') return null

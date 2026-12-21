@@ -14,7 +14,7 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 function turnMessages(turn: Turn, id: string, pending = false): ChatMessage[] {
   return [
     { id: `question-${id}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
-    { id: turn.runId ?? `answer-${id}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering, channelRecoveries: turn.channelRecoveries, pending },
+    { id: turn.runId ?? `answer-${id}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering, channelRecoveries: turn.channelRecoveries, task: turn.task, pending },
   ]
 }
 
@@ -51,6 +51,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   const [, renderRuns] = useState(0)
   const [restoring, setRestoring] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [taskControlPending, setTaskControlPending] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   type Running = { id: string; conversationId?: string; messages: ChatMessage[]; accepted: boolean; submittedText?: string; observed?: { conversation: ConversationSummary; revision: number }; steeringBusy?: boolean; waitingAcceptance?: (accepted: boolean) => void }
   const runs = useRef(new Map<string, Running>())
@@ -190,6 +191,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     } else if (event.type === 'conversation_started') {
       const wasVisible = currentRun() === run
       run.conversationId = event.conversation.id
+      if (event.turn?.task) run.messages = run.messages.map(item => item.id === id ? { ...item, task: event.turn?.task } : item)
       const previous = selected.current
       if (previous) {
         const next = { ...previous,
@@ -283,6 +285,24 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     try { await api.cancel(run.id) } catch (error) { setActionError(failure(error, '无法停止回复')) }
   }
 
+  async function taskControl(action: 'pause' | 'resume' | 'cancelPaused') {
+    const run = currentRun()
+    const current = selected.current?.current
+    const task = current?.turns.at(-1)?.task
+    if (taskControlPending) return
+    let operation: (() => Promise<void>) | undefined
+    if (action === 'pause' && run && api.pause) operation = () => api.pause!(run.id)
+    if (action !== 'pause' && current && task?.state === 'paused' && api[action]) {
+      operation = () => api[action]!(current.id, task.id)
+    }
+    if (!operation) return
+    setTaskControlPending(true)
+    setActionError(null)
+    try { await operation() }
+    catch (error) { setActionError(failure(error, '无法更新调研任务。')) }
+    finally { setTaskControlPending(false) }
+  }
+
   async function steer(text: string, references?: ChatSendOptions['references']) {
     const run = currentRun()
     const version = viewVersion.current
@@ -301,7 +321,10 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     } finally { if (run) run.steeringBusy = false }
   }
 
-  const sending = Boolean(currentRun())
+  const running = currentRun()
+  const sending = Boolean(running)
+  const task = running?.messages.find(message => message.id === running.id)?.task ?? snapshot?.current?.turns.at(-1)?.task
+  const paused = !sending && task?.state === 'paused' && !!api.resume
   const runningConversationIds = [...runs.current.values()].flatMap(run => run.conversationId ? [run.conversationId] : [])
 
   async function respondChannel(card: ChannelRecovery, choice: ChannelResponse['choice'], note: string) {
@@ -329,7 +352,10 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
   return {
     draft, setDraft, snapshot, workspace, messages, sending, runningConversationIds, restoring: restoring || [...runs.current.values()].some(run => !run.accepted), historyError, actionError,
     isDraft: !snapshot?.current && !messages.length && !sending,
-    send, cancel, steer, respondChannel,
+    send, cancel, steer, respondChannel, taskControl, taskControlPending, paused,
+    pausing: sending && task?.state === 'pausing',
+    cancelling: sending && task?.state === 'cancelling',
+    canPause: sending && !!api.pause && task?.state === 'running' && !!task.canPause,
     reset: () => control(() => api.reset(), true),
     open: (id: string) => control(() => api.openConversation(id), true),
     selectWorkspace: (id: string) => control(() => api.selectWorkspace(id)),
@@ -340,7 +366,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
 
 function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
   const turn = {
-    question: '', answer: message.text, finished: false,
+    question: '', answer: message.text, finished: false, task: message.task,
     tools: (message.tools ?? []).map((call) => ({ ...call })),
     parts: message.parts?.map((part) => ({ ...part })),
     charts: [...(message.charts ?? [])],
@@ -349,5 +375,5 @@ function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
     channelRecoveries: message.channelRecoveries?.map((card) => structuredClone(card)),
   }
   applyTurnEvent(turn, event)
-  return { ...message, text: turn.answer, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering, channelRecoveries: turn.channelRecoveries }
+  return { ...message, text: turn.answer, task: turn.task, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering, channelRecoveries: turn.channelRecoveries }
 }

@@ -87,3 +87,19 @@ test('steering delivers reference context and preserves an immutable reference s
   assert.equal(turn.steering[0].text, '分析这段数据')
   input.close()
 })
+
+
+test('a background completion wakes the model without appearing as a user correction', async () => {
+  const input = new SteeringInput()
+  const stream = input.stream(first)
+  await stream.next()
+  const waiting = stream.next()
+  input.notify('后台作业完成。')
+  assert.equal(input.pending, true)
+  const { value } = await waiting
+  assert.equal(value.message.content, '后台作业完成。')
+  assert.equal(input.messages.size, 0)
+  input.observe({ type: 'assistant', user_message_uuid: value.uuid })
+  assert.equal(input.pending, false)
+  input.close()
+})

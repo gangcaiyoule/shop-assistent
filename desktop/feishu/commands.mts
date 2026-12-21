@@ -8,6 +8,7 @@ export type FeishuCommand =
   | { kind: 'tasks' }
   | { kind: 'run'; ref: string }
   | { kind: 'stop'; ref: string }
+  | { kind: 'pause' | 'resume' | 'progress' }
 
 const runStatusNames: Record<TaskRunStatus, string> = {
   queued: '等待执行', running: '执行中', succeeded: '已完成', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
@@ -16,6 +17,11 @@ const runStatusNames: Record<TaskRunStatus, string> = {
 /** A deliberately small command surface: everything else is a normal question for the agent. */
 export function parseCommand(raw: string): FeishuCommand {
   const clean = raw.trim().replace(/^[/／]+/, '')
+  const phrase = clean.replace(/[\s，,。！!？?、]+/g, '').toLowerCase()
+  if (/^(?:算了(?:不用了|不做了)?|不用了|不做了|别做了|(?:请|帮我)?(?:停一下|停止|取消)(?:这次|当前)?(?:调研|任务|回复)?(?:吧|了)?|stop|cancel)$/.test(phrase)) return { kind: 'stop', ref: '' }
+  if (/^(?:请|帮我)?(?:先)?暂停(?:一下|这次调研|当前任务|任务|调研)?(?:吧|了)?(?:(?:明天|稍后|晚点|待会儿?)再?继续)?$|^pause$/.test(phrase)) return { kind: 'pause' }
+  if (/^(?:请|帮我)?(?:继续|恢复)(?:执行|这次调研|当前任务|任务|调研)?(?:吧)?$|^resume$/.test(phrase)) return { kind: 'resume' }
+  if (/^(?:进度|做到哪(?:了|儿了)?|(?:刚才那个)?(?:调研|任务|这次调研)(?:到哪了|做到哪了|怎么样了))$/.test(phrase)) return { kind: 'progress' }
   const [head = '', ...rest] = clean.split(/\s+/)
   const word = head.toLowerCase()
   const ref = rest.join(' ').trim()
@@ -33,7 +39,8 @@ export function helpText(): string {
     '· 直接说需求，例如「分析本周冰拿铁销量为什么下降」',
     '· 查看定时任务：任务',
     '· 立即执行任务：运行 <任务编号前 8 位>',
-    '· 取消执行：停止 <任务编号前 8 位>',
+    '· 原话题可补充要求，回复「停止」「暂停」「继续调研」或「进度」控制当前任务',
+    '· 取消定时任务：停止 <任务编号前 8 位>',
     '· 查看连接状态：状态',
     '',
     '结果较长时会分段发送；生成的文件和图表可以在桌面端查看。',

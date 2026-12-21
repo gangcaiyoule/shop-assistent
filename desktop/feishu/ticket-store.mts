@@ -11,7 +11,7 @@ export type FeishuTicket = {
   goal: string
   category: string
   confidence: number
-  state: 'queued' | 'running' | 'succeeded' | 'failed'
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'paused' | 'cancelled'
   createdAt: string
   updatedAt: string
   error?: string

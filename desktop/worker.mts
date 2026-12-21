@@ -3,6 +3,7 @@ import { access, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
 import { taskResearchOnly, taskExecutionMessage } from './agent-policy.mjs'
+import { ResearchJobs } from './research-jobs.mjs'
 import { SteeringInput } from './steering.mjs'
 import { channelResponseSchema, channelResponseText, type ChannelResponse } from './channel-recovery.mjs'
 import type { Conversation } from './chat-contract.js'
@@ -24,7 +25,7 @@ import { createResearchPlaywright } from './research-playwright.mjs'
 import { createGudongRuntime } from './gudong-runtime.mjs'
 import { researchCommandSchema } from './research-contract.js'
 import type { TaskCommand, TaskDefinition, TaskInput, TaskNotification, TaskRun } from './task-contract.js'
-import { applyEvent, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
+import { applyEvent, type ChatTaskTarget, type DataCommand, type DataOutput, type Reply, type Request, type Turn } from './protocol.js'
 
 const parent = process.parentPort
 if (!parent || !process.argv[2]) throw new Error('请从店知应用启动 Agent。')
@@ -38,7 +39,8 @@ const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
 const research = createResearchService(profile, { xianyuBrowser })
 const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
-const active = new Map<string, { id: string; revision: number; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }>()
+type ActiveRun = { id: string; targetId?: string; cancelling?: boolean; pausing?: boolean; revision: number; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }
+const active = new Map<string, ActiveRun>()
 // Serialize changes to the selected conversation only through request acceptance,
 // never through the long-running agent execution.
 let selectionQueue: Promise<unknown> = Promise.resolve()
@@ -242,8 +244,32 @@ async function recoverCurrentArtifacts() {
   catch (error) { console.warn('历史生成文件暂未恢复，保留原有对话继续读取。', error instanceof Error ? error.message : String(error)) }
 }
 
-function feishuWorkspaceId(request: Extract<Request, { action: 'send' }>, snapshot: Awaited<ReturnType<typeof conversations.snapshot>>) {
-  return snapshot.draftWorkspaceId
+function taskForRun(run: ActiveRun) {
+  const turn = run.conversation?.turns.at(-1)
+  return turn?.runId === run.id ? turn : undefined
+}
+
+async function taskTarget(conversationId: string): Promise<ChatTaskTarget | undefined> {
+  const run = [...active.values()].find(item => item.targetId === conversationId || item.conversation?.id === conversationId)
+  const turn = run ? taskForRun(run) : (await conversations.get(conversationId).catch(error => {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+  }))?.conversation.turns.at(-1)
+  if (run && !turn) return { id: run.id, runId: run.id, conversationId, state: run.cancelling ? 'cancelling' : 'running' }
+  if (turn?.task && turn.runId) return { ...turn.task, runId: turn.runId, conversationId, origin: turn.feishuOrigin }
+}
+
+async function cancelPaused(conversationId: string, taskId: string) {
+  await selectOperation(async () => {
+    if ([...active.values()].some(run => run.conversation?.id === conversationId || run.targetId === conversationId)) throw new Error('该任务正在执行，请使用运行中的停止操作。')
+    const { conversation } = await conversations.get(conversationId)
+    const turn = conversation.turns.at(-1)
+    if (!turn?.runId || turn.task?.id !== taskId || turn.task.state !== 'paused') throw new Error('任务已经离开暂停状态。')
+    turn.task = { id: taskId, state: 'cancelled' }
+    delete turn.researchCheckpoint
+    turn.error = '已停止回复。'
+    await conversations.save(conversation)
+    reply({ runId: turn.runId, event: { type: 'conversation_finished', conversation: conversationSummary(conversation), turn } })
+  })
 }
 
 async function send(request: Extract<Request, { action: 'send' }>) {
@@ -255,9 +281,11 @@ async function send(request: Extract<Request, { action: 'send' }>) {
   let finish!: () => void
   const done = new Promise<void>((resolve) => { finish = resolve })
   let emitSteering: ((event: Parameters<typeof applyEvent>[1]) => void) | undefined
-  const steering = new SteeringInput(message => emitSteering?.({ type: 'steering', message }))
-  const run = { id: request.runId, revision: 0, controller, done, steering, ready: false, conversation: undefined as Conversation | undefined,
-    emit: undefined as ((event: Parameters<typeof applyEvent>[1]) => void) | undefined }
+  const steering = new SteeringInput(message => {
+    if (emitSteering) emitSteering({ type: 'steering', message })
+    else if (message.status === 'failed') publish({ type: 'steering', message })
+  })
+  const run: ActiveRun = { id: request.runId, targetId: request.conversationId, revision: 0, controller, done, steering, ready: false }
   active.set(request.runId, run)
   const publish = (event: Parameters<typeof applyEvent>[1]) => {
     reply({ runId: run.id, revision: ++run.revision, event })
@@ -270,8 +298,16 @@ async function send(request: Extract<Request, { action: 'send' }>) {
         throw error
       }) : selected.current ? { conversation: selected.current, workspace: selected.workspaces.find((item) => item.id === selected.current!.workspaceId)! } : undefined
       if ([...active.values()].some(item => item !== run && item.conversation?.id === target?.conversation.id && target)) throw new Error('当前对话正在回复。')
-      const rawOptions = chatSendOptionsSchema.parse(request.options ?? {})
-      const context = dataContextSchema.optional().parse(request.context)
+      const paused = target?.conversation.turns.at(-1)
+      const resume = request.resumeTaskId !== undefined
+      if (resume && (!paused?.task || paused.task.id !== request.resumeTaskId || paused.task.state !== 'paused' || !paused.researchCheckpoint?.jobs.length)) {
+        throw new Error('找不到可恢复的调研任务。')
+      }
+      if (!resume && paused?.task?.state === 'paused') throw new Error('请先继续或取消已暂停的调研。')
+      const message = resume ? paused!.question : request.message
+      const feishuOrigin = resume ? paused!.feishuOrigin : request.feishuOrigin
+      const rawOptions = chatSendOptionsSchema.parse((resume ? paused!.options : request.options) ?? {})
+      const context = dataContextSchema.optional().parse(resume ? paused!.context : request.context)
       const resolved = await attachments.resolve(rawOptions.attachmentIds ?? [])
       const records = resolved.map((attachment) => attachment.record)
       // Validate all submitted inputs before creating a current conversation or locking its workspace.
@@ -290,9 +326,11 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const summaries = await availableStore.listWorkbooks()
       for (const id of rawOptions.workbookIds ?? []) if (!summaries.some((summary) => summary.fileId === id)) throw new Error('本次选择的工作簿已不可用，请重新选择。')
       const previous = draft.turns.slice(-12)
-      const turn: Turn = { runId: request.runId, question: request.message, answer: '', tools: [], finished: false, context, options, attachments: records }
+      const turn: Turn = { runId: request.runId, question: message, answer: '', tools: [], finished: false, context, options, attachments: records,
+        task: { id: request.resumeTaskId ?? request.runId, state: 'running', ...(resume ? { canPause: true } : {}) }, feishuOrigin,
+        ...(resume ? { researchCheckpoint: structuredClone(paused!.researchCheckpoint) } : {}) }
       const policy = conversationPolicy(resources, summaries, options.webEnabled !== false)
-      let sessionId = 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
+      let sessionId = !resume && 'sessionPolicy' in draft && draft.sessionPolicy === policy ? draft.sessionId : undefined
       // Older conversations used the shared SDK profile. Replay their history on
       // the first isolated run instead of resuming a session absent from this profile.
       if (sessionId && 'id' in draft) {
@@ -302,25 +340,39 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const replayIds = sessionId ? [] : replayImageIds(draft, records).filter((id) => availableIds.has(id))
       const images = replayIds.length ? [...await attachments.resolve(replayIds), ...resolved] : resolved
       controller.signal.throwIfAborted()
+      const preferredWorkspace = selected.workspaces.find(workspace => workspace.id === request.workspaceId && workspace.available)
       const { conversation, workspace } = target ?? (request.conversationId
-        ? await conversations.beginIndependent(request.message, feishuWorkspaceId(request, selected), request.conversationId)
-        : await conversations.begin(request.message))
+        ? await conversations.beginIndependent(message, preferredWorkspace?.id ?? selected.draftWorkspaceId, request.conversationId)
+        : await conversations.begin(message))
       conversation.resources = resources
       conversation.sessionPolicy = policy
       conversation.sessionId = undefined
+      if (resume) delete paused!.researchCheckpoint
       conversation.turns = [...conversation.turns.slice(-49), turn]
       await conversations.save(conversation)
       run.conversation = conversation
       publish({ type: 'conversation_started', conversation: conversationSummary(conversation), turn })
-      publish({ type: 'message_accepted', attachments: records, options, text: request.message })
-      return { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options }
+      publish({ type: 'message_accepted', attachments: records, options, text: message })
+      return { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options, resume }
     })
-    const { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options } = prepared
+    const { conversation, workspace, turn, available, references, resources, attachedRecords: records, summaries, sessionId, previous, images, options, resume } = prepared
     const runConfigDir = join(configDir, conversation.id)
+    const checkpoint = turn.researchCheckpoint ?? { jobs: [], corrections: [] }
+    const jobs = new ResearchJobs(checkpoint, controller.signal, async () => {
+      const first = !turn.researchCheckpoint
+      turn.researchCheckpoint = checkpoint
+      if (first) turn.task = { ...turn.task!, canPause: true }
+      await conversations.save(conversation)
+      if (first && !controller.signal.aborted) publish({ type: 'task_state', task: turn.task! })
+    }, () => steering.notify('【Lantern 调研系统事件】一批后台调研作业已收尾。调用 research_jobs 查看状态和结果，再按用户最新要求继续。'))
     try {
       await mkdir(runConfigDir, { recursive: true })
+      controller.signal.throwIfAborted()
       const emit = (event: Parameters<typeof applyEvent>[1]) => {
         applyEvent(turn, event); publish(event)
+        if (event.type === 'steering' && event.message.status === 'received') {
+          checkpoint.corrections.push(event.message.text)
+        }
         // A failed steering delivery means the card reply never reached the model; let it be answered again.
         if (event.type === 'steering' && event.message.status === 'failed') {
           const card = conversation.turns.flatMap((turn) => turn.channelRecoveries ?? []).find((card) => card.responseId === event.message.id)
@@ -328,25 +380,46 @@ async function send(request: Extract<Request, { action: 'send' }>) {
         }
       }
       emitSteering = emit
+      for (const message of steering.messages.values()) emit({ type: 'steering', message })
       run.emit = emit
       run.ready = true
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
       const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
       conversation.sessionId = await runAgent({
-        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: request.message, steering,
+        sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: turn.question, steering, researchJobs: jobs, researchOnly: resume, resumeResearch: resume,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
         webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry, feishuContext: request.feishuContext,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
         emit,
       })
+      controller.signal.throwIfAborted()
+      await jobs.drain()
+      controller.signal.throwIfAborted()
       turn.finished = true
+      turn.task = { id: turn.task!.id, state: 'succeeded' }
     } catch (error) {
-      turn.error = controller.signal.aborted ? String(controller.signal.reason?.message ?? '已停止回复。') : error instanceof Error ? error.message : 'Agent 执行失败。'
+      if (!controller.signal.aborted) controller.abort(error)
+      const requested = run.pausing ? 'paused' : run.cancelling ? 'cancelled' : 'failed'
+      let checkpointError: unknown
+      try { await jobs.drain() } catch (failure) { checkpointError = failure }
+      if (requested === 'paused' && !checkpointError) {
+        turn.finished = true
+      } else {
+        turn.error = checkpointError instanceof Error ? checkpointError.message : controller.signal.reason instanceof Error ? controller.signal.reason.message : 'Agent 执行失败。'
+      }
+      turn.task = { id: turn.task!.id, state: checkpointError ? 'failed' : requested }
       completeInterruptedTools(turn)
+    }
+    if (turn.task?.state !== 'paused') delete turn.researchCheckpoint
+    if (resume && turn.task?.state === 'failed') {
+      // Keep the original checkpoint available when a resume fails (for example, provider unavailable).
+      turn.task = { id: turn.task!.id, state: 'paused' }
+      turn.researchCheckpoint = checkpoint
     }
     try { await conversations.save(conversation) } catch (error) {
       turn.finished = false
+      if (turn.task) turn.task = { id: turn.task.id, state: 'failed' }
       turn.error = error instanceof Error ? error.message : '无法保存对话结果。'
       throw error
     }
@@ -451,7 +524,10 @@ parent.on('message', async ({ data }: { data: Request }) => {
     if (data.action === 'shutdown') {
       shuttingDown = true
       const running = [...active.values()]
-      for (const run of running) run.controller.abort(new Error('应用已关闭。'))
+      for (const run of running) {
+        if (!run.controller.signal.aborted && taskForRun(run)?.researchCheckpoint?.jobs.length) run.pausing = true
+        run.controller.abort(new Error('应用已关闭。'))
+      }
       for (const notification of [...notifications.values()]) notification.reject(new Error('应用正在关闭。'))
       await Promise.all([xianyuStore.dispose(), ...running.map(run => run.done), pendingDataWrite, ready.then(() => tasks.shutdown()).catch(() => undefined)])
       await research.dispose()
@@ -474,10 +550,14 @@ parent.on('message', async ({ data }: { data: Request }) => {
           return snapshot()
         }) }); return
       case 'send': await send(data); break
+      case 'taskTarget': reply({ id: data.id, value: await taskTarget(data.conversationId) }); return
+      case 'cancelPaused': await cancelPaused(data.conversationId, data.taskId); break
       case 'channelResponse': await respondChannel(data.input); break
       case 'steer': {
         const run = active.get(data.runId)
-        if (!run || run.controller.signal.aborted) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
+        const task = run && taskForRun(run)?.task
+        if (!run || run.controller.signal.aborted || (task && task.state !== 'running')) throw new Error('当前任务已结束，请将补充内容作为新消息发送。')
+        if (!data.references?.length) { run.steering.submit(data.messageId, data.message); break }
         if (!run.ready) throw new Error('助手正在准备本轮任务，请稍后点击引导。')
         const raw = chatSendOptionsSchema.parse({ references: data.references }).references ?? []
         const resources = conversationResources(run.conversation!, { references: raw })
@@ -491,7 +571,29 @@ parent.on('message', async ({ data }: { data: Request }) => {
         run.conversation!.resources = conversationResources(run.conversation!, { references })
         break
       }
-      case 'cancel': active.get(data.runId)?.controller.abort(new Error('已停止回复。')); break
+      case 'pause': {
+        const run = active.get(data.runId)
+        const turn = run && taskForRun(run)
+        if (!run || !turn?.task?.canPause || run.controller.signal.aborted) throw new Error('当前还没有可以暂停的调研计划。')
+        run.pausing = true
+        run.emit?.({ type: 'task_state', task: { ...turn.task, state: 'pausing' } })
+        run.controller.abort(new Error('调研正在暂停。'))
+        break
+      }
+      case 'cancel': {
+        const run = active.get(data.runId)
+        if (!run || run.controller.signal.aborted) throw new Error('该轮任务已结束或正在收尾。')
+        const turn = taskForRun(run)
+        if (turn?.task?.state !== undefined && turn.task.state !== 'running') throw new Error('该轮任务已结束或正在收尾。')
+        run.cancelling = true
+        if (turn?.task) {
+          const task = { id: turn.task.id, state: 'cancelling' as const }
+          turn.task = task
+          run.emit?.({ type: 'task_state', task })
+        }
+        run.controller.abort(new Error('已停止回复。'))
+        break
+      }
       case 'reset':
         reply({ id: data.id, value: await selectOperation(async () => {
           if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')

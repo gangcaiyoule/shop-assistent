@@ -1,4 +1,4 @@
-import type { AssistantPart, ToolCall, SteeringMessage } from '../../../desktop/protocol'
+import type { AssistantPart, ToolCall, SteeringMessage, ChatTask } from '../../../desktop/protocol'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
 import type { AttachmentRecord } from '../../../desktop/attachment-contract'
@@ -14,6 +14,7 @@ export type ChatMessage = {
   tools?: ToolCall[]
   error?: string
   pending?: boolean
+  task?: ChatTask
   context?: DataContext
   charts?: ChartPayload[]
   parts?: AssistantPart[]

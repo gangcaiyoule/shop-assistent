@@ -109,6 +109,16 @@ export class ConversationStore {
     const conversation = conversationSchema.parse(JSON.parse(await readFile(this.path(id), 'utf8')))
     if (conversation.id !== id) throw new Error('对话记录不匹配。')
     for (const turn of conversation.turns) {
+      if (turn.task?.state === 'cancelling') {
+        turn.task = { id: turn.task.id, state: 'cancelled' }
+        turn.error = '已停止回复。'
+        delete turn.researchCheckpoint
+      }
+      if (turn.task && (turn.task.state === 'running' || turn.task.state === 'pausing')) {
+        const resumable = !!turn.researchCheckpoint?.jobs.length
+        turn.task = { ...turn.task, state: resumable ? 'paused' : 'failed', canPause: false }
+        if (resumable) { turn.finished = true; delete turn.error }
+      }
       if (!turn.finished && !turn.error) turn.error = '上次回复尚未完成，可以重新提问。'
       for (const message of turn.steering ?? []) if (message.status === 'queued') {
         message.status = 'failed'
