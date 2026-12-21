@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>痛点调研 · 设计稿 v1</title>
+<style>
+  @font-face {
+    font-family: 'Noto Sans SC';
+    src: url('assets/NotoSansSC-VF.ttf') format('truetype');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: block;
+  }
+
+  :root {
+    --paper: #ede9e1;
+    --ink: #14140f;
+    --muted: #5f5a51;
+    --red: #d63a1e;
+    --red-deep: #a9321d;
+    --hair: rgba(20, 20, 15, 0.17);
+  }
+
+  * { box-sizing: border-box; }
+
+  figure { margin: 0; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  body {
+    font-family: 'Noto Sans SC', sans-serif;
+    color: var(--ink);
+    font-kerning: normal;
+    text-rendering: geometricPrecision;
+  }
+
+  .slide {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  /* Header */
+  .header {
+    position: absolute;
+    top: 52px;
+    left: 80px;
+    right: 80px;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .mark {
+    width: 15px;
+    height: 15px;
+    border-radius: 2px;
+    background: var(--red);
+    flex: none;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 46px;
+    line-height: 64px;
+    font-weight: 750;
+    letter-spacing: 0.035em;
+  }
+
+  .source-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 5px 0 0;
+    font-size: 19px;
+    line-height: 28px;
+    font-weight: 500;
+    letter-spacing: 0.075em;
+    color: var(--muted);
+  }
+
+  .meta-dot {
+    display: inline-block;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #8d877c;
+  }
+
+  .header-rule {
+    position: absolute;
+    left: 80px;
+    right: 80px;
+    top: 146px;
+    height: 1px;
+    background: var(--hair);
+  }
+
+  /* Evidence strip */
+  .evidence {
+    position: absolute;
+    left: 80px;
+    top: 180px;
+    width: 1760px;
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  .shot {
+    flex: none;
+    height: 395px;
+    overflow: hidden;
+    border-radius: 11px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgba(20, 20, 15, 0.10);
+  }
+
+  .shot img {
+    display: block;
+    height: 395px;
+    width: auto;
+  }
+
+  .shot.note1 { width: 648px; }
+  .shot.note2 { width: 532px; }
+  .shot.note3 { width: 531px; }
+
+  .evidence-captions {
+    position: absolute;
+    top: 592px;
+    left: 80px;
+    width: 1760px;
+    display: grid;
+    grid-template-columns: 648px 532px 531px;
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .caption {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 21px;
+    line-height: 31px;
+    font-weight: 550;
+    letter-spacing: 0.005em;
+  }
+
+  .caption::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 1.5px;
+    background: var(--red);
+    flex: none;
+  }
+
+  .section-rule {
+    position: absolute;
+    left: 80px;
+    right: 80px;
+    top: 662px;
+    height: 1px;
+    background: var(--hair);
+  }
+
+  /* Bottom: synthesis + three pains */
+  .takeaway {
+    position: absolute;
+    top: 720px;
+    left: 80px;
+    width: 520px;
+  }
+
+  .overline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 16px;
+    font-size: 17px;
+    line-height: 24px;
+    font-weight: 650;
+    letter-spacing: 0.11em;
+    color: var(--muted);
+  }
+
+  .overline::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--red);
+  }
+
+  .thesis {
+    margin: 0;
+    font-size: 36px;
+    line-height: 1.48;
+    font-weight: 650;
+    letter-spacing: 0.015em;
+    color: var(--ink);
+  }
+
+  .thesis .accent {
+    color: var(--red-deep);
+  }
+
+  .pains {
+    position: absolute;
+    top: 721px;
+    left: 644px;
+    width: 1196px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .pain {
+    min-width: 0;
+  }
+
+  .pain-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0;
+  }
+
+  .pain-head .idx {
+    font-family: 'Consolas', 'IBM Plex Mono', monospace;
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--red-deep);
+  }
+
+  .pain h3 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 38px;
+    font-weight: 720;
+    letter-spacing: 0.015em;
+  }
+
+  .pain p {
+    margin: 12px 0 0 30px;
+    font-size: 21.5px;
+    line-height: 1.7;
+    font-weight: 430;
+    letter-spacing: 0.004em;
+    color: #49443c;
+  }
+
+  .opportunity {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 15px 0 0 30px;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    color: var(--red-deep);
+  }
+
+  .opportunity .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 25px;
+    padding: 0 8px;
+    border-radius: 4px;
+    background: #f1ddd4;
+    color: #8e2b18;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+  }
+
+  /* Footer */
+  .footer {
+    position: absolute;
+    left: 80px;
+    right: 80px;
+    bottom: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #676258;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 450;
+    letter-spacing: 0.04em;
+  }
+
+  .page {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: 'Consolas', 'IBM Plex Mono', monospace;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    color: #4f4a41;
+  }
+
+  .page .slash {
+    color: #8e887e;
+  }
+</style>
+</head>
+<body>
+<main class="slide" aria-label="痛点调研设计稿">
+  <header class="header">
+    <div class="title-wrap">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>痛点调研</h1>
+    </div>
+    <div class="source-meta">
+      <span>小红书</span>
+      <span class="meta-dot" aria-hidden="true"></span>
+      <span>3 篇店主公开笔记</span>
+    </div>
+  </header>
+  <div class="header-rule" aria-hidden="true"></div>
+
+  <section class="evidence" aria-label="店主原帖截图">
+    <figure class="shot note1"><img src="assets/note1.png" alt="小红书店主笔记：一个人选品一个人运营一个人客服一个人打包"></figure>
+    <figure class="shot note2"><img src="assets/note2.png" alt="小红书店主笔记：用AI帮我回客户消息，第一次觉得电商没那么累"></figure>
+    <figure class="shot note3"><img src="assets/note3.png" alt="小红书店主笔记：手把手教学，做电商如何自行打单发货"></figure>
+  </section>
+
+  <div class="evidence-captions" aria-label="证据说明">
+    <div class="caption"><span>一个人，做完全店的事</span></div>
+    <div class="caption"><span>每天几十条重复咨询</span></div>
+    <div class="caption"><span>不会打单发货，自己找教程</span></div>
+  </div>
+
+  <div class="section-rule" aria-hidden="true"></div>
+
+  <section class="takeaway" aria-label="核心判断">
+    <p class="overline">我们看到的</p>
+    <p class="thesis">缺的不是数据，<br>是<span class="accent">时间</span>和<span class="accent">看懂数据</span>的能力。</p>
+  </section>
+
+  <section class="pains" aria-label="三个痛点">
+    <article class="pain">
+      <div class="pain-head"><span class="idx">01</span><h3>学习成本高</h3></div>
+      <p>数据分析、市场动向，都要自己学。</p>
+      <div class="opportunity"><span class="tag">机会点</span><span>AI 可以提供建议</span></div>
+    </article>
+    <article class="pain">
+      <div class="pain-head"><span class="idx">02</span><h3>看店耗时耗力</h3></div>
+      <p>选品、运营、客服、打包，<br>一个人全包。</p>
+    </article>
+    <article class="pain">
+      <div class="pain-head"><span class="idx">03</span><h3>信息搜集不全面</h3></div>
+      <p>需要的信息，常常搜集不全面。</p>
+    </article>
+  </section>
+
+  <footer class="footer">
+    <span>素材来源：小红书店主公开笔记</span>
+    <span class="page">LANTERN <span class="slash">/</span> 04</span>
+  </footer>
+</main>
+</body>
+</html>

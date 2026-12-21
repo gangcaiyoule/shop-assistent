@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Lantern · 会话管理状态稿</title>
+  <style>
+    :root {
+      --background: #fff;
+      --foreground: oklch(0.21 0.008 45);
+      --shell: oklch(0.981 0.0022 45);
+      --muted: #f1ede9;
+      --muted-foreground: #6b6764;
+      --ink-soft: #4a4745;
+      --border: oklch(0.925 0.004 45);
+      --border-soft: oklch(0.955 0.003 45);
+      --ring: #8f8a86;
+      --destructive: #a3211b;
+      --brand-accent: oklch(0.55 0.175 32);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; }
+    body {
+      overflow: hidden;
+      background: var(--shell);
+      color: var(--foreground);
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      font-synthesis: none;
+    }
+    p, h1, h2, h3, ul, ol { margin: 0; }
+    ul, ol { padding: 0; }
+    kbd { font: inherit; }
+    button, input { font: inherit; }
+    .icon {
+      width: 18px;
+      height: 18px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+    .window {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--shell);
+      color: var(--foreground);
+    }
+
+    /* Title bar */
+    .titlebar {
+      height: 38px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      color: var(--ink-soft);
+      user-select: none;
+    }
+    .titlebar-left { display: flex; align-items: center; min-width: 0; }
+    .titlebar-button {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      margin-left: 8px;
+      color: var(--ink-soft);
+    }
+    .titlebar-button .icon { width: 15px; height: 15px; stroke-width: 1.7; }
+    .titlebar-title {
+      margin-left: 10px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted-foreground);
+      font-size: 13px;
+      font-weight: 400;
+    }
+    .titlebar-right { display: flex; align-items: center; margin-left: auto; }
+    .titlebar-right .titlebar-button { margin: 0 6px 0 0; }
+    .window-controls { display: flex; }
+    .window-control {
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 38px;
+      color: var(--ink-soft);
+    }
+
+    .shell { display: flex; flex: 1; min-height: 0; }
+
+    /* Sidebar */
+    .sidebar {
+      position: relative;
+      z-index: 10;
+      width: 304px;
+      flex: none;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 14px 12px;
+    }
+    .brand { height: 44px; display: flex; align-items: center; padding-left: 7px; }
+    .brand img { display: block; width: auto; height: 36px; opacity: .94; }
+
+    .new-chat {
+      height: 40px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 0 11px;
+      border: 1px solid #e2ddd8;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, .22);
+      color: var(--foreground);
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .new-chat .icon { width: 17px; height: 17px; stroke-width: 1.75; }
+    .new-chat kbd {
+      margin-left: auto;
+      color: #928a84;
+      font-size: 11.5px;
+      font-weight: 400;
+      letter-spacing: .01em;
+    }
+
+    .primary-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 15px; }
+    .nav-item {
+      height: 37px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px;
+      border-radius: 9px;
+      color: var(--ink-soft);
+      font-size: 14px;
+      font-weight: 400;
+    }
+    .nav-item .icon { width: 17px; height: 17px; stroke-width: 1.7; }
+    .nav-item.active { background: var(--muted); color: var(--foreground); font-weight: 500; }
+    .nav-item.active .icon { color: var(--foreground); }
+
+    .library {
+      min-height: 0;
+      margin-top: 17px;
+      padding-top: 15px;
+      border-top: 1px solid var(--border-soft);
+    }
+    .section-label {
+      margin-bottom: 6px;
+      padding: 0 9px;
+      color: #817973;
+      font-size: 12px;
+      line-height: 18px;
+      font-weight: 600;
+      letter-spacing: .01em;
+    }
+    .folder-row {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 8px;
+      border-radius: 8px;
+      color: #4b4642;
+      font-size: 13.5px;
+      font-weight: 550;
+    }
+    .folder-row .chevron { width: 12px; height: 12px; color: #8a827b; transform: rotate(90deg); stroke-width: 1.8; }
+    .folder-row .folder-icon { width: 16px; height: 16px; color: #8d857e; stroke-width: 1.65; }
+    .folder-row .count { margin-left: auto; color: #928a83; font-size: 11.5px; font-weight: 400; }
+
+    .session-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      margin: 3px 0 0 19px;
+      padding: 0 0 5px;
+    }
+    .session {
+      position: relative;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 9px;
+      border-radius: 9px;
+      color: #514b46;
+      font-size: 13.4px;
+      font-weight: 400;
+    }
+    .session-title {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .session-meta {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #948b84;
+      font-size: 11px;
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+    }
+    .running-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--brand-accent); }
+    .session.active { background: var(--muted); color: var(--foreground); font-weight: 550; }
+    .session.active .session-meta { color: #817973; }
+
+    .sidebar-footer {
+      height: 44px;
+      flex: none;
+      margin-top: auto;
+      padding: 11px 9px 0;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      color: var(--ink-soft);
+      font-size: 14px;
+    }
+    .sidebar-footer .icon { width: 17px; height: 17px; stroke-width: 1.65; }
+    .status-dot { width: 6px; height: 6px; margin-left: auto; margin-top: 6px; border-radius: 50%; background: var(--brand-accent); }
+
+    /* Main chat */
+    .content {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+      border-top-left-radius: 12px;
+      background: #fff;
+    }
+    .chat-inner { max-width: 810px; margin: 0 auto; padding: 46px 36px 168px; }
+    .user-message {
+      width: fit-content;
+      max-width: 620px;
+      margin-left: auto;
+      padding: 12px 19px;
+      border-radius: 18px 18px 5px 18px;
+      background: #f5f2ef;
+      color: #3e3935;
+      font-size: 15px;
+      line-height: 1.72;
+    }
+    .assistant-answer { margin-top: 34px; color: #3c3733; }
+    .assistant-answer h1 {
+      margin-bottom: 14px;
+      color: #211e1c;
+      font-size: 26px;
+      line-height: 1.35;
+      font-weight: 650;
+      letter-spacing: -.012em;
+    }
+    .assistant-answer .lead { font-size: 15px; line-height: 1.85; color: #3f3a36; }
+    .assistant-answer h2 {
+      margin: 26px 0 8px;
+      color: #25211f;
+      font-size: 18px;
+      line-height: 1.45;
+      font-weight: 650;
+      letter-spacing: -.006em;
+    }
+    .assistant-answer .copy { font-size: 14.5px; line-height: 1.82; color: #433d38; }
+    .assistant-answer ol { margin-top: 8px; padding-left: 22px; }
+    .assistant-answer li { margin-top: 6px; padding-left: 3px; font-size: 14.3px; line-height: 1.8; color: #403a36; }
+    .assistant-answer strong { color: #2c2724; font-weight: 650; }
+    .data-table {
+      width: 100%;
+      margin-top: 10px;
+      border-collapse: separate;
+      border-spacing: 0;
+      overflow: hidden;
+      font-size: 13.2px;
+      line-height: 1.55;
+    }
+    .data-table th {
+      padding: 9px 13px;
+      background: #f7f5f3;
+      border-bottom: 1px solid #ebe7e3;
+      color: #5b544f;
+      text-align: left;
+      font-size: 12.6px;
+      font-weight: 600;
+    }
+    .data-table th:first-child { border-top-left-radius: 9px; }
+    .data-table th:last-child { border-top-right-radius: 9px; }
+    .data-table td { padding: 10px 13px; border-bottom: 1px solid #f0edea; color: #403b37; vertical-align: top; }
+    .data-table tr:last-child td { border-bottom: 0; }
+    .data-table .muted-cell { color: #6f6862; }
+
+    .composer {
+      position: absolute;
+      left: 50%;
+      bottom: 22px;
+      width: 790px;
+      max-width: calc(100% - 80px);
+      transform: translateX(-50%);
+      padding: 16px 16px 12px 19px;
+      border-radius: 24px;
+      background: #f5f2ef;
+    }
+    .composer-placeholder { margin-bottom: 13px; color: #918983; font-size: 14.5px; line-height: 1.4; }
+    .composer-row { height: 34px; display: flex; align-items: center; gap: 9px; }
+    .composer-plus {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: #fff;
+      color: #4f4945;
+    }
+    .composer-plus .icon { width: 17px; height: 17px; }
+    .composer-pill { display: flex; align-items: center; gap: 7px; color: #716a64; font-size: 12.5px; }
+    .composer-pill .icon { width: 15px; height: 15px; stroke-width: 1.7; }
+    .composer-pill .caret { width: 10px; height: 10px; margin-left: -2px; }
+    .composer-send {
+      width: 34px;
+      height: 34px;
+      margin-left: auto;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--brand-accent);
+      color: #fff;
+    }
+    .composer-send .icon { width: 17px; height: 17px; stroke-width: 2; }
+
+    /* Right-click menu */
+    .context-menu {
+      display: none;
+      position: absolute;
+      z-index: 70;
+      width: 252px;
+      padding: 7px;
+      border: 1px solid rgba(40, 34, 30, .08);
+      border-radius: 13px;
+      background: #fff;
+      box-shadow: 0 16px 42px rgba(38, 30, 25, .17), 0 2px 8px rgba(38, 30, 25, .08);
+    }
+    body[data-state="menu"] .context-menu { display: block; }
+    .menu-item {
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px;
+      border-radius: 8px;
+      color: #342f2c;
+      font-size: 14px;
+      font-weight: 400;
+    }
+    .menu-item .icon { width: 16px; height: 16px; color: #746d67; stroke-width: 1.75; }
+    .menu-item .label { flex: 1; }
+    .menu-item kbd { color: #99908a; font-size: 11.5px; font-weight: 400; letter-spacing: .01em; }
+    .menu-item.danger { color: var(--destructive); }
+    .menu-item.danger .icon { color: currentColor; }
+    .menu-separator { height: 1px; margin: 5px 4px; background: #ece8e4; }
+    body[data-state="menu"] .session[data-id="coffee"] { background: #f6f2ef; color: #342f2c; }
+
+    .cursor-arrow {
+      display: none;
+      position: absolute;
+      z-index: 100;
+      width: 25px;
+      height: 25px;
+      pointer-events: none;
+      filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .2));
+    }
+    body[data-state="menu"] .cursor-arrow,
+    body[data-state="drag"] .cursor-arrow { display: block; }
+
+    /* Inline rename */
+    .rename-input, .rename-selection { display: none; }
+    body[data-state="rename"] .session[data-id="coffee"] { padding: 0 2px; background: transparent; }
+    body[data-state="rename"] .session[data-id="coffee"] .session-title,
+    body[data-state="rename"] .session[data-id="coffee"] .session-meta { display: none; }
+    body[data-state="rename"] .rename-input {
+      display: block;
+      width: 100%;
+      height: 36px;
+      padding: 0 9px;
+      border: 1px solid var(--ring);
+      border-radius: 9px;
+      outline: none;
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(143, 138, 134, .17);
+      color: #292522;
+      font-size: 13.4px;
+      font-weight: 500;
+    }
+    body[data-state="rename"] .rename-input { color: transparent; caret-color: transparent; }
+    .rename-input::selection { background: #dcd3cb; color: #211d1a; }
+    body[data-state="rename"] .rename-selection {
+      display: block;
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      z-index: 2;
+      transform: translateY(-50%);
+      padding: 2px 0;
+      background: #dcd3cb;
+      color: #211d1a;
+      font-size: 13.4px;
+      line-height: 20px;
+      font-weight: 500;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    /* Delete dialog */
+    .modal-layer {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 90;
+      align-items: center;
+      justify-content: center;
+      background: rgba(34, 28, 24, .28);
+      backdrop-filter: blur(3px);
+    }
+    body[data-state="delete"] .modal-layer { display: flex; }
+    .confirm-dialog {
+      width: 525px;
+      padding: 30px 30px 26px;
+      border: 1px solid rgba(33, 26, 22, .06);
+      border-radius: 18px;
+      background: #fff;
+      box-shadow: 0 30px 80px rgba(30, 22, 18, .26), 0 4px 14px rgba(30, 22, 18, .12);
+    }
+    .confirm-icon {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 12px;
+      background: #faeeec;
+      color: var(--destructive);
+    }
+    .confirm-icon .icon { width: 20px; height: 20px; stroke-width: 1.8; }
+    .confirm-dialog h2 {
+      margin-top: 18px;
+      color: #211d1a;
+      font-size: 24px;
+      line-height: 1.4;
+      font-weight: 650;
+      letter-spacing: -.012em;
+    }
+    .confirm-meta { margin-top: 7px; color: #8d847e; font-size: 12.8px; }
+    .confirm-copy { margin-top: 17px; color: #514a45; font-size: 15px; line-height: 1.75; }
+    .keep-note {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 12px 13px;
+      border: 1px solid #ede9e5;
+      border-radius: 11px;
+      background: #f7f5f3;
+      color: #5f5751;
+      font-size: 13.4px;
+      line-height: 1.65;
+    }
+    .keep-note .icon { width: 17px; height: 17px; margin-top: 2px; color: #7a716a; stroke-width: 1.7; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+    .dialog-btn {
+      height: 40px;
+      padding: 0 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 550;
+    }
+    .dialog-btn.cancel {
+      border: 1px solid var(--ring);
+      background: #fff;
+      color: #292522;
+      box-shadow: 0 0 0 3px rgba(143, 138, 134, .18);
+    }
+    .dialog-btn.delete { border: 1px solid var(--destructive); background: var(--destructive); color: #fff; font-weight: 600; }
+
+    /* Drag reorder */
+    .drop-marker { display: none; position: relative; height: 14px; }
+    body[data-state="drag"] .drop-marker { display: block; }
+    .drop-marker::before {
+      content: "";
+      position: absolute;
+      z-index: 2;
+      left: 2px;
+      right: 4px;
+      top: 50%;
+      height: 3px;
+      margin-top: -1.5px;
+      border-radius: 999px;
+      background: var(--brand-accent);
+    }
+    body[data-state="drag"] .session[data-id="refund"] { opacity: .27; }
+    .drag-float {
+      display: none;
+      position: absolute;
+      z-index: 80;
+      height: 40px;
+      align-items: center;
+      gap: 8px;
+      padding: 0 13px 0 10px;
+      border: 1px solid #e6e0db;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 14px 34px rgba(45, 35, 28, .18), 0 2px 6px rgba(45, 35, 28, .08);
+      color: #3a3430;
+      font-size: 13.4px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    body[data-state="drag"] .drag-float { display: flex; }
+    .drag-float .icon { width: 13px; height: 13px; color: #9b928b; stroke: none; fill: currentColor; }
+  </style>
+</head>
+<body data-state="menu">
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-square-pen" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="M16.8 3.2a2 2 0 0 1 2.9 2.9L11.3 14.5a2 2 0 0 1-.86.5l-3.24.78.74-3.22a2 2 0 0 1 .5-.88Z"/></symbol>
+    <symbol id="i-message-circle" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2.6 21.4Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="12.5" r=".8" fill="currentColor" stroke="none"/><circle cx="15" cy="12.5" r=".8" fill="currentColor" stroke="none"/><path d="M9 16h6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.35"/><circle cx="15" cy="6" r="1.35"/><circle cx="9" cy="12" r="1.35"/><circle cx="15" cy="12" r="1.35"/><circle cx="9" cy="18" r="1.35"/><circle cx="15" cy="18" r="1.35"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  </svg>
+
+  <div class="window">
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="titlebar-button" aria-hidden="true"><svg class="icon"><use href="#i-panel-left"/></svg></div>
+        <span class="titlebar-title">杭州下沙饮品店调研</span>
+      </div>
+      <div class="titlebar-right">
+        <div class="titlebar-button" aria-hidden="true"><svg class="icon"><use href="#i-panel-right"/></svg></div>
+        <div class="window-controls" aria-hidden="true">
+          <div class="window-control"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg></div>
+          <div class="window-control"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1"><rect x=".5" y=".5" width="9" height="9"/></svg></div>
+          <div class="window-control"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 0l10 10M10 0L0 10"/></svg></div>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand"><img src="../../frontend/src/assets/lantern-wordmark-sidebar.png" alt="Lantern"></div>
+
+        <div class="new-chat">
+          <svg class="icon"><use href="#i-square-pen"/></svg>
+          <span>新对话</span>
+          <kbd>Ctrl N</kbd>
+        </div>
+
+        <nav class="primary-nav">
+          <div class="nav-item active"><svg class="icon"><use href="#i-message-circle"/></svg><span>诊断对话</span></div>
+          <div class="nav-item"><svg class="icon"><use href="#i-grid"/></svg><span>经营数据</span></div>
+          <div class="nav-item"><svg class="icon"><use href="#i-chart"/></svg><span>分析图表</span></div>
+          <div class="nav-item"><svg class="icon"><use href="#i-clock"/></svg><span>定时任务</span></div>
+          <div class="nav-item"><svg class="icon"><use href="#i-bot"/></svg><span>闲鱼托管</span></div>
+        </nav>
+
+        <div class="library">
+          <div class="section-label">工作文件夹</div>
+          <div class="folder-row">
+            <svg class="icon chevron"><use href="#i-chevron-right"/></svg>
+            <svg class="icon folder-icon"><use href="#i-folder"/></svg>
+            <span>workspace</span>
+            <span class="count">6</span>
+          </div>
+          <ul class="session-list">
+            <li class="session" data-id="drinks">
+              <span class="session-title">杭州下沙饮品店调研</span>
+              <span class="session-meta">昨天</span>
+            </li>
+            <li class="session" data-id="promo">
+              <span class="session-title">本周外卖满减活动复盘</span>
+              <span class="session-meta">昨天</span>
+            </li>
+            <li class="drop-marker" aria-hidden="true"></li>
+            <li class="session active" data-id="pricing">
+              <span class="session-title">新品定价与毛利测算</span>
+              <span class="session-meta">3 天</span>
+            </li>
+            <li class="session" data-id="coffee">
+              <span class="session-title">咖啡门店选址对比</span>
+              <span class="session-meta">5 天</span>
+              <input class="rename-input" value="咖啡门店选址对比" aria-label="重命名对话" spellcheck="false">
+              <span class="rename-selection" aria-hidden="true">咖啡门店选址对比</span>
+            </li>
+            <li class="session" data-id="weekly">
+              <span class="session-title">把经营周报整理成表格</span>
+              <span class="session-meta"><span class="running-dot"></span>22:14</span>
+            </li>
+            <li class="session" data-id="refund">
+              <span class="session-title">上个月退款原因汇总</span>
+              <span class="session-meta">1 周</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="sidebar-footer">
+          <svg class="icon"><use href="#i-sliders"/></svg>
+          <span>设置</span>
+          <span class="status-dot"></span>
+        </div>
+      </aside>
+
+      <main class="content">
+        <div class="chat-inner">
+          <div class="user-message">帮我调研一下杭州下沙生意比较好的饮品店和咖啡店，包括它们的爆品、价格和适合学生群体的理由。</div>
+          <article class="assistant-answer">
+            <h1>杭州下沙饮品店调研</h1>
+            <p class="lead">下沙的茶饮和咖啡客群高度重叠：大学生要性价比，年轻上班族要一个能坐下来的地方。把店按价格带和爆品逻辑分开看，哪些产品撑住了复购会更清楚。</p>
+
+            <h2>一、奶茶：学生愿意反复买的，不只是甜</h2>
+            <p class="copy">高校周边的茶饮店很密，能留下来的店通常把“喝饱、划算、没喝过”里的某一项做得特别明确。</p>
+            <ol>
+              <li><strong>浓稠小料 = 饱腹感 = 复购。</strong>布蕾、珍珠、芋泥、奶冻，把一杯饮品做成“半份甜品”，13–15 元最容易被学生接受。</li>
+              <li><strong>地域或品类稀缺。</strong>柠檬奶、泰奶、固体杨枝甘露，先靠“没喝过”拉新，再靠口味留住人。</li>
+              <li><strong>大容量锚定。</strong>2 斤装 18 元，把 13 元常规杯衬托成“划算”，实际提升客单。</li>
+            </ol>
+
+            <h2>二、咖啡：精品店靠什么撑住 30–47 元</h2>
+            <table class="data-table">
+              <thead>
+                <tr><th>门店</th><th>位置</th><th>常被提到的产品</th><th>人均</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Flip Coffee 福邻</td><td class="muted-cell">下沙店</td><td>SOE 花魁王 combo、冰拿铁、秋酿桂梨冷萃</td><td>32–38 元</td></tr>
+                <tr><td>COTTON CAFE</td><td class="muted-cell">华景街 262 号</td><td>Dirty、手冲、特调“棉花记忆”、南瓜芝士</td><td>47 元</td></tr>
+                <tr><td>Coffee Routine 若汀</td><td class="muted-cell">2 号大街大都文苑</td><td>手冲、奶咖、西柚茉莉果茶</td><td>45 元</td></tr>
+              </tbody>
+            </table>
+          </article>
+        </div>
+
+        <div class="composer">
+          <div class="composer-placeholder">继续追问，或补充你掌握的信息…</div>
+          <div class="composer-row">
+            <div class="composer-plus"><svg class="icon"><use href="#i-plus"/></svg></div>
+            <div class="composer-pill">
+              <svg class="icon"><use href="#i-folder"/></svg>
+              <span>工作目录 · workspace</span>
+              <svg class="icon caret"><use href="#i-chevron-down"/></svg>
+            </div>
+            <div class="composer-pill">
+              <svg class="icon"><use href="#i-globe"/></svg>
+              <span>联网</span>
+            </div>
+            <div class="composer-send"><svg class="icon"><use href="#i-arrow-up"/></svg></div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="context-menu" role="menu" aria-label="会话操作">
+      <div class="menu-item"><svg class="icon"><use href="#i-pencil"/></svg><span class="label">重命名</span><kbd>F2</kbd></div>
+      <div class="menu-item"><svg class="icon"><use href="#i-arrow-up"/></svg><span class="label">上移一位</span><kbd>Alt + ↑</kbd></div>
+      <div class="menu-item"><svg class="icon"><use href="#i-arrow-down"/></svg><span class="label">下移一位</span><kbd>Alt + ↓</kbd></div>
+      <div class="menu-separator"></div>
+      <div class="menu-item danger"><svg class="icon"><use href="#i-trash"/></svg><span class="label">删除对话</span></div>
+    </div>
+
+    <div class="drag-float">
+      <svg class="icon"><use href="#i-grip"/></svg>
+      <span>上个月退款原因汇总</span>
+    </div>
+
+    <svg class="cursor-arrow" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.5 2.8 4.5 21.2 9.9 16.4 13.7 23 17 21.3 13.2 14.8 20.4 14.8Z" fill="#fff" stroke="#181513" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>
+
+    <div class="modal-layer">
+      <section class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-copy">
+        <div class="confirm-icon"><svg class="icon"><use href="#i-trash"/></svg></div>
+        <h2 id="delete-title">删除「咖啡门店选址对比」？</h2>
+        <div class="confirm-meta">workspace · 6 轮对话 · 5 天前更新</div>
+        <p class="confirm-copy" id="delete-copy">对话记录会从这台电脑删除，无法恢复。</p>
+        <div class="keep-note">
+          <svg class="icon"><use href="#i-folder"/></svg>
+          <span>工作文件夹、已导入的文件和生成的内容都会保留。</span>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="dialog-btn cancel">取消</button>
+          <button type="button" class="dialog-btn delete">删除对话</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const state = new URLSearchParams(location.search).get('state') || 'menu'
+    document.body.dataset.state = state
+    const menu = document.querySelector('.context-menu')
+    const cursor = document.querySelector('.cursor-arrow')
+    const dragFloat = document.querySelector('.drag-float')
+    const row = document.querySelector('.session[data-id="coffee"]')
+    const sidebar = document.querySelector('.sidebar')
+    const dropMarker = document.querySelector('.drop-marker')
+    const renameInput = document.querySelector('.rename-input')
+
+    function placeAt(element, x, y) {
+      element.style.left = `${Math.round(x)}px`
+      element.style.top = `${Math.round(y)}px`
+    }
+
+    async function settle() {
+      await document.fonts.ready
+      if (state === 'menu') {
+        const target = row.getBoundingClientRect()
+        const point = { x: target.left + target.width * 0.55, y: target.top + target.height * 0.48 }
+        placeAt(menu, point.x + 7, point.y - 7)
+        placeAt(cursor, point.x - 3, point.y - 3)
+      } else if (state === 'rename') {
+        renameInput.focus({ preventScroll: true })
+        renameInput.setSelectionRange(0, renameInput.value.length)
+      } else if (state === 'drag') {
+        const side = sidebar.getBoundingClientRect()
+        const marker = dropMarker.getBoundingClientRect()
+        const center = marker.top + marker.height / 2
+        placeAt(dragFloat, side.right + 28, center - 26)
+        placeAt(cursor, side.right + 10, center - 9)
+      }
+      document.documentElement.dataset.ready = 'true'
+    }
+
+    settle()
+  </script>
+</body>
+</html>

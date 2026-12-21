@@ -23,20 +23,31 @@ function messagesOf(snapshot: ChatSnapshot) {
   return conversation?.turns.flatMap((turn, index) => turnMessages(turn, turn.runId ?? `${conversation.id}-${index}`)) ?? []
 }
 
+function mergeConversationSummary(conversations: ConversationSummary[], summary: ConversationSummary) {
+  const index = conversations.findIndex(item => item.id === summary.id)
+  if (index < 0) return [summary, ...conversations]
+  if (conversations[index].updatedAt > summary.updatedAt) return conversations
+  const next = [...conversations]
+  next[index] = summary
+  return next
+}
+
 function withConversation(snapshot: ChatSnapshot, summary: ConversationSummary, turn?: Turn): ChatSnapshot {
   const previous = snapshot.conversations.find(item => item.id === summary.id)
-  const conversations = previous && previous.updatedAt > summary.updatedAt ? snapshot.conversations
-    : [summary, ...snapshot.conversations.filter(item => item.id !== summary.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const stale = Boolean(previous && previous.updatedAt > summary.updatedAt)
+  const latest = stale ? previous! : summary
+  const conversations = stale ? snapshot.conversations : mergeConversationSummary(snapshot.conversations, summary)
   const current = snapshot.current
   if (!turn || current?.id !== summary.id) return { ...snapshot, conversations }
   const index = current.turns.findIndex(item => item.runId === turn.runId)
   const turns = [...current.turns]
   if (index < 0) turns.push(turn)
   else turns[index] = turn
-  return { ...snapshot, conversations, current: { ...current, ...(previous && previous.updatedAt > summary.updatedAt ? previous : summary), turns: turns.slice(-50) } }
+  return { ...snapshot, conversations, current: { ...current, ...latest, turns: turns.slice(-50) } }
 }
 
 type FinishedRun = Extract<ChatEvent, { type: 'conversation_finished' }>
+export type ConversationActionResult = { ok: true } | { ok: false; error: string }
 
 function failure(error: unknown, fallback: string) {
   return errorMessage(error, fallback).replace(/^Error invoking remote method '[^']+': Error: /, '')
@@ -194,9 +205,12 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
       if (event.turn?.task) run.messages = run.messages.map(item => item.id === id ? { ...item, task: event.turn?.task } : item)
       const previous = selected.current
       if (previous) {
+        const conversations = previous.conversations.some(item => item.id === event.conversation.id)
+          ? previous.conversations.map(item => item.id === event.conversation.id ? event.conversation : item)
+          : [event.conversation, ...previous.conversations]
         const next = { ...previous,
           current: wasVisible ? { ...event.conversation, turns: [] } : previous.current,
-          conversations: [event.conversation, ...previous.conversations.filter(item => item.id !== event.conversation.id)],
+          conversations,
         }
         selected.current = next
         setSnapshot(next)
@@ -231,6 +245,31 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
       transition.current = false
       setRestoring(false)
     }
+  }
+
+  async function mutate(operation: () => Promise<ChatSnapshot>, fallback: string): Promise<ConversationActionResult> {
+    try {
+      const next = await duringSnapshot(operation)
+      accept(next)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: failure(error, fallback) }
+    }
+  }
+
+  function renameConversation(id: string, title: string) {
+    return mutate(() => api.renameConversation(id, title), '无法重命名对话，请重试。')
+  }
+
+  async function deleteConversation(id: string) {
+    const wasCurrent = selected.current?.current?.id === id
+    const result = await mutate(() => api.deleteConversation(id), '无法删除对话，请重试。')
+    if (result.ok && wasCurrent) setDraft('')
+    return result
+  }
+
+  function reorderConversations(workspaceId: string, conversationIds: string[]) {
+    return mutate(() => api.reorderConversations(workspaceId, conversationIds), '无法保存会话排序，请重试。')
   }
 
   async function send(message: string, context?: DataContext, options?: ChatSendOptions, attachments?: AttachmentRecord[],
@@ -358,6 +397,7 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     canPause: sending && !!api.pause && task?.state === 'running' && !!task.canPause,
     reset: () => control(() => api.reset(), true),
     open: (id: string) => control(() => api.openConversation(id), true),
+    renameConversation, deleteConversation, reorderConversations,
     selectWorkspace: (id: string) => control(() => api.selectWorkspace(id)),
     pickWorkspace: () => control(() => api.pickWorkspace()),
     retryHistory: () => control(() => api.history()),

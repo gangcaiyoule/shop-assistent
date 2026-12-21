@@ -452,6 +452,21 @@ if (!app.requestSingleInstanceLock()) {
           : { id: randomUUID(), action, conversationId: target })
       })
     }
+    ipcMain.handle('chat:renameConversation', (event, conversationId: unknown, title: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'renameConversation',
+        conversationId: z.string().min(1).max(128).parse(conversationId), title: z.string().max(1000).parse(title) })
+    })
+    ipcMain.handle('chat:deleteConversation', (event, conversationId: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'deleteConversation', conversationId: z.string().min(1).max(128).parse(conversationId) })
+    })
+    ipcMain.handle('chat:reorderConversations', (event, workspaceId: unknown, conversationIds: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'reorderConversations',
+        workspaceId: z.string().min(1).max(128).parse(workspaceId),
+        conversationIds: z.array(z.string().min(1).max(128)).max(5000).parse(conversationIds) })
+    })
     ipcMain.handle('chat:steer', (event, runId: unknown, messageId: unknown, message: unknown, references: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'steer', runId: z.uuid().parse(runId), messageId: z.uuid().parse(messageId),

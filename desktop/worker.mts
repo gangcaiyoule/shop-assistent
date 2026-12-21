@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { runAgent } from './agent.mjs'
 import { taskResearchOnly, taskExecutionMessage } from './agent-policy.mjs'
@@ -50,8 +50,8 @@ function selectOperation<T>(operation: () => Promise<T>): Promise<T> {
   return result
 }
 function conversationSummary(conversation: Conversation) {
-  const { turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
-  return summary
+  const { turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+  return { ...summary, titleSource: summary.titleSource ?? 'auto', hasPausedTask: turns.at(-1)?.task?.state === 'paused' }
 }
 
 async function snapshot() {
@@ -614,6 +614,31 @@ parent.on('message', async ({ data }: { data: Request }) => {
           if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
           await conversations.open(data.conversationId)
           if (![...active.values()].some(run => run.conversation?.id === data.conversationId)) await recoverCurrentArtifacts()
+          return snapshot()
+        }) }); return
+      case 'renameConversation':
+        reply({ id: data.id, value: await selectOperation(async () => {
+          const title = await conversations.rename(data.conversationId, data.title)
+          for (const run of active.values()) {
+            if (run.conversation?.id !== data.conversationId) continue
+            run.conversation.title = title
+            run.conversation.titleSource = 'user'
+          }
+          return snapshot()
+        }) }); return
+      case 'deleteConversation':
+        reply({ id: data.id, value: await selectOperation(async () => {
+          if (respondingChannel) throw new Error('正在处理渠道回复，请稍候。')
+          if ([...active.values()].some(run => run.conversation?.id === data.conversationId || run.targetId === data.conversationId)) {
+            throw new Error('对话正在执行，停止后可删除。')
+          }
+          await conversations.delete(data.conversationId)
+          await rm(join(configDir, data.conversationId), { recursive: true, force: true }).catch(() => undefined)
+          return snapshot()
+        }) }); return
+      case 'reorderConversations':
+        reply({ id: data.id, value: await selectOperation(async () => {
+          await conversations.reorder(data.workspaceId, data.conversationIds)
           return snapshot()
         }) }); return
     }

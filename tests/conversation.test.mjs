@@ -153,3 +153,158 @@ test('invalid conversation IDs and corrupt indexes fail without replacing saved 
   await assert.rejects(new ConversationStore(profile).snapshot(), /无法读取/)
   assert.equal(await readFile(join(profile, 'chat-state.json'), 'utf8'), encoded)
 })
+
+async function create(store, question) {
+  await store.newConversation()
+  const { conversation } = await store.begin(question)
+  conversation.turns.push(turn(question))
+  await store.save(conversation)
+  return conversation
+}
+
+test('manual order upgrades from the previous recent-first view and old activity no longer moves rows', async (t) => {
+  const { store, profile } = await setup(t)
+  const a = await create(store, '会话 A')
+  const b = await create(store, '会话 B')
+  const c = await create(store, '会话 C')
+  const indexFile = join(profile, 'chat-state.json')
+  const index = JSON.parse(await readFile(indexFile, 'utf8'))
+  const times = new Map([[a.id, '2026-01-01T00:00:00.000Z'], [b.id, '2026-01-03T00:00:00.000Z'], [c.id, '2026-01-02T00:00:00.000Z']])
+  for (const summary of index.conversations) {
+    summary.updatedAt = times.get(summary.id)
+    delete summary.titleSource
+    delete summary.hasPausedTask
+    const path = join(profile, 'chat-sessions', summary.id + '.json')
+    const conversation = JSON.parse(await readFile(path, 'utf8'))
+    conversation.updatedAt = summary.updatedAt
+    await writeFile(path, JSON.stringify(conversation))
+  }
+  delete index.conversationOrder
+  await writeFile(indexFile, JSON.stringify(index))
+
+  const reopened = new ConversationStore(profile)
+  const migrated = await reopened.snapshot()
+  assert.deepEqual(migrated.conversations.map((item) => item.title), ['会话 B', '会话 C', '会话 A'])
+  assert.deepEqual(migrated.conversations.map((item) => item.titleSource), ['auto', 'auto', 'auto'])
+  const persisted = JSON.parse(await readFile(indexFile, 'utf8'))
+  assert.deepEqual(persisted.conversationOrder.default, [b.id, c.id, a.id])
+
+  const current = migrated.current
+  current.turns.push(turn('再聊一句'))
+  await reopened.save(current)
+  const afterActivity = await reopened.snapshot()
+  assert.deepEqual(afterActivity.conversations.map((item) => item.id), [b.id, c.id, a.id])
+  const d = await create(reopened, '新会话 D')
+  assert.deepEqual((await reopened.snapshot()).conversations.map((item) => item.id), [d.id, b.id, c.id, a.id])
+})
+
+test('rename normalizes the title, keeps timestamps and order, and user titles survive stale saves and restarts', async (t) => {
+  const { store, profile } = await setup(t)
+  const first = await create(store, '原会话')
+  const second = await create(store, '第二段')
+  const before = await store.open(first.id)
+  const original = before.conversations.find((item) => item.id === first.id)
+  const stale = before.current
+  assert.equal(stale.id, first.id)
+  assert.ok(second)
+  assert.equal(await store.rename(first.id, '  门店   \n  调研　'), '门店 调研')
+  const renamed = await store.snapshot()
+  const summary = renamed.conversations.find((item) => item.id === first.id)
+  assert.equal(summary.title, '门店 调研')
+  assert.equal(summary.titleSource, 'user')
+  assert.equal(summary.updatedAt, original.updatedAt)
+  assert.deepEqual(renamed.conversations.map((item) => item.id), before.conversations.map((item) => item.id))
+  assert.equal((await new ConversationStore(profile).snapshot()).conversations.find((item) => item.id === first.id).title, '门店 调研')
+
+  stale.title = '旧内存里的标题'
+  stale.turns.push(turn('继续原会话'))
+  await store.save(stale)
+  const afterSave = await store.snapshot()
+  assert.equal(afterSave.conversations.find((item) => item.id === first.id).title, '门店 调研')
+  assert.equal(afterSave.current.title, '门店 调研')
+
+  await assert.rejects(store.rename(first.id, '  \n  '), /不能为空/)
+  await assert.rejects(store.rename(first.id, '字'.repeat(61)), /不能超过 60/)
+  await assert.rejects(store.rename('not-a-conversation', '名称'), /找不到/)
+})
+
+test('paused task metadata follows saved task state for deletion warnings', async (t) => {
+  const { store } = await setup(t)
+  await store.newConversation()
+  const { conversation } = await store.begin('暂停的任务')
+  const paused = turn('暂停的任务')
+  paused.finished = false
+  paused.task = { id: randomUUID(), state: 'paused' }
+  paused.runId = randomUUID()
+  conversation.turns.push(paused)
+  await store.save(conversation)
+  assert.equal((await store.snapshot()).conversations[0].hasPausedTask, true)
+  paused.task = { id: paused.task.id, state: 'succeeded' }
+  await store.save(conversation)
+  assert.equal((await store.snapshot()).conversations[0].hasPausedTask, false)
+})
+
+test('delete keeps the current selection for background rows and picks the next same-folder row when the current one is removed', async (t) => {
+  const { store, profile, a } = await setup(t)
+  const first = await create(store, '第一条')
+  const second = await create(store, '第二条')
+  const third = await create(store, '第三条')
+  await store.reorder('default', [first.id, second.id, third.id])
+  await store.open(second.id)
+  const backup = join(profile, 'chat-sessions', 'backups', third.id + '.before-artifact-recovery.json')
+  await mkdir(join(profile, 'chat-sessions', 'backups'), { recursive: true })
+  await writeFile(backup, 'previous bytes')
+  const workspaceFile = join(a, 'keep.txt')
+  await writeFile(workspaceFile, 'original')
+
+  let state = await store.snapshot()
+  await store.delete(first.id)
+  state = await store.snapshot()
+  assert.equal(state.current.id, second.id)
+  assert.deepEqual(state.conversations.map((item) => item.id), [second.id, third.id])
+  await assert.rejects(readFile(join(profile, 'chat-sessions', first.id + '.json')), { code: 'ENOENT' })
+
+  await store.delete(third.id)
+  assert.equal(await readFile(backup, { encoding: 'utf8' }).catch(() => 'missing'), 'missing')
+  state = await store.snapshot()
+  assert.equal(state.current.id, second.id)
+  await store.delete(second.id)
+  state = await store.snapshot()
+  assert.equal(state.current, undefined)
+  assert.equal(state.draftWorkspaceId, 'default')
+  assert.deepEqual(state.conversations, [])
+  assert.equal(await readFile(workspaceFile, 'utf8'), 'original')
+  await assert.rejects(store.delete(second.id), /找不到/)
+  assert.equal((await new ConversationStore(profile).snapshot()).conversations.length, 0)
+})
+
+test('deleting the current last row chooses the previous row in the same folder', async (t) => {
+  const { store } = await setup(t)
+  const first = await create(store, '留在前面')
+  const last = await create(store, '删除最后一条')
+  await store.reorder('default', [first.id, last.id])
+  await store.open(last.id)
+  await store.delete(last.id)
+  assert.equal((await store.snapshot()).current.id, first.id)
+})
+
+test('reorder only accepts the exact same-folder membership and persists without bumping activity times', async (t) => {
+  const { store, profile, a } = await setup(t)
+  const first = await create(store, '默认一')
+  const second = await create(store, '默认二')
+  const third = await create(store, '默认三')
+  await store.newConversation()
+  const chosen = await store.addWorkspace(a)
+  const other = await create(store, '其他目录')
+  const before = await store.snapshot()
+  await store.reorder('default', [first.id, third.id, second.id])
+  const reordered = await store.snapshot()
+  assert.deepEqual(reordered.conversations.filter((item) => item.workspaceId === 'default').map((item) => item.id), [first.id, third.id, second.id])
+  assert.deepEqual(reordered.conversations.find((item) => item.id === first.id), before.conversations.find((item) => item.id === first.id))
+  assert.equal((await new ConversationStore(profile).snapshot()).conversations.find((item) => item.workspaceId === chosen.draftWorkspaceId).id, other.id)
+  await assert.rejects(store.reorder('default', [first.id, second.id]), /会话列表已变化/)
+  await assert.rejects(store.reorder('default', [first.id, second.id, second.id]), /会话列表已变化/)
+  await assert.rejects(store.reorder('default', [first.id, second.id, other.id]), /会话列表已变化/)
+  await assert.rejects(store.reorder('missing', []), /找不到/)
+  assert.deepEqual((await store.snapshot()).conversations.filter((item) => item.workspaceId === 'default').map((item) => item.id), [first.id, third.id, second.id])
+})

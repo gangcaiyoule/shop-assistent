@@ -230,6 +230,15 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
     if (await chat.open(id)) { setPage('chat'); setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null); if (sheetDirty) setDataEpoch((value) => value + 1) }
   }
 
+  async function deleteConversation(id: string) {
+    const wasCurrent = chat.snapshot?.current?.id === id
+    const result = await chat.deleteConversation(id)
+    if (result.ok && wasCurrent) {
+      setPickerOpen(false); setOpenedChart(null); setTaskCharts([]); setChosenWorkbookId(null); setReferences([]); attachments.clear(); setReferenceError(null)
+    }
+    return result
+  }
+
   function changePage(next: Page) {
     if (next === page) return
     if (sheetDirty && !window.confirm('有尚未保存的修改，是否放弃修改并离开？')) return
@@ -437,7 +446,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
             </nav>
           </SidebarGroup>
           <SidebarContent className="desktop-library">
-            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} runningConversationIds={chat.runningConversationIds} disabled={chat.restoring} onOpen={(id) => void openConversation(id)} />}
+            {chat.snapshot && <ConversationNavigation snapshot={chat.snapshot} runningConversationIds={chat.runningConversationIds} disabled={chat.restoring}
+              onOpen={(id) => void openConversation(id)} onRename={chat.renameConversation} onDelete={deleteConversation} onReorder={chat.reorderConversations} />}
             {page === 'data' && <SidebarGroup className="p-0" aria-labelledby="desktop-library-heading">
               <SidebarGroupLabel asChild><h2 id="desktop-library-heading">已导入文件</h2></SidebarGroupLabel>
               {libraryLoading && <p role="status">正在读取文件…</p>}

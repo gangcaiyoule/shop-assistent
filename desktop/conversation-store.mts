@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ChatSnapshot, Conversation, ConversationSummary, Workspace } from './chat-contract.js'
+import { normalizeConversationTitle } from './chat-contract.js'
 import type { Turn } from './protocol.js'
 import { contextReferenceSchema } from './context-contract.js'
 
@@ -11,6 +12,7 @@ const uuid = z.uuid()
 const workspaceSchema = z.object({ id: z.string(), name: z.string(), path: z.string(), isDefault: z.boolean() })
 const summarySchema = z.object({
   id: uuid, workspaceId: z.string(), title: z.string(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), turnCount: z.int().nonnegative(),
+  titleSource: z.enum(['auto', 'user']).optional(), hasPausedTask: z.boolean().optional(),
 })
 const turnSchema = z.custom<Turn>((value) => {
   const turn = value as Turn | null
@@ -23,6 +25,7 @@ const conversationSchema = summarySchema.extend({ sessionId: z.string().optional
 const indexSchema = z.object({
   version: z.literal(1), workspaces: z.array(workspaceSchema).min(1), conversations: z.array(summarySchema),
   draftWorkspaceId: z.string(), currentId: uuid.optional(),
+  conversationOrder: z.record(z.string(), z.array(uuid)).optional(),
 })
 type Index = z.infer<typeof indexSchema>
 type SavedWorkspace = z.infer<typeof workspaceSchema>
@@ -65,19 +68,79 @@ export class ConversationStore {
     if (this.index) return this.index
     await mkdir(this.directory, { recursive: true })
     await mkdir(this.defaultWorkspace.path, { recursive: true })
+    let index: Index
     try {
       const state = indexSchema.parse(JSON.parse(await readFile(this.indexFile, 'utf8')))
       if (!state.workspaces.some((item) => item.id === state.draftWorkspaceId)) throw new Error('invalid workspace')
-      this.index = state
+      index = state
     } catch (error) {
       if (!missing(error)) throw new Error('无法读取本机对话索引，请保留应用数据并重试。')
-      this.index = await this.migrate()
+      index = await this.migrate()
     }
-    return this.index
+    this.index = index
+    await this.normalizeIndex(index)
+    return index
+  }
+
+  private recentFirst(a: ConversationSummary, b: ConversationSummary) {
+    return b.updatedAt.localeCompare(a.updatedAt)
+  }
+
+  /**
+   * Upgrade indexes written before manual ordering existed without changing what
+   * the user sees: each folder starts in its previous recent-first order. The
+   * order map becomes the source of truth from then on, so new messages never
+   * move an existing row.
+   */
+  private async normalizeIndex(index: Index) {
+    let changed = false
+    const previousOrder = index.conversationOrder ?? {}
+    const order: Record<string, string[]> = {}
+    for (const workspace of index.workspaces) {
+      const conversations = index.conversations.filter((item) => item.workspaceId === workspace.id)
+      const valid = new Set(conversations.map((item) => item.id))
+      const existing = previousOrder[workspace.id] ?? []
+      const kept: string[] = []
+      const seen = new Set<string>()
+      for (const id of existing) {
+        if (!valid.has(id) || seen.has(id)) continue
+        seen.add(id)
+        kept.push(id)
+      }
+      const missing = conversations.filter((item) => !seen.has(item.id)).sort((a, b) => this.recentFirst(a, b)).map((item) => item.id)
+      order[workspace.id] = [...missing, ...kept]
+      if (existing.length !== order[workspace.id].length || existing.some((id, position) => id !== order[workspace.id][position])) changed = true
+    }
+    const previousKeys = Object.keys(previousOrder)
+    if (previousKeys.length !== Object.keys(order).length || Object.keys(order).some((key) => !(key in previousOrder))) changed = true
+    index.conversationOrder = order
+
+    for (const summary of index.conversations) {
+      if (!summary.titleSource) { summary.titleSource = 'auto'; changed = true }
+      if (typeof summary.hasPausedTask === 'boolean') continue
+      try {
+        const conversation = await this.read(summary.id)
+        summary.hasPausedTask = conversation.turns.at(-1)?.task?.state === 'paused'
+      } catch {
+        summary.hasPausedTask = false
+      }
+      changed = true
+    }
+    if (changed) await writeJSON(this.indexFile, index)
+  }
+
+  private prependToOrder(index: Index, conversation: Conversation) {
+    const order = index.conversationOrder ??= {}
+    order[conversation.workspaceId] = [conversation.id, ...(order[conversation.workspaceId] ?? []).filter((id) => id !== conversation.id)]
+  }
+
+  private removeFromOrder(index: Index, id: string) {
+    if (!index.conversationOrder) return
+    for (const key of Object.keys(index.conversationOrder)) index.conversationOrder[key] = index.conversationOrder[key].filter((item) => item !== id)
   }
 
   private async migrate(): Promise<Index> {
-    const index: Index = { version: 1, workspaces: [this.defaultWorkspace], conversations: [], draftWorkspaceId: 'default' }
+    const index: Index = { version: 1, workspaces: [this.defaultWorkspace], conversations: [], draftWorkspaceId: 'default', conversationOrder: {} }
     const sources = [{ path: join(this.profile, 'conversation.json'), current: true }]
     try {
       for (const file of await readdir(join(this.profile, 'conversations'))) {
@@ -92,10 +155,11 @@ export class ConversationStore {
       const time = (await stat(source.path)).mtime.toISOString()
       const conversation: Conversation = {
         id: randomUUID(), workspaceId: 'default', title: Array.from(legacy.turns[0].question).slice(0, 32).join(''),
-        createdAt: time, updatedAt: time, turnCount: legacy.turns.length, ...legacy,
+        createdAt: time, updatedAt: time, turnCount: legacy.turns.length, titleSource: 'auto', ...legacy,
       }
       await writeJSON(this.path(conversation.id), conversation)
       index.conversations.push(this.summary(conversation))
+      this.prependToOrder(index, conversation)
       if (source.current) index.currentId = conversation.id
     }
     // Legacy files remain untouched. The new index is published after every migrated body exists.
@@ -104,7 +168,10 @@ export class ConversationStore {
   }
 
   private path(id: string) { return join(this.directory, uuid.parse(id) + '.json') }
-  private summary({ turns: _turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary }: Conversation): ConversationSummary { return summary }
+  private summary(conversation: Conversation): ConversationSummary {
+    const { turns, sessionId: _sessionId, sessionPolicy: _policy, resources: _resources, ...summary } = conversation
+    return { ...summary, titleSource: summary.titleSource ?? 'auto', hasPausedTask: turns.at(-1)?.task?.state === 'paused' }
+  }
   private async read(id: string): Promise<Conversation> {
     const conversation = conversationSchema.parse(JSON.parse(await readFile(this.path(id), 'utf8')))
     if (conversation.id !== id) throw new Error('对话记录不匹配。')
@@ -139,9 +206,21 @@ export class ConversationStore {
       const workspaces = await Promise.all(index.workspaces.map(async (item) => ({
         ...item, available: await stat(item.path).then((info) => info.isDirectory(), () => false),
       })))
+      const byId = new Map(index.conversations.map((item) => [item.id, item]))
+      const conversations: ConversationSummary[] = []
+      const placed = new Set<string>()
+      for (const workspace of index.workspaces) {
+        for (const id of index.conversationOrder?.[workspace.id] ?? []) {
+          const item = byId.get(id)
+          if (!item || item.workspaceId !== workspace.id || placed.has(id)) continue
+          placed.add(id)
+          conversations.push(item)
+        }
+      }
+      for (const item of index.conversations) if (!placed.has(item.id)) conversations.push(item)
       return {
         workspaces, draftWorkspaceId: index.draftWorkspaceId,
-        conversations: [...index.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        conversations,
         current: index.currentId ? await this.read(index.currentId) : undefined,
       }
     })
@@ -217,6 +296,7 @@ export class ConversationStore {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
           index.conversations = index.conversations.filter((item) => item.id !== conversationId)
+          this.removeFromOrder(index, conversationId)
           if (index.currentId === conversationId) index.currentId = undefined
         }
       }
@@ -226,10 +306,11 @@ export class ConversationStore {
       const now = new Date().toISOString()
       const conversation: Conversation = {
         id: conversationId, workspaceId: workspace.id, title: Array.from(message.replace(/\s+/g, ' ')).slice(0, 32).join(''),
-        createdAt: now, updatedAt: now, turnCount: 0, turns: [],
+        createdAt: now, updatedAt: now, turnCount: 0, titleSource: 'auto', turns: [],
       }
       await writeJSON(this.path(conversation.id), conversation)
       index.conversations.push(this.summary(conversation))
+      this.prependToOrder(index, conversation)
       await writeJSON(this.indexFile, index)
       return { conversation, workspace: { ...workspace, available: true } }
     })
@@ -244,11 +325,12 @@ export class ConversationStore {
       const now = new Date().toISOString()
       const conversation: Conversation = {
         id: randomUUID(), workspaceId: workspace.id, title: Array.from(message.replace(/\s+/g, ' ')).slice(0, 32).join(''),
-        createdAt: now, updatedAt: now, turnCount: 0, turns: [],
+        createdAt: now, updatedAt: now, turnCount: 0, titleSource: 'auto', turns: [],
       }
       await writeJSON(this.path(conversation.id), conversation)
       index.currentId = conversation.id
       index.conversations.push(this.summary(conversation))
+      this.prependToOrder(index, conversation)
       await writeJSON(this.indexFile, index)
       return { conversation, workspace: { ...workspace, available: true } }
     })
@@ -289,10 +371,82 @@ export class ConversationStore {
     await this.transaction(async (index) => {
       const previous = index.conversations.find((item) => item.id === conversation.id)
       if (!previous || previous.workspaceId !== conversation.workspaceId) throw new Error('对话的工作目录不能更改。')
+      if (previous.titleSource === 'user') {
+        conversation.title = previous.title
+        conversation.titleSource = 'user'
+      } else if (!conversation.titleSource) conversation.titleSource = 'auto'
       conversation.updatedAt = new Date().toISOString()
       conversation.turnCount = conversation.turns.length
       await writeJSON(this.path(conversation.id), conversation)
       Object.assign(previous, this.summary(conversation))
+      await writeJSON(this.indexFile, index)
+    })
+  }
+
+  async rename(id: string, rawTitle: string) {
+    const title = normalizeConversationTitle(rawTitle)
+    await this.transaction(async (index) => {
+      const previous = index.conversations.find((item) => item.id === id)
+      if (!previous) throw new Error('找不到这段对话。')
+      let parsed: Conversation
+      try {
+        parsed = conversationSchema.parse(JSON.parse(await readFile(this.path(id), 'utf8')))
+      } catch (error) {
+        if (missing(error)) throw new Error('找不到这段对话。')
+        throw error
+      }
+      parsed.title = title
+      parsed.titleSource = 'user'
+      await writeJSON(this.path(id), parsed)
+      previous.title = title
+      previous.titleSource = 'user'
+      await writeJSON(this.indexFile, index)
+    })
+    return title
+  }
+
+  async delete(id: string) {
+    await this.transaction(async (index) => {
+      const position = index.conversations.findIndex((item) => item.id === id)
+      if (position < 0) throw new Error('找不到这段对话。')
+      const removed = index.conversations[position]
+      const order = index.conversationOrder ??= {}
+      const previous = order[removed.workspaceId] ?? []
+      const remaining = previous.filter((item) => item !== id)
+      const cursor = Math.max(0, previous.indexOf(id))
+      let nextId: string | undefined
+      if (index.currentId === id) {
+        const candidates = [...remaining.slice(cursor), ...remaining.slice(0, cursor).reverse()]
+        nextId = candidates.find((candidateId) => index.conversations.some((item) => item.id === candidateId && item.workspaceId === removed.workspaceId))
+      }
+      index.conversations.splice(position, 1)
+      order[removed.workspaceId] = remaining
+      if (index.currentId === id) {
+        if (nextId) index.currentId = nextId
+        else {
+          index.currentId = undefined
+          index.draftWorkspaceId = removed.workspaceId
+        }
+      }
+      await writeJSON(this.indexFile, index)
+      await rm(this.path(id), { force: true }).catch(() => undefined)
+      await rm(join(this.directory, 'backups', id + '.before-artifact-recovery.json'), { force: true }).catch(() => undefined)
+    })
+  }
+
+  async reorder(workspaceId: string, conversationIds: string[]) {
+    const ids = [...conversationIds]
+    await this.transaction(async (index) => {
+      if (!index.workspaces.some((workspace) => workspace.id === workspaceId)) throw new Error('找不到这个工作文件夹。')
+      const actual = index.conversations.filter((item) => item.workspaceId === workspaceId).map((item) => item.id)
+      const unique = new Set(ids)
+      if (ids.length !== actual.length || unique.size !== ids.length || actual.some((id) => !unique.has(id))) {
+        throw new Error('会话列表已变化，请刷新后重试。')
+      }
+      const order = index.conversationOrder ??= {}
+      const previous = order[workspaceId] ?? []
+      if (previous.length === ids.length && previous.every((id, position) => id === ids[position])) return
+      order[workspaceId] = ids
       await writeJSON(this.indexFile, index)
     })
   }

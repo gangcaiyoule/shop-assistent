@@ -75,6 +75,9 @@ export type DesktopChat = {
   pickWorkspace(): Promise<ChatSnapshot | null>
   selectWorkspace(workspaceId: string): Promise<ChatSnapshot>
   openConversation(conversationId: string): Promise<ChatSnapshot>
+  renameConversation(conversationId: string, title: string): Promise<ChatSnapshot>
+  deleteConversation(conversationId: string): Promise<ChatSnapshot>
+  reorderConversations(workspaceId: string, conversationIds: string[]): Promise<ChatSnapshot>
   send(runId: string, message: string, context?: DataContext, options?: ChatSendOptions): Promise<void>
   cancel(runId: string): Promise<void>
   pause?(runId: string): Promise<void>
@@ -115,6 +118,9 @@ export type Request = { id: string } & (
   | { action: 'addWorkspace'; path: string }
   | { action: 'selectWorkspace'; workspaceId: string }
   | { action: 'openConversation'; conversationId: string }
+  | { action: 'renameConversation'; conversationId: string; title: string }
+  | { action: 'deleteConversation'; conversationId: string }
+  | { action: 'reorderConversations'; workspaceId: string; conversationIds: string[] }
   | { action: 'send'; runId: string; message: string; context?: DataContext; options?: ChatSendOptions; conversationId?: string; feishuContext?: string; feishuOrigin?: FeishuOrigin; workspaceId?: string; resumeTaskId?: string }
   | { action: 'cancel' | 'pause'; runId: string }
   | { action: 'cancelPaused'; conversationId: string; taskId: string }

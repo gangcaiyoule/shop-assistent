@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Lantern · 左侧会话管理设计总览</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #eae6e2;
+      color: #241f1c;
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      font-synthesis: none;
+    }
+    h1, h2, p { margin: 0; }
+    .board {
+      width: 2400px;
+      padding: 58px 60px 52px;
+      background: #eae6e2;
+    }
+    .topline {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: #736a63;
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: .035em;
+    }
+    .topline img { display: block; width: auto; height: 22px; opacity: .82; }
+    .topline .divider { width: 3px; height: 3px; border-radius: 50%; background: #9c9086; }
+
+    .head-main {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 60px;
+      margin-top: 24px;
+    }
+    h1 {
+      color: #211c19;
+      font-size: 62px;
+      line-height: 1.16;
+      font-weight: 650;
+      letter-spacing: -.032em;
+      text-wrap: balance;
+    }
+    .subtitle {
+      margin-top: 18px;
+      color: #625951;
+      font-size: 22px;
+      line-height: 1.65;
+      font-weight: 400;
+    }
+    .decisions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 12px;
+      max-width: 700px;
+      padding-bottom: 7px;
+    }
+    .decision {
+      padding: 9px 17px;
+      border: 1px solid #cbc1b8;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .28);
+      color: #544b44;
+      font-size: 16px;
+      line-height: 1.35;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .rule {
+      height: 1px;
+      margin-top: 32px;
+      background: #d1c8c0;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 58px;
+      row-gap: 42px;
+      margin-top: 36px;
+    }
+    .shot {
+      overflow: hidden;
+      border: 1px solid rgba(54, 43, 34, .10);
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 24px 48px -28px rgba(52, 39, 28, .40), 0 4px 12px rgba(52, 39, 28, .07);
+    }
+    .shot img { display: block; width: 100%; height: auto; }
+    .caption {
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr);
+      column-gap: 12px;
+      margin-top: 21px;
+    }
+    .num {
+      padding-top: 8px;
+      color: #9b8d81;
+      font-size: 15px;
+      line-height: 1;
+      font-weight: 550;
+      letter-spacing: .03em;
+      font-variant-numeric: tabular-nums;
+    }
+    .caption h2 {
+      color: #241f1c;
+      font-size: 26px;
+      line-height: 1.4;
+      font-weight: 620;
+      letter-spacing: -.018em;
+      text-wrap: balance;
+    }
+    .caption p {
+      margin-top: 8px;
+      max-width: 1040px;
+      color: #625850;
+      font-size: 17.5px;
+      line-height: 1.72;
+      text-wrap: pretty;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 48px;
+      margin-top: 42px;
+      padding-top: 22px;
+      border-top: 1px solid #d1c8c0;
+      color: #776c63;
+      font-size: 15.5px;
+      line-height: 1.75;
+    }
+    .footer strong { color: #413832; font-weight: 600; }
+    .footer .right { flex: none; text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="board">
+    <header>
+      <div class="topline">
+        <img src="../../frontend/src/assets/lantern-wordmark-sidebar.png" alt="Lantern">
+        <span class="divider"></span>
+        <span>交互设计稿</span>
+      </div>
+      <div class="head-main">
+        <div>
+          <h1>左侧会话管理</h1>
+          <p class="subtitle">右键操作、行内重命名、删除确认与手动排序</p>
+        </div>
+        <div class="decisions">
+          <span class="decision">仅右键入口</span>
+          <span class="decision">同一工作文件夹内排序</span>
+          <span class="decision">不改变当前打开的会话</span>
+        </div>
+      </div>
+      <div class="rule"></div>
+    </header>
+
+    <section class="grid">
+      <article>
+        <div class="shot"><img src="shots/01-right-click-menu.png" alt="在会话行上右键打开的菜单"></div>
+        <div class="caption">
+          <span class="num">01</span>
+          <div>
+            <h2>右键，动作只在一个菜单里</h2>
+            <p>右键任意会话行打开同一个菜单，不切换当前会话。动作带图标，快捷键靠右，删除与其它操作分开。</p>
+          </div>
+        </div>
+      </article>
+
+      <article>
+        <div class="shot"><img src="shots/02-inline-rename.png" alt="当前会话行变成重命名输入框"></div>
+        <div class="caption">
+          <span class="num">02</span>
+          <div>
+            <h2>行内重命名，原名全选</h2>
+            <p>回车或失焦保存，Esc 取消。改名不更新时间，也不移动位置；输入法选词时的回车不会提前提交。</p>
+          </div>
+        </div>
+      </article>
+
+      <article>
+        <div class="shot"><img src="shots/03-delete-confirmation.png" alt="删除对话的二次确认弹窗"></div>
+        <div class="caption">
+          <span class="num">03</span>
+          <div>
+            <h2>删除前，说清楚什么会留下</h2>
+            <p>写明删除范围与保留内容，默认焦点放在取消。正在执行的会话暂时不能删，结束后再操作。</p>
+          </div>
+        </div>
+      </article>
+
+      <article>
+        <div class="shot"><img src="shots/04-drag-reorder.png" alt="拖动会话行时用细线标出落点"></div>
+        <div class="caption">
+          <span class="num">04</span>
+          <div>
+            <h2>拖动落位，只在同一文件夹里</h2>
+            <p>原行淡出，细线标出落点。列表采用固定手动顺序：新会话置顶，旧会话继续发消息也不会自动跳位。</p>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <footer class="footer">
+      <div><strong>首版范围</strong>　仅右键入口 · 行内重命名 · 二次确认删除 · 同文件夹拖动手动排序</div>
+      <div class="right"><strong>本稿不包含</strong>　跨文件夹拖动 · 置顶 · 归档 · 批量删除</div>
+    </footer>
+  </div>
+</body>
+</html>
