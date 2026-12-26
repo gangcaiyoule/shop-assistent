@@ -16,6 +16,8 @@ files:
 extraResources:
   - from: resources/xiaohongshu
     to: xiaohongshu
+  - from: resources/skills
+    to: skills
 win:
   target: nsis
   signAndEditExecutable: false

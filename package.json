@@ -20,6 +20,7 @@
     "test:feishu:ui": "npm run desktop:build && node tests/feishu-settings-smoke.mjs",
     "test:shell": "tsc -p desktop/tsconfig.json && node --test tests/shell.test.mjs",
     "test:shell:live": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/shell-live.test.mjs",
+    "test:skills": "tsc -p desktop/tsconfig.json && node --test tests/domain-skills.test.mjs",
     "test:sheet": "tsc -p desktop/tsconfig.json && node --test tests/sheet.test.mjs",
     "desktop:build": "tsc -p desktop/tsconfig.json && npm --prefix frontend run build",
     "desktop:start": "npm run desktop:build && electron .",
