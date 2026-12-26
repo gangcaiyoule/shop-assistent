@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { access, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { bundledSkillGuidance, bundledSkillLaunchOptions, bundledSkillPluginDir, DRINK_INNOVATION_SKILL } from '../desktop-dist/domain-skills.mjs'
+import { bundledSkillCommandGuidance, bundledSkillGuidance, bundledSkillLaunchOptions, bundledSkillPluginDir, DRINK_INNOVATION_SKILL } from '../desktop-dist/domain-skills.mjs'
+import { domainSkillLabel, filterDomainSkills, requestedDomainSkill, slashSkillQuery } from '../desktop-dist/domain-skill-catalog.js'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -53,4 +54,32 @@ test('guidance without research tools refuses to pretend the skill fetched platf
   const text = bundledSkillGuidance({ agentRole: 'main', researchAvailable: false, orchestratorAvailable: false }).join('\n')
   assert.match(text, /当前没有可用的 `research` 工具/)
   assert.match(text, /不得声称已经检索、读取笔记或取得消费者原话/)
+})
+
+test('a leading skill slash command is recognized and translated into an explicit load instruction', () => {
+  assert.equal(requestedDomainSkill('/drink-innovation-radar'), DRINK_INNOVATION_SKILL)
+  assert.equal(requestedDomainSkill('  /drink-innovation-radar 帮我找秋冬新品'), DRINK_INNOVATION_SKILL)
+  assert.equal(requestedDomainSkill('/drink-innovation-radar\n帮我找秋冬新品'), DRINK_INNOVATION_SKILL)
+  assert.equal(requestedDomainSkill('/other-skill 帮我看看'), undefined)
+  assert.equal(requestedDomainSkill('请用饮品创新雷达帮我看看'), undefined)
+  assert.equal(requestedDomainSkill('/drink-innovation-radarx 帮我看看'), undefined)
+  assert.match(bundledSkillCommandGuidance('/drink-innovation-radar 帮我找秋冬新品') ?? '', /先用 `Skill` 工具加载/)
+  assert.match(bundledSkillCommandGuidance('/drink-innovation-radar') ?? '', /先收集店铺约束/)
+  assert.equal(bundledSkillCommandGuidance('帮我找秋冬新品'), undefined)
+})
+
+test('the composer only offers the skill while a slash token has no whitespace, and filters it by name or title', () => {
+  assert.equal(slashSkillQuery('/'), '')
+  assert.equal(slashSkillQuery('  /drink'), 'drink')
+  assert.equal(slashSkillQuery('/饮品'), '饮品')
+  assert.equal(slashSkillQuery('/drink-innovation-radar '), undefined)
+  assert.equal(slashSkillQuery('/drink-innovation-radar 帮我看看'), undefined)
+  assert.equal(slashSkillQuery('你好 /drink'), undefined)
+  assert.deepEqual(filterDomainSkills('').map((skill) => skill.name), [DRINK_INNOVATION_SKILL])
+  assert.deepEqual(filterDomainSkills('饮品').map((skill) => skill.name), [DRINK_INNOVATION_SKILL])
+  assert.deepEqual(filterDomainSkills('drink').map((skill) => skill.name), [DRINK_INNOVATION_SKILL])
+  assert.deepEqual(filterDomainSkills('不存在'), [])
+  assert.equal(domainSkillLabel('lantern-drink:drink-innovation-radar'), '饮品创新雷达')
+  assert.equal(domainSkillLabel('/drink-innovation-radar'), '饮品创新雷达')
+  assert.equal(domainSkillLabel('another-skill'), 'another-skill')
 })

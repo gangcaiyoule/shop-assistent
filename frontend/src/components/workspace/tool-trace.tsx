@@ -7,6 +7,7 @@ import {
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
 import type { ToolCall } from '@/lib/conversation'
 import type { ResearchResult } from '../../../../desktop/research-contract'
+import { domainSkillLabel } from '../../../../desktop/domain-skill-catalog'
 import { Button } from '@/components/ui/button'
 import { LanternMark } from './lantern-mark'
 
@@ -19,7 +20,7 @@ const toolNames: Record<string, string> = {
   calculate: '本地计算', // Existing saved conversations can contain this retired tool.
   describe_workbook: '查看工作簿', read_range: '读取原表选区', query_table: '查询和汇总',
   compare_periods: '对比周期', create_chart: '生成图表',
-  research: '调研渠道',
+  research: '调研渠道', Skill: '加载领域 Skill',
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件',
   Glob: '查找文件', Grep: '搜索内容', TaskOutput: '读取任务输出', TaskStop: '停止任务',
   WebSearch: '联网搜索', WebFetch: '读取网页',
@@ -78,7 +79,8 @@ function toolLabel(call: ToolCall, pending: boolean) {
     return `${prefix}：${detail.replace(/\s+/g, ' ').trim()}`
   }
   const path = [input.file_path, input.path].find((value): value is string => typeof value === 'string')
-  const target = path?.replaceAll('\\', '/').split('/').filter(Boolean).at(-1)
+  const skillTarget = call.tool === 'Skill' && typeof input.skill === 'string' ? domainSkillLabel(input.skill) : undefined
+  const target = skillTarget ?? path?.replaceAll('\\', '/').split('/').filter(Boolean).at(-1)
     ?? [input.query, input.pattern, input.range, input.url].find((value): value is string => typeof value === 'string')
   const researchActions: Record<string, string> = { sources: '查看渠道状态', search: '搜索调研资料', read: '读取调研资料', comments: '读取评论样本', subtitle: '读取视频字幕' }
   const action = call.tool === 'research' ? researchActions[String(input.action)] ?? '调研渠道' : toolNames[call.tool] ?? '调用工具'
@@ -91,7 +93,7 @@ function completedSummary(calls: ToolCall[]) {
     Bash: '执行命令', Read: '读取文件', WebFetch: '读取网页',
     Write: '编辑文件', Edit: '编辑文件', Glob: '搜索', Grep: '搜索', WebSearch: '搜索',
     describe_workbook: '查看工作簿', read_range: '查询数据', query_table: '查询数据',
-    compare_periods: '查询数据', calculate: '查询数据', create_chart: '生成图表', research: '调研渠道',
+    compare_periods: '查询数据', calculate: '查询数据', create_chart: '生成图表', research: '调研渠道', Skill: '加载领域 Skill',
   }
   const counts = new Map<string, number>()
   for (const call of calls) {

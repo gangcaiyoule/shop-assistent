@@ -1,0 +1,114 @@
+.skill-command-menu {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 8px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 15px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 11%, transparent),
+    0 5px 8px rgb(0 0 0 / 5.5%), 0 11px 24px rgb(0 0 0 / 5.5%);
+}
+
+.diagnosis-chat .skill-command-label {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 9px 5px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.skill-command-label small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+  opacity: .8;
+}
+
+.skill-command-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.skill-command-option[data-active="true"] {
+  background: var(--muted);
+}
+
+.skill-command-option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.skill-command-option > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-block-start: 2px;
+  color: var(--ink-soft);
+  stroke-width: 1.8;
+}
+
+.skill-command-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skill-command-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 1px;
+}
+
+.skill-command-title {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.skill-command-name {
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.skill-command-summary {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.skill-command-hint {
+  align-self: center;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 17px;
+}

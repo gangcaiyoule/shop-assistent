@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DRINK_INNOVATION_SKILL, requestedDomainSkill } from './domain-skill-catalog.js'
 
 export type AgentRole = 'main' | 'research_worker'
 
-export const DRINK_INNOVATION_SKILL = 'drink-innovation-radar'
+export { DRINK_INNOVATION_SKILL }
 const DRINK_INNOVATION_PLUGIN = 'lantern-drink'
 
 /**
@@ -29,6 +30,13 @@ export function bundledSkillLaunchOptions() {
     plugins: [{ type: 'local' as const, path: bundledSkillPluginDir() }],
     skills: [DRINK_INNOVATION_SKILL],
   }
+}
+
+/** The SDK prompt normally starts with Lantern's context, so translate an explicit /command here. */
+export function bundledSkillCommandGuidance(message: string) {
+  const skill = requestedDomainSkill(message)
+  if (!skill) return undefined
+  return `用户在输入框明确选择了内置 Skill \`${skill}\`（饮品创新雷达）。请先用 \`Skill\` 工具加载该 Skill，再执行命令后面的请求；如果命令后没有任务内容，加载后按该 Skill 先收集店铺约束。`
 }
 
 const noAutoActions = '仍须遵守：不自动发布或回复、不自动调价或改菜单、不照抄未授权配方、商标或文案，不做医疗、养生、减肥等功效承诺；对外写入必须另行取得明确授权。'

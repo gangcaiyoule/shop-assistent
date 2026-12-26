@@ -10,7 +10,7 @@ import { agentBuiltinTools, sdkFailureMessage, researchOutputAllowed } from './a
 import { createSdkEventHandler } from './sdk-events.mjs'
 import { createSdkProcessOwner } from './sdk-process.mjs'
 import type { SteeringInput } from './steering.mjs'
-import { bundledSkillGuidance, bundledSkillLaunchOptions, type AgentRole } from './domain-skills.mjs'
+import { bundledSkillCommandGuidance, bundledSkillGuidance, bundledSkillLaunchOptions, type AgentRole } from './domain-skills.mjs'
 import { createResearchTool } from './research-tools.mjs'
 import type { ResearchJobs } from './research-jobs.mjs'
 import { createBackgroundResearchTools, createResearchOrchestratorTool, type ResearchChildAgentRunner } from './research-orchestrator.mjs'
@@ -177,6 +177,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
   const xhs = !researchOnly && webEnabled && research ? await research.xhs.agentConfig() : undefined
   const orchestratorAvailable = !!research && (!!researchJobs || !researchOnly)
+  const explicitSkill = bundledSkillCommandGuidance(message)
   const current = [
     webEnabled ? '本轮允许联网搜索与网页阅读。' : '本轮联网搜索已关闭，不要搜索或抓取网页。',
     `当前会话工作簿与引用（资料）：${workbook.promptContext}`,
@@ -187,6 +188,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
       '飞书回合必须静默执行。不要输出工具计划、进度说明、阶段汇报、思考过程或等待提示。不要使用“我先查看”“正在分析”“我来整理”“接下来我会”等过程性开场。工具调用直接执行，所有中间结果只用于内部判断，最终只输出完成后的答案、数据和必要说明。',
       '若任务需要读取群聊背景或当前话题上下文，先调用 feishu_get_current_context，再直接完成任务。',
     ] : []),
+    ...(explicitSkill ? [explicitSkill] : []),
     `用户的当前问题：${message}`,
     ...(resumeResearch ? [
       '这是同一只读调研的断点恢复。先调用 research_jobs 读取原计划和已保存结果，未完成的作业已经自动恢复。避免重新创建已完成的作业。',

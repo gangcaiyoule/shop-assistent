@@ -11,7 +11,9 @@ import {
 } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/conversation'
 import type { ChartPayload, DataContext } from '../../../../desktop/data-contract'
+import { filterDomainSkills, slashSkillQuery, type DomainSkillOption } from '../../../../desktop/domain-skill-catalog'
 import { ToolCallList, ToolTraceProvider, useTraceOpen } from './tool-trace'
+import { SKILL_COMMAND_MENU_ID, SkillCommandMenu, skillCommandOptionId } from './skill-command-menu'
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceLine, TraceTitle } from '@/components/ui/trace'
 import { ContextReferences } from '@/desktop/context-references'
 import { WorkflowEntry } from '@/components/workflow/workflow-entry'
@@ -197,10 +199,31 @@ function Composer({
 }: Pick<DiagnosisChatProps, 'draft' | 'onDraft' | 'onSend' | 'onCancel' | 'sending' | 'disabled' | 'composerContext' | 'composerPlaceholder' | 'notice' | 'focusKey' | 'composerAttachments' | 'composerActions' | 'onPaste' | 'onDrop' | 'sendBlocked' | 'canSendEmpty' | 'onSteer'>) {
   const [staged, setStaged] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [skillIndex, setSkillIndex] = useState(0)
+  const [dismissedSkillDraft, setDismissedSkillDraft] = useState<string | null>(null)
   const overLimit = Array.from(draft.trim()).length > 1000
   const canSubmit = !disabled && !sendBlocked && !overLimit && (draft.trim().length > 0 || canSendEmpty)
   const textarea = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (focusKey && !disabled) textarea.current?.focus() }, [focusKey, disabled])
+  const skillQuery = !disabled && !sending ? slashSkillQuery(draft) : undefined
+  const skillMatches = skillQuery === undefined ? [] : filterDomainSkills(skillQuery)
+  const skillMenuOpen = skillMatches.length > 0 && dismissedSkillDraft !== draft
+  const activeSkillIndex = skillMenuOpen ? Math.min(skillIndex, skillMatches.length - 1) : 0
+  const activeSkill = skillMenuOpen ? skillMatches[activeSkillIndex] : undefined
+  useEffect(() => { setSkillIndex(0) }, [skillQuery])
+
+  function chooseSkill(skill: DomainSkillOption) {
+    const next = `${skill.command} `
+    setDismissedSkillDraft(null)
+    setSkillIndex(0)
+    onDraft(next)
+    requestAnimationFrame(() => {
+      const node = textarea.current
+      if (!node) return
+      node.focus()
+      node.setSelectionRange(next.length, next.length)
+    })
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -225,7 +248,8 @@ function Composer({
       <Button type="button" variant="ghost" size="sm" disabled={submitting || !!draft} onClick={() => { onDraft(staged); setStaged(''); textarea.current?.focus() }}>编辑</Button>
       <Button type="button" variant="ghost" size="icon-sm" aria-label="删除待发送消息" disabled={submitting} onClick={() => setStaged('')}><X /></Button>
     </div>}
-    <form className="chat-width composer" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
+    <form className="chat-width composer relative" onSubmit={submit} onPaste={onPaste} onDrop={onDrop} onDragOver={(event) => { if (onDrop && event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
+      {skillMenuOpen && activeSkill && <SkillCommandMenu skills={skillMatches} activeIndex={activeSkillIndex} onActive={setSkillIndex} onSelect={chooseSkill} />}
       <InputGroup className="composer-group">
         <InputGroupTextarea
           ref={textarea}
@@ -235,8 +259,36 @@ function Composer({
           placeholder={sending && onSteer ? '补充要求，按 Enter 暂存后点击「引导」发送…' : composerPlaceholder}
           rows={1}
           disabled={disabled}
+          aria-autocomplete={skillQuery === undefined ? undefined : 'list'}
+          aria-controls={skillMenuOpen ? SKILL_COMMAND_MENU_ID : undefined}
+          aria-expanded={skillQuery === undefined ? undefined : skillMenuOpen}
+          aria-activedescendant={activeSkill ? skillCommandOptionId(activeSkill) : undefined}
           onChange={(event) => onDraft(event.target.value)}
+          onFocus={() => setDismissedSkillDraft(null)}
+          onBlur={() => { if (skillMenuOpen) setDismissedSkillDraft(draft) }}
           onKeyDown={(event) => {
+            if (skillMenuOpen && activeSkill) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setSkillIndex((activeSkillIndex + 1) % skillMatches.length)
+                return
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                setSkillIndex((activeSkillIndex - 1 + skillMatches.length) % skillMatches.length)
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setDismissedSkillDraft(draft)
+                return
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                chooseSkill(activeSkill)
+                return
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               event.currentTarget.form?.requestSubmit()

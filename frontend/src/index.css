@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./components/ui/popover.css";
+@import "./components/workspace/skill-command-menu.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @layer base {
