@@ -50,6 +50,7 @@ import {
   InformationCircleIcon as InformationCircleIconSvg,
   LinkSquare02Icon as LinkSquare02IconSvg,
   Loading03Icon as Loading03IconSvg,
+  MoreHorizontalIcon as MoreHorizontalIconSvg,
   Notification02Icon as Notification02IconSvg,
   PanelLeftCloseIcon as PanelLeftCloseIconSvg,
   PanelLeftOpenIcon as PanelLeftOpenIconSvg,
@@ -131,6 +132,7 @@ export const Info = /* @__PURE__ */ createIcon('Info', InformationCircleIconSvg)
 export const LoaderCircle = /* @__PURE__ */ createIcon('LoaderCircle', Loading03IconSvg)
 export const MessageCircle = /* @__PURE__ */ createIcon('MessageCircle', BubbleChatIconSvg)
 export const Monitor = /* @__PURE__ */ createIcon('Monitor', ComputerIconSvg)
+export const MoreHorizontal = /* @__PURE__ */ createIcon('MoreHorizontal', MoreHorizontalIconSvg)
 export const MousePointer2 = /* @__PURE__ */ createIcon('MousePointer2', Cursor01IconSvg)
 // Hugeicons names the left-panel arrows in the opposite direction to our actions.
 export const PanelLeftClose = /* @__PURE__ */ createIcon('PanelLeftClose', PanelLeftOpenIconSvg)

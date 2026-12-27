@@ -46,7 +46,8 @@ try {
   })
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作：调研原料价格', exact: true }).click()
+  await page.getByRole('menuitem', { name: '记录', exact: true }).click()
   await page.getByText(/尚未收到进展/).waitFor()
   const initialReads = await page.evaluate(() => window.taskFixture.reads)
   await page.evaluate(() => window.taskFixture.update({

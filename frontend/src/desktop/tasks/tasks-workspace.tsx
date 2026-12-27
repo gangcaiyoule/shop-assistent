@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Bell, CalendarClock, ChartNoAxesCombined, CheckCircle2, ChevronDown, CircleAlert, Clock3, FileClock, Folder, Globe, History, Info, LoaderCircle, MessageCircle, PauseCircle, Pencil, Play, Plus, RefreshCw, Shield, Square, Trash2, XCircle } from '@/components/icons'
+import { ArrowLeft, ArrowRight, CalendarClock, ChartNoAxesCombined, CheckCircle2, ChevronDown, CircleAlert, Clock3, FileClock, History, Info, LoaderCircle, MessageCircle, MoreHorizontal, PauseCircle, Pencil, Play, Plus, RefreshCw, Shield, Square, Trash2, XCircle } from '@/components/icons'
 import type { Workspace } from '../../../../desktop/chat-contract'
 import type { DesktopTasks, InventoryCheckResult, TaskDefinition, TaskRun, TaskRunStatus } from '../../../../desktop/task-contract'
 import type { DesktopArtifacts } from '../../../../desktop/artifact-contract'
@@ -9,11 +9,10 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { AssistantParts } from '@/components/workspace/diagnosis-chat'
 import { ToolTraceProvider } from '@/components/workspace/tool-trace'
 import { GeneratedArtifacts } from '@/components/workspace/generated-artifacts'
@@ -50,6 +49,12 @@ function dateLabel(value?: string, timezone?: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: timezone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value))
 }
 
+function shortDateLabel(value?: string) {
+  if (!value) return ''
+  const match = value.match(/^\d{4}-(\d{2})-(\d{2})$/)
+  return match ? `${Number(match[1])}/${Number(match[2])}` : value
+}
+
 /** Read structured outcomes first, and keep older saved checks readable without rewriting disk history. */
 function inventoryCheckOf(run?: TaskRun): InventoryCheckResult | undefined {
   if (!run) return undefined
@@ -72,14 +77,14 @@ function checkSummary(run?: TaskRun, check?: InventoryCheckResult) {
   if (run.status === 'failed') return '上次检查失败'
   if (run.status === 'cancelled') return '上次检查已取消'
   if (run.status === 'interrupted') return '上次检查被中断'
-  if (check?.state === 'clear') return '未发现需提醒的原料'
+  if (check?.state === 'clear') return '未发现异常'
   if (check?.state === 'shortage') return `发现 ${check.count} 项原料预计可用不足 ${check.thresholdDays} 天`
   if (check?.state === 'unavailable') return '未能读取库存数据'
   return '已完成检查'
 }
 
 function unavailableCopy(check: InventoryCheckResult) {
-  if (check.reason === 'missing_workbook') return { title: '未找到包含「库存日报」的工作簿', description: '请先导入包含库存日报的经营数据；补充后可以立即检查。' }
+  if (check.reason === 'missing_workbook') return { title: '未找到包含「库存日报」的工作簿', description: '请先导入包含库存日报的经营数据，补充后可以立即检查。' }
   return { title: '库存日报没有可用的营业日期', description: '请补充营业日期后再检查，当前结果不代表库存正常。' }
 }
 
@@ -107,7 +112,7 @@ function StatusBadge({ status, builtin = false }: { status: TaskRunStatus; built
   return <Badge variant={status === 'failed' ? 'destructive' : status === 'running' ? 'default' : 'outline'}><Icon aria-hidden="true" className={status === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />{runStatusLabel(status, builtin)}</Badge>
 }
 
-function BuiltinAlertCard({ task, run, busy, onToggle, onRun, onHistory }: {
+function BuiltinAlertRow({ task, run, busy, onToggle, onRun, onHistory }: {
   task: TaskDefinition; run?: TaskRun; busy: boolean
   onToggle: (enabled: boolean) => void; onRun: () => void; onHistory: () => void
 }) {
@@ -119,71 +124,95 @@ function BuiltinAlertCard({ task, run, busy, onToggle, onRun, onHistory }: {
     : !paused && run?.status === 'succeeded' && check?.state === 'unavailable' ? 'unavailable' : pending ? 'running' : 'clear'
   const checkedAt = run?.finishedAt ?? run?.startedAt ?? run?.scheduledAt
   const unavailable = check?.state === 'unavailable' ? unavailableCopy(check) : undefined
-  let notice: ReactNode = null
+  const quickLabel = pending ? run?.status === 'queued' ? '等待检查' : '检查中…' : '立即检查'
+  let note: ReactNode = null
   if (!paused && run && !pending) {
-    if (run.status === 'failed') notice = <Alert variant="destructive" className="dianzhi-alert-notice dianzhi-alert-notice-error">
-      <XCircle aria-hidden="true" /><AlertTitle>检查失败</AlertTitle>
-      <AlertDescription>{run.error ?? '库存检查没有完成，请稍后再试。'}</AlertDescription>
-    </Alert>
-    else if (run.status === 'cancelled' || run.status === 'interrupted') notice = <Alert className="dianzhi-alert-notice dianzhi-alert-notice-muted">
-      <CircleAlert aria-hidden="true" /><AlertTitle>{checkStatuses[run.status]}</AlertTitle>
-      <AlertDescription>{run.error ?? (run.status === 'cancelled' ? '本次检查已取消，可以重新检查。' : '应用退出，本次检查被中断，可以重新检查。')}</AlertDescription>
-    </Alert>
-    else if (run.status === 'succeeded' && check?.state === 'shortage') notice = <Alert className="dianzhi-alert-notice">
-      <CircleAlert aria-hidden="true" /><AlertTitle>发现 {check.count} 项原料预计可用不足 {check.thresholdDays} 天</AlertTitle>
-      <AlertDescription>数据日期：{check.checkedDate ?? '未提供'}。可在检查记录中查看具体原料和预计可用天数。</AlertDescription>
-    </Alert>
-    else if (run.status === 'succeeded' && unavailable) notice = <Alert className="dianzhi-alert-notice dianzhi-alert-notice-muted">
-      <Info aria-hidden="true" /><AlertTitle>{unavailable.title}</AlertTitle>
-      <AlertDescription>{unavailable.description}</AlertDescription>
-    </Alert>
+    if (run.status === 'failed') note = <div className="dianzhi-task-note dianzhi-task-note-error" role="alert">
+      <CircleAlert aria-hidden="true" /><span><strong>检查失败</strong>：{run.error ?? '库存检查没有完成，请稍后再试。'}</span>
+    </div>
+    else if (run.status === 'cancelled' || run.status === 'interrupted') note = <div className="dianzhi-task-note" role="status">
+      <CircleAlert aria-hidden="true" /><span><strong>{checkStatuses[run.status]}</strong>：{run.error ?? (run.status === 'cancelled' ? '本次检查已取消，可以重新检查。' : '应用退出，本次检查被中断，可以重新检查。')}</span>
+    </div>
+    else if (run.status === 'succeeded' && check?.state === 'shortage') note = <div className="dianzhi-task-note dianzhi-task-note-warning" role="status">
+      <CircleAlert aria-hidden="true" /><span>发现 {check.count} 项原料预计可用不足 {check.thresholdDays} 天</span>
+      <Button type="button" variant="link" size="xs" className="dianzhi-task-inline-action" onClick={onHistory}>查看告警<ArrowRight aria-hidden="true" /></Button>
+    </div>
+    else if (run.status === 'succeeded' && unavailable) note = <div className="dianzhi-task-note" role="status">
+      <Info aria-hidden="true" /><span>{unavailable.title}。{unavailable.description}</span>
+    </div>
   }
-  return <li className="dianzhi-alert-card" data-state={dataState}>
-    <div className="dianzhi-alert-card-top">
-      <div className="dianzhi-alert-card-heading">
-        <span className="dianzhi-alert-icon" aria-hidden="true"><Shield /></span>
-        <div className="dianzhi-alert-card-title">
-          <div className="dianzhi-task-row-title">
-            <h3>{task.title}</h3>
-            <Badge variant="outline" className="dianzhi-alert-builtin-badge"><Shield aria-hidden="true" />系统内置</Badge>
-            {pending && run && <StatusBadge status={run.status} builtin />}
-            {paused && <Badge variant="secondary">已暂停</Badge>}
-          </div>
-          <p className="dianzhi-alert-rule">当「库存日报」中原料预计可用不足 {check?.thresholdDays ?? INVENTORY_ALERT_THRESHOLD_DAYS} 天时提醒你。</p>
-        </div>
+  return <li className="dianzhi-task-row dianzhi-task-alert-row" data-state={dataState}>
+    <span className="dianzhi-task-icon dianzhi-task-icon-builtin" aria-hidden="true"><Shield /></span>
+    <div className="dianzhi-task-body">
+      <div className="dianzhi-task-row-title">
+        <h3>{task.title}</h3>
+        <Badge variant="secondary" className="dianzhi-task-tag dianzhi-task-tag-builtin">内置</Badge>
+        {paused && <Badge variant="secondary" className="dianzhi-task-tag">已暂停</Badge>}
       </div>
-      <div className="dianzhi-alert-toggle">
-        <span aria-hidden="true">自动检查</span>
-        <Switch checked={task.enabled} onCheckedChange={onToggle} disabled={!!busy} aria-label={`${task.enabled ? '暂停' : '恢复'}自动检查：${task.title}`} />
+      {note ?? <p className="dianzhi-task-description">当「库存日报」中原料预计可用不足 {check?.thresholdDays ?? INVENTORY_ALERT_THRESHOLD_DAYS} 天时提醒你。</p>}
+      <div className="dianzhi-task-meta">
+        {paused ? <>
+          <span>自动检查已暂停，不会检查库存或发送告警</span>
+          {run ? <span>上次检查 <time dateTime={checkedAt}>{dateLabel(checkedAt, task.timezone)}</time>，{checkSummary(run, check)}</span> : <span>尚未检查</span>}
+        </> : <>
+          <span>{scheduleLabel(task.schedule)}检查一次</span>
+          {pending && run ? <span>{checkSummary(run, check)}</span> : <>
+            {run?.status === 'succeeded' && check?.state === 'shortage' && check.checkedDate && <span>数据日期 {shortDateLabel(check.checkedDate)}</span>}
+            {run ? <span>上次检查 <time dateTime={checkedAt}>{dateLabel(checkedAt, task.timezone)}</time>{activeAlert ? null : `，${checkSummary(run, check)}`}</span> : <span>尚未检查</span>}
+          </>}
+          {task.nextRunAt && <span>下次检查 <time dateTime={task.nextRunAt}>{dateLabel(task.nextRunAt, task.timezone)}</time></span>}
+        </>}
       </div>
     </div>
-    {notice}
-    <div className="dianzhi-alert-meta">
-      <span><Clock3 aria-hidden="true" />{scheduleLabel(task.schedule)}检查一次</span>
-      {task.notifyOnFinish && <span><Bell aria-hidden="true" />仅发现异常时通知</span>}
-    </div>
-    <div className="dianzhi-alert-footer">
-      <div className="dianzhi-alert-timing">
-        <span>{task.enabled && task.nextRunAt ? <>下次检查 <time dateTime={task.nextRunAt}>{dateLabel(task.nextRunAt, task.timezone)}</time></> : paused ? '自动检查已暂停，暂停期间不会检查库存或发送告警' : '暂无下次检查'}</span>
-        <span>{!run ? '尚未检查' : pending ? checkSummary(run, check) : <>上次检查 <time dateTime={checkedAt}>{dateLabel(checkedAt, task.timezone)}</time>，{checkSummary(run, check)}</>}</span>
-      </div>
-      <div className="dianzhi-task-actions">
-        <Button type="button" variant="ghost" size="sm" disabled={!!busy || pending} onClick={onRun}><Play data-icon="inline-start" />立即检查</Button>
-        <Button type="button" variant={activeAlert ? 'outline' : 'ghost'} size="sm" onClick={onHistory}><History data-icon="inline-start" />{activeAlert ? '查看告警' : '检查记录'}</Button>
-      </div>
+    <div className="dianzhi-task-controls">
+      <Button type="button" variant="ghost" size="sm" className="dianzhi-task-quick" disabled={!!busy || pending} onClick={onRun}>
+        {pending && run?.status === 'running' ? <LoaderCircle data-icon="inline-start" aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Play data-icon="inline-start" aria-hidden="true" />}{quickLabel}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="dianzhi-task-more" aria-label={`更多操作：${task.title}`}><MoreHorizontal aria-hidden="true" /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={6}><DropdownMenuItem onSelect={onHistory}><History aria-hidden="true" />检查记录</DropdownMenuItem></DropdownMenuContent>
+      </DropdownMenu>
+      <Switch checked={task.enabled} onCheckedChange={onToggle} disabled={!!busy} aria-label={`${task.enabled ? '暂停' : '恢复'}自动检查：${task.title}`} />
     </div>
   </li>
 }
 
-function PersonalTaskRow({ task, pendingRun, unavailable, busy, workspaceName, onToggle, onRun, onHistory, onEdit, onRemove }: {
-  task: TaskDefinition; pendingRun?: TaskRun; unavailable: boolean; busy: boolean; workspaceName: string
+function PersonalTaskRow({ task, pendingRun, unavailable, busy, onToggle, onRun, onHistory, onEdit, onRemove }: {
+  task: TaskDefinition; pendingRun?: TaskRun; unavailable: boolean; busy: boolean
   onToggle: (enabled: boolean) => void; onRun: () => void; onHistory: () => void; onEdit: () => void; onRemove: () => void
 }) {
-  return <li className="dianzhi-task-row">
-    <div className="dianzhi-task-row-top"><div className="dianzhi-task-row-title"><h3>{task.title}</h3>{pendingRun ? <StatusBadge status={pendingRun.status} /> : !task.enabled ? <Badge variant="secondary">已暂停</Badge> : task.schedule.kind === 'once' && !task.nextRunAt ? <Badge variant="outline">计划已执行</Badge> : <Badge variant="outline">已启用</Badge>}</div><Switch checked={task.enabled} onCheckedChange={onToggle} disabled={!!busy} aria-label={`${task.enabled ? '暂停' : '启用'}任务：${task.title}`} /></div>
-    <p className="dianzhi-task-prompt-preview">{task.prompt}</p>
-    <div className="dianzhi-task-meta"><span><Clock3 aria-hidden="true" />{scheduleLabel(task.schedule)} · {task.timezone}</span><span><Folder aria-hidden="true" />{workspaceName}{unavailable ? '（不可用）' : ''}</span>{task.webEnabled && <span><Globe aria-hidden="true" />可联网</span>}{task.notifyOnFinish && <span><Bell aria-hidden="true" />完成后通知</span>}</div>
-    <div className="dianzhi-task-row-footer"><div className="dianzhi-task-next">{task.enabled && task.nextRunAt ? <>下次执行 <time dateTime={task.nextRunAt}>{dateLabel(task.nextRunAt, task.timezone)}</time></> : task.enabled ? '单次计划已执行，可手动再次运行' : '自动执行已暂停'}{task.lastStatus && !pendingRun && <span>上次{statuses[task.lastStatus].label.replace(/^已/, '')}</span>}</div><div className="dianzhi-task-actions"><Button type="button" variant="ghost" size="sm" disabled={!!busy || !!pendingRun || unavailable} onClick={onRun}><Play data-icon="inline-start" />立即运行</Button><Button type="button" variant="ghost" size="sm" onClick={onHistory}><History data-icon="inline-start" />记录</Button><Button type="button" variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`编辑任务：${task.title}`} onClick={onEdit}><Pencil /></Button><Button type="button" variant="ghost" size="icon-sm" disabled={!!busy || !!pendingRun} aria-label={`删除任务：${task.title}`} onClick={onRemove}><Trash2 /></Button></div></div>
+  const pendingStatus = pendingRun?.status
+  const quickLabel = pendingStatus === 'queued' ? '等待运行' : pendingStatus === 'running' ? '运行中…' : '立即运行'
+  return <li className="dianzhi-task-row dianzhi-task-personal-row">
+    <span className="dianzhi-task-icon" aria-hidden="true"><Clock3 /></span>
+    <div className="dianzhi-task-body">
+      <div className="dianzhi-task-row-title">
+        <h3>{task.title}</h3>
+        {!pendingRun && (!task.enabled ? <Badge variant="secondary" className="dianzhi-task-tag">已暂停</Badge> : task.schedule.kind === 'once' && !task.nextRunAt ? <Badge variant="secondary" className="dianzhi-task-tag">计划已执行</Badge> : <Badge variant="secondary" className="dianzhi-task-tag">已启用</Badge>)}
+      </div>
+      <p className="dianzhi-task-description" title={task.prompt}>{task.prompt}</p>
+      <div className="dianzhi-task-meta">
+        <span>{scheduleLabel(task.schedule)} · {task.timezone}</span>
+        {unavailable && <span className="dianzhi-task-meta-warning">工作目录不可用</span>}
+        {task.enabled && task.nextRunAt && <span>下次执行 <time dateTime={task.nextRunAt}>{dateLabel(task.nextRunAt, task.timezone)}</time></span>}
+        {task.notifyOnFinish && <span>完成后通知</span>}
+        {task.lastStatus && !pendingRun && <span>上次{statuses[task.lastStatus].label.replace(/^已/, '')}</span>}
+      </div>
+    </div>
+    <div className="dianzhi-task-controls">
+      <Button type="button" variant="ghost" size="sm" className="dianzhi-task-quick" disabled={!!busy || !!pendingRun || unavailable} onClick={onRun}>
+        {pendingStatus === 'running' ? <LoaderCircle data-icon="inline-start" aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Play data-icon="inline-start" aria-hidden="true" />}{quickLabel}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="dianzhi-task-more" aria-label={`更多操作：${task.title}`}><MoreHorizontal aria-hidden="true" /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={6}>
+          <DropdownMenuItem onSelect={onHistory}><History aria-hidden="true" />记录</DropdownMenuItem>
+          <DropdownMenuItem disabled={!!busy} onSelect={onEdit}><Pencil aria-hidden="true" />编辑任务</DropdownMenuItem>
+          <DropdownMenuItem disabled={!!busy || !!pendingRun} className="dianzhi-task-menu-danger" onSelect={onRemove}><Trash2 aria-hidden="true" />删除任务</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Switch checked={task.enabled} onCheckedChange={onToggle} disabled={!!busy} aria-label={`${task.enabled ? '暂停' : '启用'}任务：${task.title}`} />
+    </div>
   </li>
 }
 
@@ -193,7 +222,6 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ kind: 'list' })
-  const [filter, setFilter] = useState('all')
   const [busy, setBusy] = useState<string | null>(null)
   const updates = useRef(new Map<string, TaskRun>())
   const request = useRef(0)
@@ -241,7 +269,6 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
 
   const builtinTasks = tasks.filter(isBuiltinTask)
   const personalTasks = tasks.filter((task) => !isBuiltinTask(task))
-  const visible = personalTasks.filter((task) => filter === 'all' || (filter === 'enabled' ? task.enabled : !task.enabled))
   const selectedTask = view.kind !== 'list' && view.taskId ? tasks.find((task) => task.id === view.taskId) : undefined
   const selectedBuiltin = !!selectedTask && isBuiltinTask(selectedTask)
   const history = view.kind === 'history' && view.taskId ? runs.filter((run) => run.taskId === view.taskId) : runs
@@ -266,25 +293,24 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
                 onAskAssistant={onAskAssistant} artifactApi={artifactApi} onOpenChart={onOpenChart} />)}</div>
                 : <Empty><EmptyHeader><EmptyMedia variant="icon"><FileClock /></EmptyMedia><EmptyTitle>{selectedBuiltin ? '还没有检查记录' : '还没有执行记录'}</EmptyTitle><EmptyDescription>{selectedBuiltin ? '点击“立即检查”后，检查结果会保存在这里。' : '任务按计划执行或点击“立即运行”后，结果会保存在这里。'}</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" variant="outline" onClick={() => setView({ kind: 'list' })}>返回任务</Button></EmptyContent></Empty>}
             </> : <>
-              <div className="dianzhi-task-section-heading"><div><h1>告警与定时任务</h1><p>内置告警直接检查数据，定时任务由助手按你的要求执行。</p></div><div className="dianzhi-task-actions"><Button type="button" variant="outline" onClick={() => setView({ kind: 'history' })}><History data-icon="inline-start" />执行记录</Button><Button type="button" onClick={() => setView({ kind: 'edit' })}><Plus data-icon="inline-start" />新建定时任务</Button></div></div>
+              <div className="dianzhi-task-section-heading"><div><h1>告警与定时任务</h1><p>管理内置告警，以及交给助手按计划执行的任务。</p></div><div className="dianzhi-task-actions"><Button type="button" variant="outline" onClick={() => setView({ kind: 'history' })}><History data-icon="inline-start" />执行记录</Button><Button type="button" onClick={() => setView({ kind: 'edit' })}><Plus data-icon="inline-start" />新建定时任务</Button></div></div>
               {builtinTasks.length > 0 && <section className="dianzhi-task-group" aria-labelledby="dianzhi-builtin-alerts-heading">
-                <div className="dianzhi-task-group-heading"><div><h2 id="dianzhi-builtin-alerts-heading">内置告警</h2><p>系统直接检查数据，不调用助手。</p></div></div>
-                <ul className="dianzhi-alert-list">{builtinTasks.map((task) => {
+                <h2 className="dianzhi-task-group-title" id="dianzhi-builtin-alerts-heading">内置告警</h2>
+                <ul className="dianzhi-task-list">{builtinTasks.map((task) => {
                   const latestRun = runs.find((run) => run.taskId === task.id)
-                  return <BuiltinAlertCard key={task.id} task={task} run={latestRun} busy={!!busy}
+                  return <BuiltinAlertRow key={task.id} task={task} run={latestRun} busy={!!busy}
                     onToggle={(enabled) => void perform(`enable:${task.id}`, () => api.setEnabled(task.id, enabled))}
                     onRun={() => void perform(`run:${task.id}`, () => api.runNow(task.id))}
                     onHistory={() => setView({ kind: 'history', taskId: task.id })} />
                 })}</ul>
               </section>}
               <section className="dianzhi-task-group" aria-labelledby="dianzhi-personal-tasks-heading">
-                <div className="dianzhi-task-group-heading"><div><h2 id="dianzhi-personal-tasks-heading">我的定时任务</h2><p>按你的要求，由助手完成并汇报。</p></div></div>
-                {personalTasks.length > 0 && <div className="dianzhi-task-toolbar"><ToggleGroup type="single" value={filter} onValueChange={(value) => { if (value) setFilter(value) }} aria-label="筛选定时任务" size="sm"><ToggleGroupItem value="all">全部 {personalTasks.length}</ToggleGroupItem><ToggleGroupItem value="enabled">已启用 {personalTasks.filter((task) => task.enabled).length}</ToggleGroupItem><ToggleGroupItem value="paused">已暂停 {personalTasks.filter((task) => !task.enabled).length}</ToggleGroupItem></ToggleGroup><span>{visible.length} 个任务</span></div>}
-                {!visible.length ? <Empty><EmptyHeader><EmptyMedia variant="icon"><CalendarClock /></EmptyMedia><EmptyTitle>{personalTasks.length ? '没有符合筛选的定时任务' : '还没有自己的定时任务'}</EmptyTitle><EmptyDescription>{personalTasks.length ? '试试其他筛选条件，或新建一个定时任务。' : '把需要重复做的工作交给助手，按你的计划执行并汇报。'}</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" variant="outline" onClick={() => setView({ kind: 'edit' })}><Plus data-icon="inline-start" />新建定时任务</Button></EmptyContent></Empty>
-                  : <ul className="dianzhi-task-list">{visible.map((task) => {
+                <h2 className="dianzhi-task-group-title" id="dianzhi-personal-tasks-heading">我的定时任务</h2>
+                {!personalTasks.length ? <Empty><EmptyHeader><EmptyMedia variant="icon"><CalendarClock /></EmptyMedia><EmptyTitle>还没有自己的定时任务</EmptyTitle><EmptyDescription>把需要重复做的工作交给助手，按你的计划执行并汇报。</EmptyDescription></EmptyHeader><EmptyContent><Button type="button" variant="outline" onClick={() => setView({ kind: 'edit' })}><Plus data-icon="inline-start" />新建定时任务</Button></EmptyContent></Empty>
+                  : <ul className="dianzhi-task-list">{personalTasks.map((task) => {
                     const pendingRun = runs.find((run) => run.taskId === task.id && isPending(run))
                     const unavailable = !workspaces.some((workspace) => workspace.id === task.workspaceId && workspace.available)
-                    return <PersonalTaskRow key={task.id} task={task} pendingRun={pendingRun} unavailable={unavailable} busy={!!busy} workspaceName={workspaceName(task.workspaceId)}
+                    return <PersonalTaskRow key={task.id} task={task} pendingRun={pendingRun} unavailable={unavailable} busy={!!busy}
                       onToggle={(enabled) => void perform(`enable:${task.id}`, () => api.setEnabled(task.id, enabled))}
                       onRun={() => void perform(`run:${task.id}`, () => api.runNow(task.id))}
                       onHistory={() => setView({ kind: 'history', taskId: task.id })}
@@ -292,8 +318,7 @@ export function TasksWorkspace({ api, workspaces, defaultWorkspaceId, headerActi
                       onRemove={() => { if (window.confirm(`删除任务“${task.title}”？已保存的执行记录会保留。`)) void perform(`remove:${task.id}`, () => api.remove(task.id)) }} />
                   })}</ul>}
               </section>
-              <Separator />
-              <p className="dianzhi-task-runtime-note"><Clock3 aria-hidden="true" />告警检查和定时任务都在应用运行时进行。电脑休眠或应用关闭期间错过的计划或检查，下次启动最多补执行最近一次；正在聊天时会等待空闲。</p>
+              <p className="dianzhi-task-runtime-note"><Info aria-hidden="true" />告警检查和定时任务都在应用运行时进行；错过的计划或检查，下次启动最多补执行最近一次。正在聊天时，定时任务会等待空闲。</p>
             </>}
       </div>
     </div>

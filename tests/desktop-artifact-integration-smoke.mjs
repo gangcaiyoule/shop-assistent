@@ -80,7 +80,8 @@ await page.addInitScript(() => {
 })
 async function openTaskChart() {
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作：湖滨店巡检', exact: true }).click()
+  await page.getByRole('menuitem', { name: '记录', exact: true }).click()
   await page.locator('.dianzhi-task-run [data-kind="chart"]').getByRole('button', { name: '查看图表', exact: true }).click()
   await page.getByRole('button', { name: '在分析图表中查看', exact: true }).click()
   await page.locator('.dianzhi-chart-intro h1').filter({ hasText: '湖滨任务趋势 C' }).waitFor()
@@ -108,7 +109,8 @@ try {
   console.log('PASS: chart gallery loads persisted chart payloads, deduplicates sources, preserves the conversation, and excludes static files and images')
 
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作：湖滨店巡检', exact: true }).click()
+  await page.getByRole('menuitem', { name: '记录', exact: true }).click()
   const taskOutput = page.locator('.dianzhi-task-run [aria-label="助手生成的图片和文件"]')
   await taskOutput.getByText('湖滨任务报告', { exact: true }).waitFor()
   await taskOutput.locator('[data-kind="chart"]').getByRole('button', { name: '查看图表', exact: true }).click()

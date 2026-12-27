@@ -333,7 +333,8 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 960 })
   await page.getByRole('button', { name: '定时任务', exact: true }).click()
-  await page.getByRole('button', { name: '记录', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作：经营数据巡检', exact: true }).click()
+  await page.getByRole('menuitem', { name: '记录', exact: true }).click()
   await groupToggle('task-failed').waitFor()
   await expanded(groupToggle('task-failed'), false)
   await groupToggle('task-failed').click()
