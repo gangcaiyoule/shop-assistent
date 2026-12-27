@@ -51,7 +51,7 @@ test('sleep coalesces missed intervals into one latest run; manual execution pre
   assert.equal((await service.runs()).length, 2)
 })
 
-test('busy chat defers tasks; queue is bounded, revisions freeze, pause clears queued work and deletion is guarded', async (t) => {
+test('a closed execution gate defers tasks; queue is bounded, revisions freeze, pause clears queued work and deletion is guarded', async (t) => {
   let busy = true
   const { service, executions } = await setup(t, { canRun: () => !busy, maxQueuedRuns: 1 })
   const first = await service.save(input()), second = await service.save(input({ title: '第二个任务' }))

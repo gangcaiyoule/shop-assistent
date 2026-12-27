@@ -15,11 +15,12 @@ const oldRevision = 'a'.repeat(64), newRevision = 'b'.repeat(64)
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done }); return { promise, resolve } }
 async function flushMicrotasks() { for (let count = 0; count < 100; count += 1) await Promise.resolve() }
 
-async function fixture(t, { blockTaskValidation = false, notificationError, agentGate } = {}) {
+async function fixture(t, { blockTaskValidation = false, notificationError, agentGate, chatMessage } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'shop-worker-tasks-'))
   const profile = join(directory, 'profile'), workspace = join(profile, 'workspace')
   await mkdir(workspace, { recursive: true })
   const validation = deferred(), releaseValidation = deferred(), saveStarted = deferred(), releaseSave = deferred()
+  const chatStarted = deferred(), releaseChat = deferred()
   const globalKey = `__shopWorkerTest_${randomUUID()}`
   const replies = [], waiters = new Set(), agentCalls = [], notifications = [], conversationWrites = []
   let receive, snapshotCount = 0, saving = false, saveCalls = 0, revision = oldRevision
@@ -58,6 +59,10 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
     './agent.mjs': { async runAgent(options) {
       agentCalls.push({ ...options, savingAtStart: saving })
       options.controller.signal.throwIfAborted()
+      if (options.message === chatMessage) {
+        chatStarted.resolve()
+        await releaseChat.promise
+      }
       if (agentGate) {
         options.emit({ type: 'assistant_delta', text: '正在搜索原料行情。' })
         options.emit({ type: 'tool_start', call_id: 'search', tool: 'WebSearch', input: { query: '咖啡豆价格' } })
@@ -67,7 +72,7 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
       options.emit({ type: 'assistant_delta', text: '检查完成。' })
       return `task-sdk-${agentCalls.length}`
     } },
-    './attachment-store.mjs': { createAttachmentStore() { return { async resolve() { return [] } } } },
+    './attachment-store.mjs': { createAttachmentStore() { return { async resolve() { return [] }, async available() { return [] } } } },
     './conversation-store.mjs': { ConversationStore: Conversations, async requireWorkspace() {} },
     './data/workbook-store.mjs': { createWorkbookStore() { return store }, WorkbookError },
     './task-service.mjs': { ...realTaskModule, createTaskService(profile, options) { return realTaskModule.createTaskService(profile, { ...options, abortGraceMs: 100 }) } },
@@ -112,7 +117,7 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
   }
   async function shutdown() { await request({ action: 'shutdown' }) }
   t.after(async () => {
-    releaseValidation.resolve(); releaseSave.resolve()
+    releaseValidation.resolve(); releaseSave.resolve(); releaseChat.resolve()
     if (receive) await shutdown()
     delete globalThis[globalKey]
     if (!resolve(directory).startsWith(resolve(tmpdir()) + sep)) throw new Error('Invalid temporary profile path')
@@ -130,6 +135,7 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
     profile, workspace, taskInput, agentCalls, notifications, conversationWrites, existingConversation,
     task, request, shutdown, validation: validation.promise, saveStarted: saveStarted.promise,
     releaseValidation: releaseValidation.resolve, releaseSave: releaseSave.resolve,
+    chatStarted: chatStarted.promise, releaseChat: releaseChat.resolve,
     get saveCalls() { return saveCalls },
     beginSave: () => request({ action: 'data', command: { method: 'saveSheet', input: {} } }),
     async waitRun(id, predicate = (run) => !['queued', 'running'].includes(run.status)) {
@@ -137,6 +143,24 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
     },
   }
 }
+
+test('a scheduled agent task can finish while an ordinary chat is still running', { timeout: 10_000 }, async (t) => {
+  const message = '正在进行的对话'
+  const h = await fixture(t, { chatMessage: message })
+  const task = await h.task({ method: 'save', input: h.taskInput })
+  const runId = randomUUID()
+  const chat = h.request({ action: 'send', runId, message, options: { webEnabled: false } })
+  try {
+    await Promise.race([h.chatStarted, chat])
+    const run = await h.task({ method: 'runNow', id: task.id })
+    assert.equal((await h.waitRun(run.id)).status, 'succeeded')
+    const snapshot = await h.request({ action: 'history' })
+    assert.ok(snapshot.activeRuns.some((entry) => entry.runId === runId))
+  } finally {
+    h.releaseChat()
+    await chat
+  }
+})
 
 test('task reserves a reader after validation, waits for an existing save, then reads its new revision in an isolated SDK run', { timeout: 10_000 }, async (t) => {
   const h = await fixture(t, { blockTaskValidation: true })

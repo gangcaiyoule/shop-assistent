@@ -124,7 +124,7 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
 }
 
 const tasks = createTaskService(profile, {
-  canRun: () => !shuttingDown && !active.size && !respondingChannel && dataWrites === 0,
+  canRun: () => !shuttingDown && !respondingChannel && dataWrites === 0,
   async validateTask(input: TaskInput) {
     await findWorkspace(input.workspaceId)
     if (input.kind === 'builtin') return
