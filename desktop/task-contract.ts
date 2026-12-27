@@ -9,9 +9,14 @@ export type TaskSchedule =
   | { kind: 'weekly'; time: string; days: number[] }
   | { kind: 'interval'; minutes: number }
 
+export type TaskKind = 'agent' | 'builtin'
+export type BuiltinTaskId = 'inventory-shortage'
+
 export type TaskInput = {
   title: string
   prompt: string
+  kind?: TaskKind
+  builtinId?: BuiltinTaskId
   workspaceId: string
   schedule: TaskSchedule
   timezone: string
@@ -72,6 +77,7 @@ export type TaskExecutionResult = {
   artifacts?: OutputArtifact[]
   children?: TaskChildRun[]
   error?: string
+  notify?: boolean
 }
 
 export type TaskEvent = { type: 'changed' } | { type: 'run'; run: TaskRun }
@@ -86,6 +92,7 @@ export type TaskNotification = {
   output?: string
   error?: string
   artifacts?: { id: string; name: string; kind: string }[]
+  alert?: boolean
 }
 
 export type DesktopTasks = {

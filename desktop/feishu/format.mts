@@ -49,7 +49,7 @@ export function taskHeaderCard(input: TaskNotification): unknown {
   const succeeded = input.status === 'succeeded'
   return {
     schema: '2.0',
-    header: { template: succeeded ? 'green' : 'red', title: { tag: 'plain_text', content: input.title } },
+    header: { template: input.alert ? 'red' : succeeded ? 'green' : 'red', title: { tag: 'plain_text', content: input.title } },
     body: { elements: [{ tag: 'markdown', content: succeeded ? '任务已完成，结果如下。' : '任务没有成功，详情如下。' }] },
   }
 }
@@ -62,7 +62,7 @@ export function taskCard(input: TaskNotification): unknown {
     .filter(Boolean).join('\n\n')
   return {
     schema: '2.0',
-    header: { template: succeeded ? 'green' : 'red', title: { tag: 'plain_text', content: input.title } },
+    header: { template: input.alert ? 'red' : succeeded ? 'green' : 'red', title: { tag: 'plain_text', content: input.title } },
     body: { elements: [{ tag: 'markdown', content: content || '执行记录已更新。' }] },
   }
 }

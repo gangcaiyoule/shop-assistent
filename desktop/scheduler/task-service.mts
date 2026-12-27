@@ -283,7 +283,7 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
       await commit(next, [{ type: 'run', run: target }, { type: 'changed' }])
       completed = clone(target)
     })
-    if (task.notifyOnFinish && options.notify && ['succeeded', 'failed'].includes(completed.status)) {
+    if (task.notifyOnFinish && result?.notify !== false && options.notify && ['succeeded', 'failed'].includes(completed.status)) {
       let notificationError: string | undefined
       try { await options.notify(task, clone(completed)) } catch (error) { notificationError = errorText(error) }
       await locked(async () => {

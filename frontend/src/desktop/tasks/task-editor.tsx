@@ -71,7 +71,7 @@ export function TaskEditor({ task, workspaces, defaultWorkspaceId, onSave, onBac
     setSaving(true)
     try {
       await onSave({ id: task?.id, title: title.trim(), prompt: prompt.trim(), workspaceId, schedule,
-        timezone, enabled, notifyOnFinish: notify, webEnabled, references: task?.references })
+        timezone, enabled, notifyOnFinish: notify, webEnabled, references: task?.references, kind: task?.kind, builtinId: task?.builtinId })
     } catch (error) { setSaveError(errorMessage(error, '保存任务失败，请重试。')) }
     finally { setSaving(false) }
   }

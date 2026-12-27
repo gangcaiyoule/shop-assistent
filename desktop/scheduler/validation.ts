@@ -15,6 +15,8 @@ export const taskInputSchema = z.object({
   id: z.uuid().optional(),
   title: z.string().trim().min(1, '请填写任务名称。').max(80, '任务名称最多 80 字。'),
   prompt: z.string().trim().min(1, '请填写任务内容。').max(10_000, '任务内容最多 10000 字。'),
+  kind: z.enum(['agent', 'builtin']).optional(),
+  builtinId: z.literal('inventory-shortage').optional(),
   workspaceId: z.string().min(1).max(128),
   schedule: taskScheduleSchema,
   timezone: z.string().min(1).max(80).refine(validTimezone, '请选择有效的时区。'),

@@ -19,6 +19,7 @@ import { recoverLegacyArtifacts } from './legacy-artifact-recovery.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { buildDashboard } from './dashboard-data.mjs'
+import { checkInventoryShortage } from './inventory-alert.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { UserQuestions } from './user-questions.mjs'
 import { userQuestionAnswerCommandSchema, type UserQuestionAnswerCommand } from './user-question-contract.mjs'
@@ -105,7 +106,9 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
       reject(error) { clearTimeout(timeout); notifications.delete(notificationId); reject(error) },
     })
     reply({ notificationId, notification: {
-      title: `${task.title} · ${run.status === 'succeeded' ? '已完成' : '执行失败'}`,
+      title: task.kind === 'builtin' && task.builtinId === 'inventory-shortage'
+        ? '原料库存告警'
+        : `${task.title} · ${run.status === 'succeeded' ? '已完成' : '执行失败'}`,
       body: (run.error || run.output || '执行记录已更新。').replace(/[#*`]/g, '').slice(0, 180),
       taskId: task.id,
       runId: run.id,
@@ -113,6 +116,7 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
       output: run.output,
       error: run.error,
       artifacts: run.artifacts?.map(({ id, name, kind }) => ({ id, name, kind })),
+      alert: task.kind === 'builtin' && task.builtinId === 'inventory-shortage',
     } satisfies TaskNotification })
   })
 }
@@ -121,12 +125,23 @@ const tasks = createTaskService(profile, {
   canRun: () => !shuttingDown && !active.size && !respondingChannel && dataWrites === 0,
   async validateTask(input: TaskInput) {
     await findWorkspace(input.workspaceId)
+    if (input.kind === 'builtin') return
     await prepareReferences(workbooks, input.references ?? [], undefined, true)
   },
   onChanged: (event) => reply({ taskEvent: event }),
   notify: notifyTask,
   async execute(task, run, signal, progress) {
     backgroundRuns += 1
+    if (task.kind === 'builtin' && task.builtinId === 'inventory-shortage') {
+      try {
+        const result = await checkInventoryShortage(workbooks)
+        return { output: result.output, notify: result.shouldNotify }
+      } catch (error) {
+        return { output: '', error: error instanceof Error ? error.message : '库存告警检查失败。', notify: true }
+      } finally {
+        backgroundRuns -= 1
+      }
+    }
     const controller = new AbortController()
     const abort = () => controller.abort(signal.reason ?? new Error('任务已停止。'))
     if (signal.aborted) abort()
@@ -169,7 +184,27 @@ const tasks = createTaskService(profile, {
     }
   },
 })
+async function ensureBuiltinTasks() {
+  const existing = (await tasks.list()).find((task) => task.kind === 'builtin' && task.builtinId === 'inventory-shortage')
+  if (existing) return
+  const workspace = (await conversations.snapshot()).workspaces.find((item) => item.available)
+  if (!workspace) return
+  await tasks.save({
+    title: '原料缺货告警',
+    prompt: '内置库存检查任务，不调用助手。',
+    kind: 'builtin',
+    builtinId: 'inventory-shortage',
+    workspaceId: workspace.id,
+    schedule: { kind: 'interval', minutes: 60 },
+    timezone: 'Asia/Shanghai',
+    enabled: true,
+    notifyOnFinish: true,
+    webEnabled: false,
+  })
+}
+
 const ready = tasks.start()
+void ready.then(() => ensureBuiltinTasks()).catch((error) => console.error('内置库存告警初始化失败：', error instanceof Error ? error.message : error))
 // Keep initialization failures available to IPC without creating an unhandled rejection.
 void ready.catch(() => undefined)
 
