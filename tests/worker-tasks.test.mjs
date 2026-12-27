@@ -41,7 +41,8 @@ async function fixture(t, { blockTaskValidation = false, notificationError, agen
   class Conversations {
     async snapshot() {
       snapshotCount += 1
-      if (blockTaskValidation && snapshotCount === 3) { validation.resolve(); await releaseValidation.promise }
+      // Two earlier reads initialize and validate the automatic built-in inventory alert before the task runs.
+      if (blockTaskValidation && snapshotCount === 5) { validation.resolve(); await releaseValidation.promise }
       return structuredClone({ workspaces: [{ id: 'default', name: '默认目录', path: workspace, available: true, isDefault: true }], conversations: [], draftWorkspaceId: 'default', current })
     }
     async begin(message) {

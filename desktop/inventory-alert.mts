@@ -1,4 +1,5 @@
 import type { CellValue, Column, SheetPage, WorkbookStore, WorkbookSummary } from './data-contract.js'
+import type { InventoryCheckResult } from './task-contract.js'
 
 const LOW_DAYS = 2
 const PAGE_SIZE = 500
@@ -65,12 +66,14 @@ async function readAllRows(store: WorkbookStore, workbook: WorkbookSummary, shee
   return { columns: first.columns, rows }
 }
 
-export type InventoryAlertResult = { shouldNotify: boolean; output: string; count: number }
+export type InventoryAlertResult = { shouldNotify: boolean; output: string; count: number; checkResult: InventoryCheckResult }
+
+const unavailable = (reason: InventoryCheckResult['reason']): InventoryCheckResult => ({ state: 'unavailable', count: 0, thresholdDays: LOW_DAYS, reason })
 
 export async function checkInventoryShortage(store: WorkbookStore): Promise<InventoryAlertResult> {
   const workbooks = await store.listWorkbooks()
   const workbook = workbooks.find((item) => item.sheets.some((sheet) => sheet.name === '库存日报'))
-  if (!workbook) return { shouldNotify: false, count: 0, output: '库存告警检查完成，当前没有包含「库存日报」的工作簿。' }
+  if (!workbook) return { shouldNotify: false, count: 0, output: '库存告警检查完成，当前没有包含「库存日报」的工作簿。', checkResult: unavailable('missing_workbook') }
   const sheet = workbook.sheets.find((item) => item.name === '库存日报')!
   const data = await readAllRows(store, workbook, sheet)
   const date = requiredColumn(data.columns, ['营业日期'], '营业日期')
@@ -82,7 +85,7 @@ export async function checkInventoryShortage(store: WorkbookStore): Promise<Inve
   const daysColumn = findColumn(data.columns, ['预计可用天数'])
 
   const asOf = data.rows.map((row) => dateValue(row[date.id])).filter((value): value is string => !!value).sort().at(-1)
-  if (!asOf) return { shouldNotify: false, count: 0, output: '库存告警检查完成，库存日报没有可用营业日期。' }
+  if (!asOf) return { shouldNotify: false, count: 0, output: '库存告警检查完成，库存日报没有可用营业日期。', checkResult: unavailable('missing_date') }
 
   const materials: Material[] = []
   for (const row of data.rows) {
@@ -96,12 +99,13 @@ export async function checkInventoryShortage(store: WorkbookStore): Promise<Inve
     materials.push({ id: textValue(materialId?.id ? row[materialId.id] : null) ?? materialName, name: materialName, unit: textValue(row[unit.id]) ?? '', quantity: amount, dailyUsage, days })
   }
   materials.sort((a, b) => a.days - b.days || a.name.localeCompare(b.name, 'zh-CN'))
-  if (!materials.length) return { shouldNotify: false, count: 0, output: `库存告警检查完成\n\n数据日期：${asOf}\n规则：预计可用天数 < ${LOW_DAYS} 天\n结果：未发现原料缺货。` }
+  if (!materials.length) return { shouldNotify: false, count: 0, output: `库存告警检查完成\n\n数据日期：${asOf}\n规则：预计可用天数 < ${LOW_DAYS} 天\n结果：未发现原料缺货。`, checkResult: { state: 'clear', checkedDate: asOf, count: 0, thresholdDays: LOW_DAYS } }
 
   const lines = materials.map((item) => `- **${item.name}**　${item.quantity} ${item.unit}　预计可用 **${item.days.toFixed(2)} 天**`)
   return {
     shouldNotify: true,
     count: materials.length,
     output: [`## 原料库存告警`, `预计可用天数小于 ${LOW_DAYS} 天的原料共 **${materials.length} 项**。`, '', ...lines, '', `数据日期：${asOf}`, `检查规则：预计可用天数 < ${LOW_DAYS} 天`].join('\n'),
+    checkResult: { state: 'shortage', checkedDate: asOf, count: materials.length, thresholdDays: LOW_DAYS },
   }
 }

@@ -12,6 +12,15 @@ export type TaskSchedule =
 export type TaskKind = 'agent' | 'builtin'
 export type BuiltinTaskId = 'inventory-shortage'
 
+/** Structured outcome of the built-in inventory check, kept beside the readable report. */
+export type InventoryCheckResult = {
+  state: 'clear' | 'shortage' | 'unavailable'
+  checkedDate?: string
+  count: number
+  thresholdDays: number
+  reason?: 'missing_workbook' | 'missing_date'
+}
+
 export type TaskInput = {
   title: string
   prompt: string
@@ -66,6 +75,7 @@ export type TaskRun = {
   error?: string
   notificationSent?: boolean
   notificationError?: string
+  checkResult?: InventoryCheckResult
   children?: TaskChildRun[]
 }
 
@@ -78,6 +88,7 @@ export type TaskExecutionResult = {
   children?: TaskChildRun[]
   error?: string
   notify?: boolean
+  checkResult?: InventoryCheckResult
 }
 
 export type TaskEvent = { type: 'changed' } | { type: 'run'; run: TaskRun }

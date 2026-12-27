@@ -258,6 +258,21 @@ test('running progress is persisted and published before completion, in text/too
   await restored.shutdown()
 })
 
+test('built-in check results stay structured through persistence and notification', async (t) => {
+  const checkResult = { state: 'shortage', checkedDate: '2026-12-27', count: 2, thresholdDays: 2 }
+  const { service, notifications, profile } = await setup(t, {
+    execute: async () => ({ output: '原料库存告警', notify: true, checkResult }),
+  })
+  const task = await service.save(input({ kind: 'builtin', builtinId: 'inventory-shortage', notifyOnFinish: true, webEnabled: false }))
+  await service.start(); await service.runNow(task.id); await service.whenIdle()
+  const run = (await service.runs())[0]
+  assert.deepEqual(run.checkResult, checkResult)
+  assert.deepEqual(notifications[0].run.checkResult, checkResult)
+  const restored = createTaskService(profile, { execute: async () => ({ output: '' }) })
+  assert.deepEqual((await restored.runs())[0].checkResult, checkResult)
+  await restored.shutdown()
+})
+
 test('cancellation retains streamed evidence and settles the unfinished tool even when the executor throws', async (t) => {
   let announceProgress
   const visible = new Promise((resolve) => { announceProgress = resolve })

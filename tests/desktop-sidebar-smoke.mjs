@@ -358,7 +358,7 @@ try {
 
   await page.setViewportSize({ width: 440, height: 900 })
   await page.getByRole('button', { name: '返回任务', exact: true }).click()
-  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await page.getByRole('button', { name: '新建定时任务', exact: true }).click()
   await page.getByRole('textbox', { name: '任务名称', exact: true }).fill('纽约单次检查')
   await page.getByRole('textbox', { name: '任务内容', exact: true }).fill('核对门店文件。')
   await page.getByRole('combobox', { name: '重复方式', exact: true }).click()

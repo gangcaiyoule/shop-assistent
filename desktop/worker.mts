@@ -107,7 +107,9 @@ async function notifyTask(task: TaskDefinition, run: TaskRun) {
     })
     reply({ notificationId, notification: {
       title: task.kind === 'builtin' && task.builtinId === 'inventory-shortage'
-        ? '原料库存告警'
+        ? run.checkResult?.state === 'shortage'
+          ? `原料库存告警：${run.checkResult.count} 项预计可用不足 ${run.checkResult.thresholdDays} 天`
+          : '原料库存告警'
         : `${task.title} · ${run.status === 'succeeded' ? '已完成' : '执行失败'}`,
       body: (run.error || run.output || '执行记录已更新。').replace(/[#*`]/g, '').slice(0, 180),
       taskId: task.id,
@@ -135,7 +137,7 @@ const tasks = createTaskService(profile, {
     if (task.kind === 'builtin' && task.builtinId === 'inventory-shortage') {
       try {
         const result = await checkInventoryShortage(workbooks)
-        return { output: result.output, notify: result.shouldNotify }
+        return { output: result.output, notify: result.shouldNotify, checkResult: result.checkResult }
       } catch (error) {
         return { output: '', error: error instanceof Error ? error.message : '库存告警检查失败。', notify: true }
       } finally {

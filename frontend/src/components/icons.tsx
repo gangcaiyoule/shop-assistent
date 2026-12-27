@@ -64,6 +64,7 @@ import {
   Plug01Icon as Plug01IconSvg,
   RotateClockwiseIcon as RotateClockwiseIconSvg,
   Settings04Icon as Settings04IconSvg,
+  Shield01Icon as Shield01IconSvg,
   SidebarLeft01Icon as SidebarLeft01IconSvg,
   StopIcon as StopIconSvg,
   Store01Icon as Store01IconSvg,
@@ -147,6 +148,7 @@ export const Unplug = /* @__PURE__ */ createIcon('Unplug', Plug01IconSvg)
 export const RotateCw = /* @__PURE__ */ createIcon('RotateCw', RotateClockwiseIconSvg)
 export const RefreshCw = /* @__PURE__ */ createIcon('RefreshCw', ArrowReloadHorizontalIconSvg)
 export const Save = /* @__PURE__ */ createIcon('Save', FloppyDiskIconSvg)
+export const Shield = /* @__PURE__ */ createIcon('Shield', Shield01IconSvg)
 export const SlidersHorizontal = /* @__PURE__ */ createIcon('SlidersHorizontal', Settings04IconSvg)
 export const Square = /* @__PURE__ */ createIcon('Square', StopIconSvg)
 export const SquarePen = /* @__PURE__ */ createIcon('SquarePen', PencilEdit01IconSvg)

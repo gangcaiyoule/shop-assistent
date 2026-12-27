@@ -50,6 +50,11 @@ const runSchema = z.object({
   })), charts: z.array(z.unknown()).optional(), error: z.string().optional(),
   artifacts: z.array(outputArtifactSchema).max(100).optional(),
   notificationSent: z.boolean().optional(), notificationError: z.string().optional(),
+  checkResult: z.object({
+    state: z.enum(['clear', 'shortage', 'unavailable']), checkedDate: z.string().optional(),
+    count: z.number().int().min(0), thresholdDays: z.number().positive(),
+    reason: z.enum(['missing_workbook', 'missing_date']).optional(),
+  }).optional(),
   children: z.array(z.object({
     taskId: z.string(), role: z.string(), source: z.string(), objective: z.string().optional(), status: z.enum(['running', 'succeeded', 'partial', 'failed', 'cancelled', 'timeout']),
     startedAt: instant.optional(), finishedAt: instant.optional(), parentRunId: z.uuid(), kind: z.enum(['research_worker', 'agent_worker', 'synthesis_worker']),
@@ -269,7 +274,7 @@ export function createTaskService(profile: string, options: TaskServiceOptions):
       const next = clone(state!)
       const target = next.runs.find((item) => item.id === run.id)
       if (!target) return
-      if (result) { target.output = result.output; target.tools = result.tools ?? target.tools; target.charts = result.charts ?? target.charts; target.artifacts = result.artifacts ?? target.artifacts; target.parts = result.parts ?? target.parts; target.children = result.children ?? target.children }
+      if (result) { target.output = result.output; target.tools = result.tools ?? target.tools; target.charts = result.charts ?? target.charts; target.artifacts = result.artifacts ?? target.artifacts; target.parts = result.parts ?? target.parts; target.children = result.children ?? target.children; if (result.checkResult) target.checkResult = result.checkResult }
       for (const tool of target.tools) if (tool.result === undefined) { tool.ok = false; tool.result = { error: '调用未完成，本次执行已结束。' } }
       const allToolsFailed = !!target.tools.length && target.tools.every((tool) => tool.ok === false)
       target.status = halted ? 'failed' : reason === 'cancelled' ? 'cancelled' : reason === 'interrupted' ? 'interrupted'
