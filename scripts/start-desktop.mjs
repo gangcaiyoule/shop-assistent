@@ -9,8 +9,8 @@ delete env.ELECTRON_RUN_AS_NODE
 
 // Harness terminals inject ELECTRON_RUN_AS_NODE=1, block Chromium's Windows sandbox,
 // and may not allow Electron to write its normal user-data directory.
-// This launcher only applies those development workarounds; packaged builds keep the normal sandbox.
 const harnessTerminal = process.platform === 'win32' && (env.DSH_SHELL === '1' || Boolean(env.DSH_SESSION_ID))
+const worktree = /[\\/]\.agents[\\/]worktrees[\\/]/.test(root)
 const forwarded = process.argv.slice(2)
 const args = []
 let devProfile
@@ -27,7 +27,7 @@ function copyMissingTree(source, target) {
 
 if (harnessTerminal || env.LANTERN_ELECTRON_NO_SANDBOX === '1') args.push('--no-sandbox')
 
-if (harnessTerminal && !forwarded.some((arg) => arg.startsWith('--user-data-dir'))) {
+if ((harnessTerminal || worktree) && !forwarded.some((arg) => arg.startsWith('--user-data-dir'))) {
   const profile = resolve(root, 'output', 'desktop-dev-profile')
   const source = resolve(env.APPDATA ?? '', 'shop-assistent', 'workbooks')
   const workbooks = resolve(profile, 'workbooks')
@@ -38,9 +38,12 @@ if (harnessTerminal && !forwarded.some((arg) => arg.startsWith('--user-data-dir'
   devProfile = profile
 }
 
-args.push(root)
+// Electron options must precede the application path. Keep non-option arguments
+// after the path so they remain available to the application.
 if (devProfile) args.push(`--user-data-dir=${devProfile}`)
-args.push(...forwarded)
+args.push(...forwarded.filter((arg) => arg.startsWith('--')))
+args.push(root)
+args.push(...forwarded.filter((arg) => !arg.startsWith('--')))
 
 const child = spawn(electron, args, { env, stdio: 'inherit', windowsHide: false })
 child.on('error', (error) => {
