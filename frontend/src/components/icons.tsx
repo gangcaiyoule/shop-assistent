@@ -27,6 +27,7 @@ import {
   ComputerIcon as ComputerIconSvg,
   Copy01Icon as Copy01IconSvg,
   Cursor01Icon as Cursor01IconSvg,
+  DashboardSquare01Icon as DashboardSquare01IconSvg,
   Delete02Icon as Delete02IconSvg,
   Download01Icon as Download01IconSvg,
   DragDropVerticalIcon as DragDropVerticalIconSvg,
@@ -106,6 +107,7 @@ export const ChevronUp = /* @__PURE__ */ createIcon('ChevronUp', ArrowUp01IconSv
 export const CircleAlert = /* @__PURE__ */ createIcon('CircleAlert', AlertCircleIconSvg)
 export const Clock3 = /* @__PURE__ */ createIcon('Clock3', Clock01IconSvg)
 export const Copy = /* @__PURE__ */ createIcon('Copy', Copy01IconSvg)
+export const Dashboard = /* @__PURE__ */ createIcon('Dashboard', DashboardSquare01IconSvg)
 export const Download = /* @__PURE__ */ createIcon('Download', Download01IconSvg)
 export const ExternalLink = /* @__PURE__ */ createIcon('ExternalLink', LinkSquare02IconSvg)
 export const FileClock = /* @__PURE__ */ createIcon('FileClock', FileClockIconSvg)

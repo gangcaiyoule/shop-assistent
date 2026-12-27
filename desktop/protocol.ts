@@ -12,6 +12,7 @@ import type { DesktopResearch, ResearchCommand, ResearchStatus } from './researc
 import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
 import type { ResearchCheckpoint } from './research-jobs.mjs'
 import type { DesktopXianyuStore, GudongCommand, GudongStatus } from './gudong-contract.js'
+import type { DashboardData } from './dashboard-contract.js'
 
 export type ToolCall = {
   call_id: string
@@ -109,8 +110,9 @@ export type DataCommand =
   | { method: 'discardPreview'; input: PreviewRef }
   | { method: 'readSheetPage'; input: SheetPageInput }
   | { method: 'readRange'; input: RangeRef }
+  | { method: 'dashboard' }
 
-export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | null
+export type DataOutput = ImportPreview | WorkbookSummary | WorkbookSummary[] | SheetPage | DashboardData | null
 export type WorkerValue = ChatTaskTarget | ChatSnapshot | DataReply<DataOutput> | AttachmentOutput | TaskCommandResult | ArtifactOutput | ResearchStatus | GudongStatus
 
 export type Request = { id: string } & (

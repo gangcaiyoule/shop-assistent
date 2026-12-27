@@ -44,6 +44,7 @@ const api: DesktopAPI = {
     discardPreview: (input) => ipcRenderer.invoke('data:request', { method: 'discardPreview', input }),
     readSheetPage: (input) => ipcRenderer.invoke('data:request', { method: 'readSheetPage', input }),
     readRange: (input) => ipcRenderer.invoke('data:request', { method: 'readRange', input }),
+    dashboard: () => ipcRenderer.invoke('data:request', { method: 'dashboard' }),
   },
   research: {
     status: () => ipcRenderer.invoke('research:request', { method: 'status' }),

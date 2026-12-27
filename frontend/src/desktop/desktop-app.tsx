@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, FileSpreadsheet, Grid2X2, MessageCircle, PanelRightClose, PanelRightOpen, SlidersHorizontal, SquarePen, Store, X } from '@/components/icons'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, Dashboard, FileSpreadsheet, Grid2X2, MessageCircle, PanelRightClose, PanelRightOpen, SlidersHorizontal, SquarePen, Store, X } from '@/components/icons'
 import type { ChartPayload, DataContext, RangeRef, WorkbookSummary } from '../../../desktop/data-contract'
 import type { DesktopAPI } from '../../../desktop/protocol'
 import type { OutputArtifact } from '../../../desktop/artifact-contract'
@@ -22,6 +22,7 @@ import { errorMessage } from '@/lib/errors'
 import { HomeWordmark } from './home-wordmark'
 import heroWordmark from '@/assets/lantern-wordmark-hero.png'
 import { ChartWorkspace } from './charts/chart-workspace'
+import { DashboardWorkspace } from './dashboard/dashboard-workspace'
 import { DataWorkspace } from './data/data-workspace'
 import { DesktopTitlebar } from './desktop-titlebar'
 import { dividerTargetSize, usePanelWidth } from './use-panel-width'
@@ -37,6 +38,7 @@ import { ChatComposerControls } from './chat-composer-controls'
 import './desktop-shell.css'
 
 const pages = [
+  { id: 'dashboard', label: '仪表盘', Icon: Dashboard },
   { id: 'chat', label: '诊断对话', Icon: MessageCircle },
   { id: 'data', label: '经营数据', Icon: Grid2X2 },
   { id: 'charts', label: '分析图表', Icon: ChartNoAxesCombined },
@@ -506,6 +508,8 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
         onSaved={(updated) => { setLibrary((files) => files.map((file) => file.fileId === updated.fileId ? updated : file)); setChangedFiles((files) => new Set([...files, updated.fileId])) }}
         active={page === 'data'} headerActions={assistantToggle} onAskAssistant={askTable}
       /></div>
+      <div className="desktop-module" hidden={page !== 'dashboard'}><DashboardWorkspace data={api.data} research={api.research}
+        active={page === 'dashboard'} headerActions={assistantToggle} onOpenData={() => changePage('data')} /></div>
       <div className="desktop-module" hidden={page !== 'charts'}><ChartWorkspace active={page === 'charts'} payload={selectedChart?.chart ?? null} sourceQuestion={selectedChart?.question}
         isStale={Boolean(selectedChart && selectedChart.chart.result.sources.some((ref) => {
           const current = library.find((file) => file.fileId === ref.fileId)?.revision

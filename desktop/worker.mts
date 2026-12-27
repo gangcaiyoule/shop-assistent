@@ -18,6 +18,7 @@ import { ConversationStore, requireWorkspace } from './conversation-store.mjs'
 import { recoverLegacyArtifacts } from './legacy-artifact-recovery.mjs'
 import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type ContextReference } from './context-contract.js'
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
+import { buildDashboard } from './dashboard-data.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
@@ -188,6 +189,7 @@ async function executeData(command: DataCommand): Promise<DataOutput> {
     case 'discardPreview': return workbooks.discardPreview(command.input)
     case 'readSheetPage': return workbooks.readSheetPage(command.input)
     case 'readRange': return workbooks.readRange(command.input)
+    case 'dashboard': return buildDashboard(workbooks)
   }
 }
 
