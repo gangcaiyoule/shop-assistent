@@ -23,20 +23,23 @@ test('the bundled drink-innovation skill is packaged as a local Claude plugin', 
 })
 
 test('main-agent guidance maps the skill to Lantern tools and makes the research route explicit', () => {
-  const text = bundledSkillGuidance({ agentRole: 'main', researchAvailable: true, orchestratorAvailable: true }).join('\n')
+  const text = bundledSkillGuidance({ agentRole: 'main', researchAvailable: true, orchestratorAvailable: true, askUserQuestionAvailable: true }).join('\n')
   assert.match(text, /Skill/)
   assert.match(text, /sources=\["xiaohongshu"\]、kind="note"/)
   assert.match(text, /调研路线必须二选一/)
   assert.match(text, /单一对象、单一渠道、单一搜索目标.*直接调用 `research`/)
   assert.match(text, /复合调研.*2–6.*research_orchestrator/)
   assert.match(text, /主 Agent 不要再用 `research` 重复执行同一批检索/)
-  assert.match(text, /先用一条简洁文字消息询问/)
-  assert.match(text, /不要等待选择题卡片/)
+  assert.match(text, /使用 `ask_user_question` 工具收集/)
+  assert.match(text, /一次只问一个问题/)
+  assert.match(text, /发问后等待用户回答/)
   assert.match(text, /不自动发布或回复、不自动调价或改菜单、不照抄未授权配方/)
 
   const direct = bundledSkillGuidance({ agentRole: 'main', researchAvailable: true, orchestratorAvailable: false }).join('\n')
   assert.match(direct, /没有可用的 `research_orchestrator` 工具/)
   assert.match(direct, /直接使用 `research` 工具/)
+  assert.match(direct, /当前没有 `ask_user_question` 提问工具/)
+  assert.match(direct, /先用一条简洁文字消息询问/)
 })
 
 test('research-worker guidance lets subagents use the skill without asking the user or running the orchestrator', () => {

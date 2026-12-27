@@ -1,4 +1,4 @@
-# 店知开发约定
+# Lantern 开发约定
 
 ## 前端组件
 
@@ -13,6 +13,4 @@
 - 新建 worktree 后，依赖不会从原 checkout 自动复制。运行桌面客户端前，在根目录执行 `npm ci`，在 `frontend` 目录执行 `pnpm install --frozen-lockfile`。
 - 修改桌面客户端或其前端后，运行根目录的 `npm run desktop:build`，同时验证桌面端 TypeScript 编译和前端打包；不能只验证前端构建。
 
-## Pull Request
 
-- 桌面客户端相关改动默认从 `desktop` 分支创建工作分支，并将 PR 的目标分支设为 `desktop`；用户另有指定时以用户要求为准。

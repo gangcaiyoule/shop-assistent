@@ -34,8 +34,11 @@ import { useFeishu } from './settings/use-feishu'
 import { XianyuWorkspace } from './xianyu/xianyu-workspace'
 import { ChannelDock, ChannelTrace } from './channel-login-card'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
+import type { UserQuestionCard } from '../../../desktop/user-question-contract.mjs'
 import { ChatComposerControls } from './chat-composer-controls'
+import { QuestionDock } from './question-dock'
 import './desktop-shell.css'
+import './question-dock.css'
 
 const pages = [
   { id: 'dashboard', label: '仪表盘', Icon: Dashboard },
@@ -315,6 +318,12 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
   const latestChannelCards = new Map<string, ChannelRecovery>()
   for (const message of chat.messages) for (const card of message.channelRecoveries ?? []) latestChannelCards.set(card.source, card)
   const pendingChannelCards = [...latestChannelCards.values()].filter((card) => !card.submitted)
+  let pendingQuestion: { runId: string; card: UserQuestionCard } | undefined
+  for (const message of chat.messages) {
+    if (message.role !== 'assistant' || !message.pending) continue
+    const card = [...(message.userQuestions ?? [])].reverse().find((entry) => entry.state === 'waiting')
+    if (card) pendingQuestion = { runId: message.id, card }
+  }
 
   const chatProps = {
     composerActions: <><ChatComposerControls workspacePicker={workspacePickerProps} attachments={attachments} research={api.research}
@@ -405,6 +414,9 @@ export function DesktopApp({ api }: { api: DesktopAPI }) {
       card.submitted ? [<ChannelTrace key={card.id} card={card} />] : []),
     channelDock: api.research && pendingChannelCards.length > 0
       ? <ChannelDock cards={pendingChannelCards} api={api.research} onRespond={chat.respondChannel} disabled={chat.restoring || !!chat.historyError} />
+      : undefined,
+    questionDock: pendingQuestion
+      ? <QuestionDock key={pendingQuestion.card.id} runId={pendingQuestion.runId} card={pendingQuestion.card} onSubmit={chat.answerQuestion} disabled={chat.restoring || !!chat.historyError} />
       : undefined,
   }
 

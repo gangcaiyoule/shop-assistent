@@ -1,5 +1,6 @@
 import type { AssistantPart, ToolCall, SteeringMessage, ChatTask } from '../../../desktop/protocol'
 import type { ChannelRecovery } from '../../../desktop/channel-recovery.mjs'
+import type { UserQuestionCard } from '../../../desktop/user-question-contract.mjs'
 import type { ChartPayload, DataContext } from '../../../desktop/data-contract'
 import type { AttachmentRecord } from '../../../desktop/attachment-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
@@ -23,4 +24,5 @@ export type ChatMessage = {
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
   channelRecoveries?: ChannelRecovery[]
+  userQuestions?: UserQuestionCard[]
 }

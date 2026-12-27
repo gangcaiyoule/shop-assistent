@@ -49,11 +49,12 @@ type DiagnosisChatProps = {
   renderMessageArtifacts?: (message: ChatMessage) => ReactNode
   renderChannelRecoveries?: (message: ChatMessage) => ReactNode
   channelDock?: ReactNode
+  questionDock?: ReactNode
 }
 
 export function DiagnosisChat({
   messages, draft, onDraft, onSend, onCancel, onRestore, onRetry, onOpenChart, describeContext, sending, restoring, disabled, historyError, welcome, composerContext, composerPlaceholder, notice,
-  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, renderChannelRecoveries, channelDock, onOpenResearch, onSteer,
+  focusKey, composerAttachments, composerActions, onPaste, onDrop, sendBlocked, canSendEmpty, renderMessageAttachments, renderMessageArtifacts, renderChannelRecoveries, channelDock, questionDock, onOpenResearch, onSteer,
 }: DiagnosisChatProps) {
   const latest = messages.at(-1)
 
@@ -95,8 +96,8 @@ export function DiagnosisChat({
       </MessageScroller>
     </MessageScrollerProvider>
     {channelDock && <div className="chat-width channel-dock-slot">{channelDock}</div>}
-    <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} onSteer={onSteer} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
-      focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />
+    {questionDock ?? <Composer draft={draft} onDraft={onDraft} onSend={onSend} onCancel={onCancel} onSteer={onSteer} sending={sending} disabled={disabled} composerContext={composerContext} composerPlaceholder={composerPlaceholder} notice={notice}
+      focusKey={focusKey} composerAttachments={composerAttachments} composerActions={composerActions} onPaste={onPaste} onDrop={onDrop} sendBlocked={sendBlocked} canSendEmpty={canSendEmpty} />}
   </main></ToolTraceProvider>
 }
 

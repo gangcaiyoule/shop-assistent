@@ -20,6 +20,8 @@ import { chatSendOptionsSchema, dataContextSchema, type ChatSendOptions, type Co
 import { createWorkbookStore, WorkbookError } from './data/workbook-store.mjs'
 import { buildDashboard } from './dashboard-data.mjs'
 import { completeInterruptedTools, prepareReferences, taskToolFailure, waitForWrite } from './run-context.mjs'
+import { UserQuestions } from './user-questions.mjs'
+import { userQuestionAnswerCommandSchema, type UserQuestionAnswerCommand } from './user-question-contract.mjs'
 import { createTaskService, taskCommandSchema } from './task-service.mjs'
 import { createResearchService } from './research-service.mjs'
 import { createResearchPlaywright } from './research-playwright.mjs'
@@ -40,7 +42,7 @@ const xianyuBrowser = createResearchPlaywright(profile, { source: 'xianyu' })
 const research = createResearchService(profile, { xianyuBrowser })
 const xianyuStore = createGudongRuntime(profile)
 const conversations = new ConversationStore(profile)
-type ActiveRun = { id: string; targetId?: string; cancelling?: boolean; pausing?: boolean; revision: number; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void }
+type ActiveRun = { id: string; targetId?: string; cancelling?: boolean; pausing?: boolean; revision: number; controller: AbortController; done: Promise<void>; steering: SteeringInput; ready: boolean; conversation?: Conversation; emit?: (event: Parameters<typeof applyEvent>[1]) => void; questions?: UserQuestions }
 const active = new Map<string, ActiveRun>()
 // Serialize changes to the selected conversation only through request acceptance,
 // never through the long-running agent execution.
@@ -388,8 +390,11 @@ async function send(request: Extract<Request, { action: 'send' }>) {
       const publishing = createArtifactTools({ store: artifacts, scope: { workspaceId: workspace.id, runId: request.runId, conversationId: conversation.id }, cwd: workspace.path,
         allowedRoots: [workspace.path, ...available.map((attachment) => dirname(attachment.path))], emit, signal: controller.signal })
       const attachedIds = new Set(available.flatMap((attachment) => attachment.workbook ? [attachment.workbook.summary.fileId] : []))
+      const questions = !turn.feishuOrigin && !request.feishuContext ? new UserQuestions(controller.signal, emit) : undefined
+      if (questions) run.questions = questions
       conversation.sessionId = await runAgent({
         sessionId, workspace: workspace.path, configDir: runConfigDir, controller, previous, message: turn.question, steering, researchJobs: jobs, researchOnly: resume, resumeResearch: resume,
+        askUserQuestion: questions ? (input) => questions.ask(input) : undefined,
         references, attachments: images, availableAttachments: available, availableReferences: resources.references, workbookIds: resources.workbookIds,
         webEnabled: options.webEnabled !== false, workbooks, extraTools: publishing.tools, research, dataRegistry: publishing.registry, feishuContext: request.feishuContext,
         workbookPaths: Object.fromEntries(Object.entries(workbookPaths(references, records, summaries.map((summary) => summary.fileId))).filter(([id]) => !attachedIds.has(id) && summaries.some((summary) => summary.fileId === id))),
@@ -427,6 +432,7 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     }
     if (turn.error) throw new Error(turn.error)
   } finally {
+    run.questions?.close('本轮对话已结束，问题已关闭。')
     steering.close(controller.signal.aborted ? '已停止回复，消息未确认接入。' : undefined)
     active.delete(request.runId)
     const conversation = run.conversation
@@ -436,6 +442,14 @@ async function send(request: Extract<Request, { action: 'send' }>) {
     }
     finish()
   }
+}
+
+async function answerQuestion(raw: UserQuestionAnswerCommand) {
+  const input = userQuestionAnswerCommandSchema.parse(raw)
+  const run = active.get(input.runId)
+  if (!run || !run.ready || run.controller.signal.aborted) throw new Error('这个问题已经结束，请继续当前对话。')
+  if (!run.questions) throw new Error('当前任务没有等待回答的问题。')
+  run.questions.answer(input.cardId, input.answers)
 }
 
 async function respondChannel(raw: ChannelResponse) {
@@ -555,6 +569,7 @@ parent.on('message', async ({ data }: { data: Request }) => {
       case 'taskTarget': reply({ id: data.id, value: await taskTarget(data.conversationId) }); return
       case 'cancelPaused': await cancelPaused(data.conversationId, data.taskId); break
       case 'channelResponse': await respondChannel(data.input); break
+      case 'answerQuestion': await answerQuestion(data.input); break
       case 'steer': {
         const run = active.get(data.runId)
         const task = run && taskForRun(run)?.task
