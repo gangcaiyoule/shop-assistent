@@ -20,6 +20,8 @@
     "test:feishu:ui": "npm run desktop:build && node tests/feishu-settings-smoke.mjs",
     "test:shell": "tsc -p desktop/tsconfig.json && node --test tests/shell.test.mjs",
     "test:shell:live": "tsc -p desktop/tsconfig.json && node --test --test-concurrency=1 tests/shell-live.test.mjs",
+    "test:questions": "tsc -p desktop/tsconfig.json && node --test tests/user-questions.test.mjs",
+    "test:questions:ui": "npm run desktop:build && node tests/question-dock-ui-smoke.mjs",
     "test:skills": "tsc -p desktop/tsconfig.json && node --test tests/domain-skills.test.mjs",
     "test:skills:ui": "npm run desktop:build && node tests/skill-command-ui-smoke.mjs",
     "test:sheet": "tsc -p desktop/tsconfig.json && node --test tests/sheet.test.mjs",

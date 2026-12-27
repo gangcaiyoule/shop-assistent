@@ -11,6 +11,8 @@ import { createSdkEventHandler } from './sdk-events.mjs'
 import { createSdkProcessOwner } from './sdk-process.mjs'
 import type { SteeringInput } from './steering.mjs'
 import { bundledSkillCommandGuidance, bundledSkillGuidance, bundledSkillLaunchOptions, type AgentRole } from './domain-skills.mjs'
+import { createAskUserQuestionTool } from './user-questions.mjs'
+import type { AskUserQuestionInput, UserQuestionAnswer } from './user-question-contract.mjs'
 import { createResearchTool } from './research-tools.mjs'
 import type { ResearchJobs } from './research-jobs.mjs'
 import { createBackgroundResearchTools, createResearchOrchestratorTool, type ResearchChildAgentRunner } from './research-orchestrator.mjs'
@@ -56,6 +58,7 @@ const dataGuidance = [
 type Options = {
   researchOnly?: boolean
   agentRole?: AgentRole
+  askUserQuestion?: (input: AskUserQuestionInput) => Promise<UserQuestionAnswer[]>
   researchJobs?: ResearchJobs
   resumeResearch?: boolean
   steering?: SteeringInput
@@ -94,7 +97,7 @@ export async function* agentUserMessage(text: string, attachments: ResolvedAttac
   ] } }
 }
 
-export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, researchExecutionStarted, steering, researchOnly = false, researchJobs, resumeResearch = false, feishuContext, agentRole = 'main' }: Options) {
+export async function runAgent({ message, previous, sessionId, workspace, configDir, controller, emit, data, references = [], attachments = [], webEnabled = true, workbooks, workbookPaths = {}, workbookIds = [], availableAttachments = [], availableReferences = [], extraTools = [], research, dataRegistry, researchExecutionStarted, steering, researchOnly = false, researchJobs, resumeResearch = false, feishuContext, agentRole = 'main', askUserQuestion }: Options) {
   if (!process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
     throw new Error('尚未配置模型凭据。请按项目 README 配置 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。')
   }
@@ -172,6 +175,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
     }
   } : undefined
   const tools = [...workbook.tools, ...createAttachmentTools(available, controller.signal, emit), ...(feishuContext ? [createFeishuContextTool(feishuContext)] : []), ...extraTools,
+    ...(askUserQuestion ? [createAskUserQuestionTool(askUserQuestion, emit)] : []),
     ...(research ? [createResearchTool(research, controller.signal, emit, webEnabled, suningDecider, xianyuDecider, researchExecutionStarted),
       ...(researchJobs ? createBackgroundResearchTools(researchJobs, research, emit, webEnabled, resumeResearch, suningDecider, xianyuDecider, childAgent) : !researchOnly ? [createResearchOrchestratorTool(research, controller.signal, emit, webEnabled, suningDecider, xianyuDecider, childAgent)] : [])] : [])]
   const mcp = createSdkMcpServer({ name: 'desktop', alwaysLoad: true, tools })
@@ -221,7 +225,7 @@ export async function runAgent({ message, previous, sessionId, workspace, config
           ...(research ? [
           '查询小红书时使用 research（sources=["xiaohongshu"]，kind="note"）；调研商品、原料、耗材或设备时可用京东或苏宁（sources=["jd"] 或 ["suning"]，kind="product"）。查询B站视频使用 research（sources=["bilibili"]，kind="video"）；search搜索、read读取简介与统计、comments读取评论样本、subtitle读取字幕（page指定分P、language指定字幕语言、limit限制片段数）。简介不等于视频内容，字幕不等于画面理解；没有取得字幕时不得编造视频观点。先搜索取得 refId，再读取对应渠道的正文、商品详情或评价。京东和苏宁不支持小红书的排序、日期和回复筛选；展示价格不能直接等同采购成本，比较前核对规格与价格条件，未读到的店铺不能推断为自营。二手设备也可用闲鱼（sources=["xianyu"]，kind="product"），仅支持搜索和详情，暂不支持评价或留言、排序和日期筛选。闲鱼标价需核对成色、型号、配件、运费、自提及定金条件，想要数不是销量。sources 动作只返回本地已知状态。未连接、需要登录或需要验证时，research 会展示非阻塞登录卡片。不要等待用户操作或反复重试该渠道，继续原任务允许的其他渠道或网页来源并标明来源；用户明确只看此渠道时不得擅自替代。用户点击卡片发送后会收到真实检查结果与补充说明，再继续待补查操作。不要声称用户已登录，除非程序确认。不要通过 Shell 读取 Cookie 或切换浏览器账号。工具尚未实现的渠道不得声称已查询；评论只是已加载样本，文字读取不代表看过图片视频。'
         ] : []),
-          ...bundledSkillGuidance({ agentRole, researchAvailable: !!research, orchestratorAvailable }),
+          ...bundledSkillGuidance({ agentRole, researchAvailable: !!research, orchestratorAvailable, askUserQuestionAvailable: !!askUserQuestion }),
         ].join('\n'),
         cwd: workspace,
         env: { ...env, CLAUDE_CONFIG_DIR: configDir },

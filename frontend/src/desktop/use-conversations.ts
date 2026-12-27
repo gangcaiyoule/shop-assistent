@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChatEvent, DesktopAPI, DesktopChat, Turn } from '../../../desktop/protocol'
 import type { ActiveChatRun, ChatSnapshot, ConversationSummary } from '../../../desktop/chat-contract'
 import type { ChannelRecovery, ChannelResponse } from '../../../desktop/channel-recovery.mjs'
+import type { UserQuestionAnswer } from '../../../desktop/user-question-contract.mjs'
 import { applyEvent as applyTurnEvent } from '../../../desktop/protocol'
 import type { DataContext } from '../../../desktop/data-contract'
 import type { ChatSendOptions } from '../../../desktop/context-contract'
@@ -14,7 +15,7 @@ declare global { interface Window { shopDesktop?: DesktopAPI } }
 function turnMessages(turn: Turn, id: string, pending = false): ChatMessage[] {
   return [
     { id: `question-${id}`, role: 'user', text: turn.question, context: turn.context, options: turn.options, attachments: turn.attachments },
-    { id: turn.runId ?? `answer-${id}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering, channelRecoveries: turn.channelRecoveries, task: turn.task, pending },
+    { id: turn.runId ?? `answer-${id}`, role: 'assistant', text: turn.answer, tools: turn.tools, error: turn.error, context: turn.context, charts: turn.charts, artifacts: turn.artifacts, parts: turn.parts, options: turn.options, steering: turn.steering, channelRecoveries: turn.channelRecoveries, userQuestions: turn.userQuestions, task: turn.task, pending },
   ]
 }
 
@@ -387,11 +388,22 @@ export function useConversations(api: DesktopChat, callbacks: { onAccepted?: (ru
     }
   }
 
+  async function answerQuestion(runId: string, cardId: string, answers: UserQuestionAnswer[]) {
+    setActionError(null)
+    try {
+      await api.answerQuestion({ runId, cardId, answers })
+      return true
+    } catch (error) {
+      setActionError(failure(error, '回答未发送，请重试。'))
+      return false
+    }
+  }
+
   const workspace = snapshot?.workspaces.find((item) => item.id === (snapshot.current?.workspaceId ?? snapshot.draftWorkspaceId))
   return {
     draft, setDraft, snapshot, workspace, messages, sending, runningConversationIds, restoring: restoring || [...runs.current.values()].some(run => !run.accepted), historyError, actionError,
     isDraft: !snapshot?.current && !messages.length && !sending,
-    send, cancel, steer, respondChannel, taskControl, taskControlPending, paused,
+    send, cancel, steer, respondChannel, answerQuestion, taskControl, taskControlPending, paused,
     pausing: sending && task?.state === 'pausing',
     cancelling: sending && task?.state === 'cancelling',
     canPause: sending && !!api.pause && task?.state === 'running' && !!task.canPause,
@@ -413,7 +425,8 @@ function applyEvent(message: ChatMessage, event: ChatEvent): ChatMessage {
     artifacts: [...(message.artifacts ?? [])],
     steering: message.steering?.map((entry) => ({ ...entry })),
     channelRecoveries: message.channelRecoveries?.map((card) => structuredClone(card)),
+    userQuestions: message.userQuestions?.map((card) => structuredClone(card)),
   }
   applyTurnEvent(turn, event)
-  return { ...message, text: turn.answer, task: turn.task, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering, channelRecoveries: turn.channelRecoveries }
+  return { ...message, text: turn.answer, task: turn.task, tools: turn.tools, parts: turn.parts, charts: turn.charts, artifacts: turn.artifacts, steering: turn.steering, channelRecoveries: turn.channelRecoveries, userQuestions: turn.userQuestions }
 }

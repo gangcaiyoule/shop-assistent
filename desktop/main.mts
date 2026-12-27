@@ -2,6 +2,7 @@ import type { ChatTaskTarget } from './protocol.js'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, session, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { channelResponseSchema } from './channel-recovery.mjs'
+import { userQuestionAnswerCommandSchema } from './user-question-contract.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
@@ -488,6 +489,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('chat:channelResponse', (event, input: unknown) => {
       senderWindow(event)
       return callWorker({ id: randomUUID(), action: 'channelResponse', input: channelResponseSchema.parse(input) })
+    })
+    ipcMain.handle('chat:answerQuestion', (event, input: unknown) => {
+      senderWindow(event)
+      return callWorker({ id: randomUUID(), action: 'answerQuestion', input: userQuestionAnswerCommandSchema.parse(input) })
     })
     for (const action of ['history', 'reset', 'send', 'cancel'] as const) {
       ipcMain.handle(`chat:${action}`, (event, runId?: unknown, message?: unknown, dataContext?: unknown, sendOptions?: unknown) => {

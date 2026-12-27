@@ -46,10 +46,11 @@ const noAutoActions = '仍须遵守：不自动发布或回复、不自动调价
  * host-neutral; this tells Lantern's agents which real tools implement it and
  * which of the two research routes they should take.
  */
-export function bundledSkillGuidance({ agentRole, researchAvailable, orchestratorAvailable }: {
+export function bundledSkillGuidance({ agentRole, researchAvailable, orchestratorAvailable, askUserQuestionAvailable = false }: {
   agentRole: AgentRole
   researchAvailable: boolean
   orchestratorAvailable: boolean
+  askUserQuestionAvailable?: boolean
 }) {
   if (!researchAvailable) {
     return [
@@ -74,7 +75,9 @@ export function bundledSkillGuidance({ agentRole, researchAvailable, orchestrato
     orchestratorAvailable
       ? '调研路线必须二选一：只有单一对象、单一渠道、单一搜索目标时，按 Skill 的计划直接调用 `research`；多主题、多关键词、多风味或多场景等复合调研，必须把 Skill 的检索计划拆成 2–6 个独立只读任务交给 `research_orchestrator`，每个任务只允许一个 source 且 input.sources 必须与 source 一致。选定编排器后，主 Agent 不要再用 `research` 重复执行同一批检索；收到 ResearchBundle 或用 research_jobs 取得结果后，再按 Skill 综合。子 Agent 也会加载同一 Skill。'
       : '当前没有可用的 `research_orchestrator` 工具；不要提及、等待或尝试调用它。按 Skill 的检索计划直接使用 `research` 工具，一次一个明确目标，按实际返回推进。',
-    '若用户尚未提供店铺约束，先用一条简洁文字消息询问最关键的 3–5 项，不要等待选择题卡片。若用户要求先出结果，或这是无人值守的定时任务，则按已有信息继续，并在开头标明假设与待确认项。如果当前会话的 Read 工具不可用，不要尝试打开 Skill 的 references，直接按 SKILL.md 正文执行。',
+    askUserQuestionAvailable
+      ? '若用户尚未提供店铺约束，使用 `ask_user_question` 工具收集：一次只问一个问题，每个问题提供 2–8 个清晰选项和可选说明；界面会自动提供“其他”和“跳过”。发问后等待用户回答，再根据回答决定下一题；不要再用文字重复同一批问题，也不要替用户选择或编造答案。若用户要求先给结果，或用户已回答足够信息，则继续执行并按要求标明假设。如果当前会话的 Read 工具不可用，不要尝试打开 Skill 的 references，直接按 SKILL.md 正文执行。'
+      : '当前没有 `ask_user_question` 提问工具：若缺少店铺约束，先用一条简洁文字消息询问最关键的 3–5 项。无人值守任务或用户要求先给结果时，按已有信息继续并标明假设。如果当前会话的 Read 工具不可用，不要尝试打开 Skill 的 references，直接按 SKILL.md 正文执行。',
     noAutoActions,
     '小红书未连接、需要登录、被限流或工具不可用时，如实说明缺口；不要把公开网页索引样本说成站内完整样本，也不要编造笔记、日期、互动量或消费者原话。',
   ]

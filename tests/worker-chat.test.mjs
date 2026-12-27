@@ -227,3 +227,29 @@ test('mid-run references are validated, delivered with metadata, and retained fo
   await h.send('接着画图')
   assert.deepEqual(h.calls.at(-1).availableReferences, [reference])
 })
+
+test('an interactive question blocks the worker run until answerQuestion resolves it', { timeout: 10_000 }, async (t) => {
+  const h = await fixture(t)
+  const runId = randomUUID()
+  let answers
+  h.onExecute(async (options) => {
+    assert.equal(typeof options.askUserQuestion, 'function')
+    answers = await options.askUserQuestion({ questions: [{
+      id: 'store-type', header: '店铺画像', question: '你的店属于哪种类型？',
+      options: [{ label: '一二线社区咖啡店' }, { label: '县城或乡镇店' }],
+    }] })
+  })
+  const sending = h.request({ action: 'send', runId, message: '先问我的店型', options: { webEnabled: false } })
+  let card
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    card = h.replies.find((entry) => entry.runId === runId && entry.event?.type === 'user_question' && entry.event.card.state === 'waiting')?.event.card
+    if (card) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  assert.ok(card, 'worker should publish the waiting question card')
+  await h.request({ action: 'answerQuestion', input: { runId, cardId: card.id, answers: [{ id: 'store-type', selected: ['县城或乡镇店'] }] } })
+  await sending
+  assert.deepEqual(answers, [{ id: 'store-type', selected: ['县城或乡镇店'] }])
+  assert.ok(h.replies.some((entry) => entry.runId === runId && entry.event?.type === 'user_question' && entry.event.card.state === 'answered'))
+  await assert.rejects(h.calls.at(-1).askUserQuestion({ questions: [{ id: 'late', question: '还在吗？' }] }), /本轮任务已结束/)
+})

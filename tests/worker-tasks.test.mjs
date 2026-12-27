@@ -218,6 +218,7 @@ test('worker forwards real-time task events and keeps unreferenced market resear
   assert.equal(progress.tools[0].result, undefined)
   assert.deepEqual(progress.parts.map((part) => part.type), ['text', 'tool'])
   assert.equal(h.agentCalls[0].researchOnly, true)
+  assert.equal(h.agentCalls[0].askUserQuestion, undefined, 'unattended scheduled tasks cannot wait for a question card')
   assert.ok(!h.agentCalls[0].message.includes(h.workspace))
   assert.deepEqual(h.agentCalls[0].workbookIds, [])
   assert.match((await h.task({ method: 'runs' }))[0].output, /正在搜索/)

@@ -12,6 +12,7 @@ import type { DesktopResearch, ResearchCommand, ResearchStatus } from './researc
 import type { ChannelRecovery, ChannelResponse } from './channel-recovery.mjs'
 import type { ResearchCheckpoint } from './research-jobs.mjs'
 import type { DesktopXianyuStore, GudongCommand, GudongStatus } from './gudong-contract.js'
+import type { UserQuestionAnswerCommand, UserQuestionCard } from './user-question-contract.mjs'
 
 export type ToolCall = {
   call_id: string
@@ -52,6 +53,7 @@ export type Turn = {
   artifacts?: OutputArtifact[]
   steering?: SteeringMessage[]
   channelRecoveries?: ChannelRecovery[]
+  userQuestions?: UserQuestionCard[]
   researchTasks?: ResearchTaskProgress[]
 }
 
@@ -68,6 +70,7 @@ export type ChatEvent = { type: 'assistant_delta'; text: string }
   | { type: 'steering'; message: SteeringMessage }
   | { type: 'task_state'; task: ChatTask }
   | { type: 'channel_recovery'; card: ChannelRecovery }
+  | { type: 'user_question'; card: UserQuestionCard }
 
 export type DesktopChat = {
   history(): Promise<ChatSnapshot>
@@ -85,6 +88,7 @@ export type DesktopChat = {
   cancelPaused?(conversationId: string, taskId: string): Promise<void>
   steer(runId: string, messageId: string, message: string, references?: ContextReference[]): Promise<void>
   respondChannel(input: ChannelResponse): Promise<void>
+  answerQuestion(input: UserQuestionAnswerCommand): Promise<void>
   onEvent(listener: (runId: string, event: ChatEvent, revision?: number) => void): () => void
 }
 
@@ -127,6 +131,7 @@ export type Request = { id: string } & (
   | { action: 'taskTarget'; conversationId: string }
   | { action: 'steer'; runId: string; messageId: string; message: string; references?: ContextReference[] }
   | { action: 'channelResponse'; input: ChannelResponse }
+  | { action: 'answerQuestion'; input: UserQuestionAnswerCommand }
   | { action: 'data'; command: DataCommand }
   | { action: 'attachment'; command: AttachmentCommand }
   | { action: 'task'; command: TaskCommand }
@@ -151,6 +156,13 @@ export function applyEvent(turn: Turn, event: ChatEvent) {
   }
   if (event.type === 'channel_recovery') {
     const cards = turn.channelRecoveries ??= []
+    const index = cards.findIndex((card) => card.id === event.card.id)
+    if (index < 0) cards.push(structuredClone(event.card))
+    else cards[index] = structuredClone(event.card)
+    return
+  }
+  if (event.type === 'user_question') {
+    const cards = turn.userQuestions ??= []
     const index = cards.findIndex((card) => card.id === event.card.id)
     if (index < 0) cards.push(structuredClone(event.card))
     else cards[index] = structuredClone(event.card)
