@@ -226,7 +226,7 @@
 .desktop-module-pane > :is(.desktop-module, .desktop-chat-layout) { flex: 1; min-height: 0; }
 .desktop-module { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
 .desktop-module[hidden] { display: none; }
-.desktop-module > :is(.data-workspace, .dianzhi-chart-workspace, .dianzhi-tasks-workspace, .dianzhi-settings-workspace) { flex: 1; min-height: 0; height: auto; }
+.desktop-module > :is(.data-workspace, .dashboard-workspace, .dianzhi-chart-workspace, .dianzhi-tasks-workspace, .dianzhi-settings-workspace) { flex: 1; min-height: 0; height: auto; }
 .desktop-pane > :is(.data-workspace, .chart-workspace, .desktop-chat-layout) { flex: 1; min-height: 0; height: auto; }
 .desktop-collapsed-navigation { display: flex; flex: none; align-items: center; height: 40px; padding-inline: 12px; border-bottom: 1px solid var(--border); }
 

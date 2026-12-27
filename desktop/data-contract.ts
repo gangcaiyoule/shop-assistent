@@ -1,3 +1,5 @@
+import type { DashboardData } from './dashboard-contract.js'
+
 export type CellValue = string | number | boolean | null
 export type CellKind = 'text' | 'number' | 'date' | 'boolean' | 'mixed' | 'empty'
 
@@ -62,6 +64,7 @@ export type DesktopData = {
   listWorkbooks(): Promise<DataReply<WorkbookSummary[]>>
   readSheetPage(input: SheetPageInput): Promise<DataReply<SheetPage>>
   readRange(input: RangeRef): Promise<DataReply<SheetPage>>
+  dashboard(): Promise<DataReply<DashboardData>>
 }
 
 export type WorkbookStore = {

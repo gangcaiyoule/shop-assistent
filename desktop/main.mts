@@ -56,6 +56,7 @@ const dataRequest = z.discriminatedUnion('method', [
     includeSummary: z.boolean().optional(), filters: sheetFilters, offset: z.number().int().min(0).max(1_048_575), limit: z.number().int().min(1).max(200),
   }) }),
   z.object({ method: z.literal('readRange'), input: sheetRef.extend({ range: rangeAddress }) }),
+  z.object({ method: z.literal('dashboard') }),
 ])
 
 function startWorker() {
