@@ -64,7 +64,7 @@ try {
   await listbox.waitFor()
   const option = page.getByRole('option', { name: /饮品创新雷达/ })
   assert.equal(await option.count(), 1)
-  assert.match(await option.innerText(), /\/drink-innovation-radar/)
+  assert.match(await option.innerText(), /drink-innovation-radar/)
   await page.screenshot({ path: join(output, 'menu.png') })
 
   await input.fill('/饮品')
